@@ -1,0 +1,156 @@
+"""A check end to end against the fake harness: real guard, real merge, synthetic data."""
+
+import json
+import unittest
+
+import helpers  # noqa: F401
+from helpers import FIXTURES, TempHome
+
+from alfred import config as config_mod
+from alfred.check import run_check
+from alfred.paths import REPO_DIR
+from alfred.state import Busy, DirLock, Store, read_json
+
+
+def setup(home, script=None):
+    paths = home.paths()
+    paths.ensure()
+    (paths.config_file).write_text((REPO_DIR / "templates" / "config.ini").read_text())
+    (paths.preferences_file).write_text("# My preferences\n\n## Watched channels\n\n- #example-launch\n")
+    (paths.style_dir / "voice.md").write_text("Short sentences. Synthetic style guide.\n")
+    if script is not None:
+        path = home.root / "script.json"
+        path.write_text(json.dumps(script))
+        home.set(FAKE_CLAUDE_SCRIPT=str(path))
+    return paths, config_mod.load(paths.config_file)
+
+
+def last_run(paths):
+    return sorted(d for d in paths.runs_dir.iterdir() if d.name.endswith("-check"))[-1]
+
+
+class CheckTest(unittest.TestCase):
+    def test_check_end_to_end(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            home.set(FAKE_CLAUDE_SCRIPT=str(FIXTURES / "check-script.json"))
+            report = run_check(paths, cfg)
+            self.assertTrue(report.ok, report.error)
+            self.assertEqual(len(report.summary.new), 2)
+            store = Store(paths)
+            items = {item["source"]: item for item in store.load_items()["items"]}
+            self.assertEqual(items["slack"]["status"], "awaiting_choice")
+            self.assertEqual(items["gmail"]["status"], "open")
+            self.assertEqual(items["gmail"]["draft"]["gmail_draft_id"], "r0000001")
+
+            run_dir = last_run(paths)
+            argv = json.loads((run_dir / "fake-argv.json").read_text())
+            allowed = argv[argv.index("--allowedTools") + 1].split(",")
+            denied = argv[argv.index("--disallowedTools") + 1].split(",")
+            self.assertIn("mcp__claude_ai_Gmail__create_draft", allowed)
+            for tool in ("mcp__claude_ai_Slack__slack_send_message",
+                         "mcp__claude_ai_Gmail__send_message", "mcp__claude_ai_Gmail__delete_draft",
+                         "mcp__claude_ai_Slack__slack_send_message_draft", "mcp__claude_ai_Notes__search"):
+                self.assertIn(tool, denied)
+                self.assertNotIn(tool, allowed)
+
+            guard_log = [json.loads(line) for line in (run_dir / "guard.log").read_text().splitlines()]
+            decisions = [(entry["tool"], entry["allowed"]) for entry in guard_log]
+            self.assertIn(("Read", False), decisions)  # /etc/hosts is outside the run folder
+            self.assertIn(("mcp__claude_ai_Gmail__create_draft", False), decisions)  # not a reply
+            self.assertIn(("mcp__claude_ai_Gmail__create_draft", True), decisions)
+            self.assertNotIn("mcp__claude_ai_Slack__slack_send_message", [t for t, _ in decisions])
+
+            context = json.loads((run_dir / "context.json").read_text())
+            self.assertEqual({s["name"] for s in context["sources"]}, {"slack", "gmail"})
+            self.assertIn("Synthetic style guide", (run_dir / "STYLE.md").read_text())
+            self.assertIn("#example-launch", (run_dir / "PREFERENCES.md").read_text())
+
+            seen = store.load_seen()
+            self.assertEqual(seen["keys"]["slack:C0000000002:1700000000.000200"]["verdict"], "skip")
+            self.assertIn("cursor", seen["sources"]["slack"])
+            status = store.load_status()
+            self.assertEqual(status["consecutive_failures"], 0)
+
+            # A second check passes the open items back and closes the answered one.
+            script = json.loads((FIXTURES / "check-script.json").read_text())
+            script["steps"] = []
+            script["structured"]["upsert"] = []
+            script["structured"]["close"] = [{"key": "gmail:t0000001", "reason": "answered"}]
+            path = home.root / "second.json"
+            path.write_text(json.dumps(script))
+            home.set(FAKE_CLAUDE_SCRIPT=str(path))
+            report = run_check(paths, cfg)
+            self.assertTrue(report.ok, report.error)
+            open_items = json.loads((last_run(paths) / "open-items.json").read_text())
+            self.assertEqual(len(open_items), 2)
+            items = {item["source"]: item for item in store.load_items()["items"]}
+            self.assertEqual(items["gmail"]["status"], "answered")
+            rules = json.loads((last_run(paths) / "guard-rules.json").read_text())
+            update = rules["allow"]["mcp__claude_ai_Gmail__update_draft"]
+            self.assertEqual(update["one_of"]["draftId"], ["r0000001"])
+
+    def test_invalid_result_changes_nothing(self):
+        with TempHome() as home:
+            paths, cfg = setup(home, {"synthetic": True, "steps": [],
+                                      "structured": {"schema": "alfred.result.v1"}})
+            report = run_check(paths, cfg)
+            self.assertFalse(report.ok)
+            self.assertIn("did not match", report.error)
+            store = Store(paths)
+            self.assertEqual(store.load_items()["items"], [])
+            status = store.load_status()
+            self.assertEqual(status["consecutive_failures"], 1)
+            self.assertTrue(status["retry_at"])
+
+    def test_dry_run_writes_no_drafts_and_saves_nothing(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            home.set(FAKE_CLAUDE_SCRIPT=str(FIXTURES / "check-script.json"))
+            report = run_check(paths, cfg, dry_run=True)
+            self.assertTrue(report.ok, report.error)
+            self.assertEqual(len(report.dry_items), 2)
+            run_dir = sorted(paths.runs_dir.iterdir())[-1]
+            argv = json.loads((run_dir / "fake-argv.json").read_text())
+            allowed = argv[argv.index("--allowedTools") + 1]
+            self.assertNotIn("create_draft", allowed)
+            store = Store(paths)
+            self.assertEqual(store.load_items()["items"], [])
+            self.assertEqual(store.load_status(), {})
+            self.assertFalse(paths.seen_file.exists())
+
+    def test_missing_harness_is_recorded(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            home.set(ALFRED_CLAUDE_BIN="/nonexistent/claude")
+            report = run_check(paths, cfg)
+            self.assertFalse(report.ok)
+            self.assertIn("not found", report.error)
+            status = Store(paths).load_status()
+            self.assertEqual(status["consecutive_failures"], 1)
+            self.assertTrue(status["last_attempt_at"])
+
+    def test_one_check_at_a_time(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            with DirLock(paths.check_lock).acquire():
+                with self.assertRaises(Busy):
+                    run_check(paths, cfg)
+
+    def test_missing_connection_is_reported(self):
+        with TempHome() as home:
+            tools = home.root / "tools.json"
+            tools.write_text(json.dumps({"synthetic": True, "servers": [], "tools": [
+                "mcp__claude_ai_Gmail__search_threads"]}))
+            home.set(FAKE_CLAUDE_TOOLS=str(tools))
+            paths, cfg = setup(home)
+            report = run_check(paths, cfg)
+            self.assertFalse(report.ok)
+            self.assertIn("no source is ready", report.error)
+            notes = {s["name"]: s["note"] for s in report.sources}
+            self.assertIn("slack_read_thread not found", notes["slack"])
+            self.assertTrue(read_json(paths.tools_cache, None))
+
+
+if __name__ == "__main__":
+    unittest.main()

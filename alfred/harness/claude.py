@@ -19,6 +19,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from alfred.harness import Outcome, ToolCall
@@ -85,7 +86,8 @@ def build_command(prompt, allow, deny, guard_rules, schema=None, model=None, too
 
 
 def run(run_dir, prompt, allow, deny, guard_rules, schema=None, model=None, timeout=1200,
-        tools=READ_TOOL) -> Outcome:
+        tools=READ_TOOL, cancel=None) -> Outcome:
+    """Run one unattended session. cancel is an optional threading.Event that stops it early."""
     run_dir = Path(run_dir)
     command = build_command(prompt, allow, deny, guard_rules, schema, model, tools)
     stream_path = run_dir / "stream.jsonl"
@@ -97,13 +99,12 @@ def run(run_dir, prompt, allow, deny, guard_rules, schema=None, model=None, time
                 start_new_session=True)
         except OSError as exc:
             return Outcome(ok=False, error="could not start claude: %s" % exc)
-        try:
-            process.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
+        stopped = _wait(process, timeout, cancel)
+        if stopped:
             _kill_group(process)
             outcome = parse_stream(stream_path)
             outcome.ok = False
-            outcome.error = "timed out after %d minutes" % (timeout // 60)
+            outcome.error = stopped
             return outcome
     outcome = parse_stream(stream_path)
     if process.returncode != 0 and not outcome.error:
@@ -111,6 +112,21 @@ def run(run_dir, prompt, allow, deny, guard_rules, schema=None, model=None, time
         tail = (run_dir / "stderr.txt").read_text(encoding="utf-8", errors="replace").strip()
         outcome.error = "claude exited with %d: %s" % (process.returncode, tail[-300:])
     return outcome
+
+
+def _wait(process, timeout, cancel):
+    """Wait for the session; return why it must be stopped, or None when it finished."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            process.wait(timeout=1.0)
+            return None
+        except subprocess.TimeoutExpired:
+            pass
+        if cancel is not None and cancel.is_set():
+            return "stopped"
+        if time.monotonic() >= deadline:
+            return "timed out after %d minutes" % max(1, timeout // 60)
 
 
 def _kill_group(process) -> None:

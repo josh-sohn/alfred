@@ -1,0 +1,21 @@
+{
+  "name": "slack",
+  "title": "Slack",
+  "drafts_to": "ask-then-send",
+  "servers": [
+    {
+      "about": "Slack's official MCP server. The claude.ai Slack connector is this server.",
+      "match": "slack",
+      "read": [
+        "slack_search_public_and_private",
+        "slack_read_thread",
+        "slack_read_channel",
+        "slack_read_user_profile",
+        "slack_search_users",
+        "slack_search_channels"
+      ],
+      "draft": [],
+      "send": ["slack_send_message"]
+    }
+  ]
+}
