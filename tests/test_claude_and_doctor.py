@@ -1,0 +1,68 @@
+import io
+import json
+import unittest
+
+import helpers  # noqa: F401
+from helpers import FIXTURES, TempHome
+
+from alfred import config as config_mod
+from alfred.doctor import run_doctor
+from alfred.harness import claude
+
+
+class ClaudeAdapterTest(unittest.TestCase):
+    def test_command_has_the_safety_flags(self):
+        command = claude.build_command("go", ["Read", "mcp__a__read"], ["mcp__a__send"],
+                                       "/tmp/rules.json", schema={"type": "object"}, model="m")
+        joined = " ".join(command)
+        for flag in ("--permission-prompts none", "--no-session-persistence",
+                     "--allowedTools Read,mcp__a__read", "--disallowedTools mcp__a__send",
+                     "--tools Read", "--model m", "--output-format stream-json"):
+            self.assertIn(flag, joined)
+        settings = json.loads(command[command.index("--settings") + 1])
+        hook = settings["hooks"]["PreToolUse"][0]
+        self.assertEqual(hook["matcher"], ".*")
+        self.assertIn("guard.py", hook["hooks"][0]["command"])
+        self.assertIn(" -I ", hook["hooks"][0]["command"])
+
+    def test_match_tool(self):
+        name = "mcp__claude_ai_Slack__slack_read_thread"
+        self.assertTrue(claude.match_tool(name, "slack_read_thread", "slack"))
+        self.assertFalse(claude.match_tool(name, "slack_read_thread", "gmail"))
+        self.assertFalse(claude.match_tool(name, "read_thread", "slack"))
+        self.assertFalse(claude.match_tool("Read", "Read", ""))
+
+    def test_parse_stream(self):
+        outcome = claude.parse_stream(FIXTURES / "claude-stream.jsonl")
+        self.assertTrue(outcome.ok)
+        self.assertEqual(outcome.structured, {"answer": 42})
+        self.assertEqual(len(outcome.init_tools), 2)
+        self.assertEqual([c.name for c in outcome.tool_calls], ["mcp__claude_ai_Slack__slack_read_thread"])
+        self.assertTrue(outcome.tool_calls[0].ok)
+        self.assertEqual(outcome.denials, ["Write"])
+
+
+class DoctorTest(unittest.TestCase):
+    def test_doctor_with_probes_on_fake_harness(self):
+        with TempHome() as home:
+            paths = home.paths()
+            paths.ensure()
+            (paths.config_file).write_text("[alfred]\nharness = claude\n")
+            lines = []
+            code = run_doctor(paths, config_mod.load(paths.config_file), probe=True, out=lines.append)
+            self.assertEqual(code, 0, "\n".join(lines))
+            self.assertEqual(sum(1 for line in lines if "probe" in line and line.startswith("ok")), 4)
+            cache = json.loads(paths.tools_cache.read_text())
+            self.assertIn("mcp__claude_ai_Slack__slack_read_thread", cache["tools"])
+
+    def test_doctor_without_config(self):
+        with TempHome() as home:
+            out = io.StringIO()
+            code = run_doctor(home.paths(), config_mod.load("/nonexistent"),
+                              out=lambda line: out.write(line + "\n"))
+            self.assertEqual(code, 1)
+            self.assertIn("alfred init", out.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

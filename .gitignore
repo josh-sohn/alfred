@@ -1,0 +1,25 @@
+# Alfred keeps every piece of personal data outside this repository (see README).
+# This file ignores everything, then re-includes the project's own paths, so a
+# state file copied in here by mistake stays invisible to `git add .`.
+# A new top-level path must be added here and in scripts/public-safety-check.
+/*
+!/.gitignore
+!/.githooks/
+!/.github/
+!/AGENTS.md
+!/CLAUDE.md
+!/CONTRIBUTING.md
+!/LICENSE
+!/README.md
+!/SECURITY.md
+!/alfred/
+!/bin/
+!/instructions/
+!/schemas/
+!/scripts/
+!/sources/
+!/templates/
+!/tests/
+
+__pycache__/
+*.pyc

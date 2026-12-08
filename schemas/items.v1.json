@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "alfred.items.v1",
+  "title": "The list of what needs you (state/items.json). Fields may be added within v1, never removed.",
+  "type": "object",
+  "required": ["schema", "items"],
+  "properties": {
+    "schema": {"type": "string", "enum": ["alfred.items.v1"]},
+    "updated_at": {"type": ["string", "null"]},
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "key", "source", "origin", "kind", "urgency", "status", "title",
+                     "first_seen_at", "updated_at"],
+        "properties": {
+          "id": {"type": "string", "minLength": 3},
+          "key": {"type": "string"},
+          "source": {"type": "string"},
+          "origin": {"type": "string"},
+          "kind": {"type": "string", "enum": ["reply", "review", "meeting", "decide", "fyi"]},
+          "urgency": {"type": "string", "enum": ["now", "today", "later"]},
+          "status": {
+            "type": "string",
+            "enum": ["open", "awaiting_choice", "waiting_on_you", "snoozed", "done", "dismissed",
+                     "answered", "sent", "stale"]
+          },
+          "title": {"type": "string"},
+          "why": {"type": "string"},
+          "from": {"type": "string"},
+          "where": {"type": "string"},
+          "excerpt": {"type": "string"},
+          "link": {"type": "string"},
+          "asked_at": {"type": "string"},
+          "last_activity": {"type": "string"},
+          "first_seen_at": {"type": "string"},
+          "updated_at": {"type": "string"},
+          "user_changed_at": {"type": ["string", "null"]},
+          "snooze_until": {"type": ["string", "null"]},
+          "closed_at": {"type": ["string", "null"]},
+          "close_reason": {"type": ["string", "null"]},
+          "refs": {"type": "object"},
+          "draft": {
+            "type": ["object", "null"],
+            "properties": {
+              "text": {"type": "string"},
+              "to": {"type": "string", "enum": ["slack", "gmail", "none"]},
+              "based_on": {"type": "string"},
+              "needs_input": {"type": "boolean"},
+              "gmail_draft_id": {"type": "string"},
+              "url": {"type": "string"},
+              "edited": {"type": "boolean"}
+            }
+          },
+          "sent": {"type": ["object", "null"]}
+        }
+      }
+    }
+  }
+}

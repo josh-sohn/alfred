@@ -1,0 +1,4 @@
+{"type": "system", "subtype": "init", "synthetic": true, "tools": ["Read", "mcp__claude_ai_Slack__slack_read_thread"], "mcp_servers": [{"name": "claude.ai Slack", "status": "connected"}]}
+{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "toolu_0001", "name": "mcp__claude_ai_Slack__slack_read_thread", "input": {"channel_id": "C0000000001", "message_ts": "1700000000.000100"}}]}}
+{"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_0001", "content": "synthetic thread", "is_error": false}]}}
+{"type": "result", "subtype": "success", "is_error": false, "result": "{\"answer\": 42}", "structured_output": {"answer": 42}, "permission_denials": [{"tool_name": "Write", "tool_input": {}}], "total_cost_usd": 0.0}
