@@ -143,15 +143,6 @@ def prepare(paths, cfg, resolved, store, now, dry_run, run_dir):
     return doc
 
 
-def draft_ids(doc):
-    ids = []
-    for item in doc.get("items", []):
-        draft = item.get("draft") or {}
-        if draft.get("gmail_draft_id"):
-            ids.append(draft["gmail_draft_id"])
-    return ids
-
-
 def json_answers(text):
     """The JSON objects in a tool's answer: the answer itself, or each of its text blocks."""
     try:
@@ -176,33 +167,29 @@ def _recipients(value):
 
 
 def draft_writes(resolved, calls) -> dict:
-    """What this check's own successful draft calls wrote, by draft id: recipients and body.
-    A created draft's id is read from the create call's answer, an updated one's from its input."""
+    """What this check's own successful create calls wrote, by the draft id each call's answer
+    gives: recipients and body. Alfred never changes a draft after creating it, so this is the
+    full record of the draft."""
     writes = {}
     for found in resolved.values():
         spec = found.server.get("draft_write") or {}
-        create, update = found.name(spec.get("create")), found.name(spec.get("update"))
+        create = found.name(spec.get("create"))
         for call in calls:
-            if not call.ok or call.name not in (create, update):
+            if not create or not call.ok or call.name != create:
                 continue
-            if call.name == create:
-                ids = [answer[field] for answer in json_answers(call.result)
-                       for field in spec.get("id_fields", [])
-                       if isinstance(answer.get(field), str) and answer[field]]
-            else:
-                ids = [call.input.get(spec.get("update_id"))]
-            for draft_id in ids:
-                if isinstance(draft_id, str) and draft_id:
-                    writes[draft_id] = {"recipients": _recipients(call.input.get(spec.get("to"))),
-                                        "text": str(call.input.get(spec.get("body")) or "")}
+            for answer in json_answers(call.result):
+                for field in spec.get("id_fields", []):
+                    if isinstance(answer.get(field), str) and answer[field]:
+                        writes[answer[field]] = {
+                            "recipients": _recipients(call.input.get(spec.get("to"))),
+                            "text": str(call.input.get(spec.get("body")) or "")}
     return writes
 
 
 def keep_own_drafts(doc, result, writes) -> None:
     """A mail draft on the list is what the mailbox holds. A reported draft id is kept only if a
-    draft call of this check wrote it, and then its text and recipients are what that call wrote.
-    If the item already has that id and nothing was written, the stored draft stays. Any other id
-    is dropped, so later updates are allowed only on drafts Alfred made."""
+    create call of this check made it, and then its text and recipients are what that call wrote.
+    If the item already has that id, the stored draft stays. Any other id is dropped."""
     stored = {item["key"]: (item.get("draft") or {}).get("gmail_draft_id") for item in doc.get("items", [])}
     for up in result["upsert"]:
         draft = up.get("draft") or {}
@@ -218,7 +205,7 @@ def keep_own_drafts(doc, result, writes) -> None:
             draft["url"] = ""
 
 
-def guard_rules(adapter, run_dir, resolved, dry_run, alfred_draft_ids):
+def guard_rules(adapter, run_dir, resolved, dry_run):
     allow = {adapter.READ_TOOL: {"path_prefix": str(run_dir)}}
     structured = getattr(adapter, "STRUCTURED_TOOL", None)
     if structured:
@@ -227,11 +214,7 @@ def guard_rules(adapter, run_dir, resolved, dry_run, alfred_draft_ids):
         for tool in found.tools("read"):
             allow.setdefault(tool, {})
         if not dry_run:
-            for tool, rule in found.guard_rules("draft").items():
-                for field, choices in list((rule.get("one_of") or {}).items()):
-                    if choices == "$alfred_draft_ids":
-                        rule["one_of"][field] = alfred_draft_ids
-                allow[tool] = rule
+            allow.update(found.guard_rules("draft"))
     return {"allow": allow, "counter_file": str(run_dir / "guard-counts.json"),
             "log_file": str(run_dir / "guard.log")}
 
@@ -314,7 +297,7 @@ def _run(paths, cfg, adapter, store, run_dir, started, dry_run, cancel, report):
     if not resolved:
         return "no source is ready: run `alfred doctor`"
     doc = prepare(paths, cfg, resolved, store, started, dry_run, run_dir)
-    rules = guard_rules(adapter, run_dir, resolved, dry_run, draft_ids(doc))
+    rules = guard_rules(adapter, run_dir, resolved, dry_run)
     write_json(run_dir / "guard-rules.json", rules)
     structured = getattr(adapter, "STRUCTURED_TOOL", None)
     allow = [tool for tool in sorted(rules["allow"]) if tool != structured]

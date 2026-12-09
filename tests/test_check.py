@@ -1,6 +1,8 @@
 """A check end to end against the fake harness: real guard, real merge, synthetic data."""
 
 import json
+import subprocess
+import sys
 import unittest
 
 import helpers  # noqa: F401
@@ -9,8 +11,8 @@ from helpers import FIXTURES, TempHome
 from alfred import config as config_mod
 from alfred.check import run_check
 from alfred.paths import REPO_DIR
-from alfred.render import render_detail
-from alfred.state import Busy, DirLock, Store, read_json
+from alfred.render import render_list
+from alfred.state import Busy, DirLock, Store, now_utc, read_json
 
 
 def setup(home, script=None):
@@ -28,6 +30,17 @@ def setup(home, script=None):
 
 def last_run(paths):
     return sorted(d for d in paths.runs_dir.iterdir() if d.name.endswith("-check"))[-1]
+
+
+def guard_code(run_dir, tool, tool_input):
+    """What the guard, with the rules a check wrote, answers for one call (0 runs, 2 refused)."""
+    event = json.dumps({"tool_name": tool, "tool_input": tool_input}).encode()
+    return subprocess.run([sys.executable, "-I", str(REPO_DIR / "alfred" / "guard.py"),
+                           str(run_dir / "guard-rules.json")], input=event,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode
+
+
+UPDATE = "mcp__claude_ai_Gmail__update_draft"
 
 
 class CheckTest(unittest.TestCase):
@@ -87,9 +100,11 @@ class CheckTest(unittest.TestCase):
             self.assertEqual(len(open_items), 2)
             items = {item["source"]: item for item in store.load_items()["items"]}
             self.assertEqual(items["gmail"]["status"], "answered")
-            rules = json.loads((last_run(paths) / "guard-rules.json").read_text())
-            update = rules["allow"]["mcp__claude_ai_Gmail__update_draft"]
-            self.assertEqual(update["one_of"]["draftId"], ["r0000001"])
+            # Alfred never changes a mail draft it made, so no check may update one.
+            argv = json.loads((last_run(paths) / "fake-argv.json").read_text())
+            self.assertIn(UPDATE, argv[argv.index("--disallowedTools") + 1].split(","))
+            self.assertEqual(guard_code(last_run(paths), UPDATE, {"draftId": "r0000001",
+                                                                  "body": "synthetic"}), 2)
 
     def test_only_draft_ids_alfred_created_are_trusted(self):
         with TempHome() as home:
@@ -105,14 +120,14 @@ class CheckTest(unittest.TestCase):
             items = {item["source"]: item for item in store.load_items()["items"]}
             self.assertEqual(items["gmail"]["draft"]["gmail_draft_id"], "")
 
-            # The next check may not update it.
+            # Claiming it again in a later check does not make it Alfred's.
             script["steps"] = []
             path = home.root / "second.json"
             path.write_text(json.dumps(script))
             home.set(FAKE_CLAUDE_SCRIPT=str(path))
             self.assertTrue(run_check(paths, cfg).ok)
-            rules = json.loads((last_run(paths) / "guard-rules.json").read_text())
-            self.assertEqual(rules["allow"]["mcp__claude_ai_Gmail__update_draft"]["one_of"]["draftId"], [])
+            items = {item["source"]: item for item in store.load_items()["items"]}
+            self.assertEqual(items["gmail"]["draft"]["gmail_draft_id"], "")
 
     def test_draft_id_must_be_the_create_answers_id_not_text_in_it(self):
         # The connector answers in MCP text blocks and echoes the body, which a message talked
@@ -146,7 +161,7 @@ class CheckTest(unittest.TestCase):
             self.assertEqual([e["allowed"] for e in log if e["tool"] == create],
                              [False] * len(extras) + [True])
 
-    def test_list_shows_the_mail_draft_the_tool_call_wrote(self):
+    def test_list_shows_the_mail_draft_the_tool_call_wrote_and_when_it_is_out_of_date(self):
         with TempHome() as home:
             script = json.loads((FIXTURES / "check-script.json").read_text())
             script["steps"] = [{"tool": "mcp__claude_ai_Gmail__create_draft", "input": {
@@ -160,12 +175,14 @@ class CheckTest(unittest.TestCase):
             draft = items["gmail"]["draft"]
             self.assertEqual(draft["text"], "Thursday at 10 works. Bringing the numbers.")
             self.assertEqual(draft["recipients"], ["pat@example.com", "sam@example.com"])
-            detail = render_detail(items["gmail"])
-            self.assertIn("Draft, saved in Gmail, to pat@example.com, sam@example.com:", detail)
-            self.assertIn("Bringing the numbers.", detail)
+            shown = render_list(Store(paths).load_items(), {}, now_utc())
+            row = [line for line in shown.splitlines() if "Confirm Thursday" in line][0]
+            self.assertTrue(row.endswith("draft in Gmail"), row)
+            self.assertIn("Gmail draft to pat@example.com, sam@example.com\n", shown + "\n")
 
-            # A later check that reports new text without writing it leaves the mailbox's text.
-            script["steps"] = []
+            # New mail on the thread: the session may not touch the draft, and the list says the
+            # draft was written before that mail. Text reported without a write changes nothing.
+            script["steps"] = [{"tool": UPDATE, "input": {"draftId": "r0000001", "body": "New text."}}]
             script["structured"]["upsert"][1]["draft"]["text"] = "Text that is not in the mailbox."
             script["structured"]["upsert"][1]["last_activity"] = "m0000002"
             path = home.root / "second.json"
@@ -174,6 +191,14 @@ class CheckTest(unittest.TestCase):
             self.assertTrue(run_check(paths, cfg).ok)
             items = {item["source"]: item for item in Store(paths).load_items()["items"]}
             self.assertEqual(items["gmail"]["draft"]["text"], "Thursday at 10 works. Bringing the numbers.")
+            argv = json.loads((last_run(paths) / "fake-argv.json").read_text())
+            self.assertNotIn(UPDATE, argv[argv.index("--allowedTools") + 1].split(","))
+            self.assertEqual(guard_code(last_run(paths), UPDATE, {"draftId": "r0000001"}), 2)
+            shown = render_list(Store(paths).load_items(), {}, now_utc())
+            row = [line for line in shown.splitlines() if "Confirm Thursday" in line][0]
+            self.assertTrue(row.endswith("draft out of date"), row)
+            self.assertIn("Gmail draft to pat@example.com, sam@example.com, written before the latest",
+                          " ".join(line.strip() for line in shown.splitlines()))
 
     def test_invalid_result_changes_nothing(self):
         with TempHome() as home:

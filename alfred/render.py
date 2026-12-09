@@ -35,7 +35,7 @@ def note(item) -> str:
     if draft.get("needs_input"):
         return "draft needs input"
     if draft.get("to") == "gmail" and draft.get("gmail_draft_id"):
-        return "draft in Gmail"
+        return "draft out of date" if draft.get("outdated") else "draft in Gmail"
     if draft.get("text"):
         return "draft ready"
     return ""
@@ -82,7 +82,20 @@ def row(item, now, width) -> str:
     left = "%-5s %-4s %-6s %-7s " % (item.get("urgency", ""), item["id"], label, item.get("kind", ""))
     room = max(20, width - len(left) - NOTE_WIDTH - 2)
     middle = _middle(clean(item.get("title")), clean(item.get("where"), 30), waited, room)
-    return ("%s%-*s  %s" % (left, room, middle[:room], note(item))).rstrip()
+    line = ("%s%-*s  %s" % (left, room, middle[:room], note(item))).rstrip()
+    indent = " " * len(left)
+    return "\n".join([line] + [indent + part for part in
+                                textwrap.wrap(clean(mail_draft(item)), max(20, width - len(left)))])
+
+
+def mail_draft(item) -> str:
+    """Where a mail draft in the mailbox goes, and whether newer mail came after it."""
+    draft = item.get("draft") or {}
+    if draft.get("to") != "gmail" or not draft.get("gmail_draft_id"):
+        return ""
+    recipients = ", ".join(draft.get("recipients") or []) or "no recipients"
+    return "Gmail draft to %s%s" % (recipients, ", written before the latest mail"
+                                     if draft.get("outdated") else "")
 
 
 KEYS = "r review  o open  d done  x dismiss  c check now  p prefs  q quit"
@@ -115,10 +128,7 @@ def destination(item) -> str:
             return "replying in %s, thread %s" % (channel, clean(refs["thread_ts"], 40))
         return "replying in %s, not in a thread" % channel
     if draft.get("to") == "gmail":
-        if not draft.get("gmail_draft_id"):
-            return "for Gmail"
-        recipients = ", ".join(clean(r, 80) for r in draft.get("recipients") or [])
-        return "saved in Gmail" + (", to %s" % recipients if recipients else "")
+        return "saved in Gmail" if draft.get("gmail_draft_id") else "for Gmail"
     return "not sent anywhere"
 
 

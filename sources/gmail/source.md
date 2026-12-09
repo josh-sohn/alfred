@@ -34,15 +34,12 @@ The person answered when the thread has a message from them after the ask. Close
   `replyToMessageId` set to the message being answered, `to` set to the people the reply goes
   to, subject `Re: <subject>`, and a plain-text `body`. Return its id as `gmail_draft_id` and
   its `viewUrl` as `url`.
-- An item that has a `gmail_draft_id` and new activity: fetch the draft first. If its body no
-  longer matches the draft text in `open-items.json`, the person edited it: leave it alone.
-  Otherwise call the update-draft tool with that `draftId` and the new body.
-- An item that has a `gmail_draft_id` and no new activity: do not touch it, and leave `draft`
-  out of the item; Alfred keeps the one it has.
+- An item that has a `gmail_draft_id`: call no draft tool for it, even when new mail arrived,
+  and leave `draft` out of the item. The draft is the person's now; Alfred keeps the one it
+  has and tells them when newer mail came after it.
 
-The draft tools take only `replyToMessageId` (create) or `draftId` (update), `to`, `subject`
-and a plain-text `body`; any other argument, such as cc, bcc, HTML or attachments, is blocked.
-The create-draft tool is blocked without `replyToMessageId`, and the update-draft tool works
-only on drafts Alfred made. Alfred shows the person the body and recipients the tool calls
-wrote, not what you report. Never send, delete or forward mail. Return `"to": "gmail"`.
+The create-draft tool takes only `replyToMessageId`, `to`, `subject` and a plain-text `body`;
+any other argument, such as cc, bcc, HTML or attachments, is blocked, and so is a call without
+`replyToMessageId`. Alfred shows the person the body and recipients the tool call wrote, not
+what you report. Never change, send, delete or forward mail or drafts. Return `"to": "gmail"`.
 When `dry_run` is true, call no draft tool and return the draft text only.

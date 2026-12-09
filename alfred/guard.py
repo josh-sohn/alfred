@@ -91,10 +91,6 @@ def check(rules, event):
         if not args.get(key):
             return _block("%s: %r is required" % (tool, key))
 
-    for key, choices in (rule.get("one_of") or {}).items():
-        if args.get(key) not in choices:
-            return _block("%s: %r must be one Alfred created" % (tool, key))
-
     limit = rule.get("max_calls")
     if limit is not None:
         return _count_and_check(rules, tool, int(limit))

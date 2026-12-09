@@ -6,16 +6,13 @@
     {
       "about": "Google's Gmail MCP server, as the claude.ai Gmail connector exposes it.",
       "match": "gmail",
-      "read": ["search_threads", "get_thread", "get_message", "get_draft"],
-      "draft": ["create_draft", "update_draft"],
+      "read": ["search_threads", "get_thread", "get_message"],
+      "draft": ["create_draft"],
       "send": [],
-      "draft_write": {"create": "create_draft", "id_fields": ["id", "draftId"],
-                      "update": "update_draft", "update_id": "draftId", "to": "to", "body": "body"},
+      "draft_write": {"create": "create_draft", "id_fields": ["id", "draftId"], "to": "to", "body": "body"},
       "guard": {
         "create_draft": {"nonempty": ["replyToMessageId"], "max_calls": 25,
-                         "allowed_keys": ["replyToMessageId", "to", "subject", "body"]},
-        "update_draft": {"one_of": {"draftId": "$alfred_draft_ids"}, "max_calls": 25,
-                         "allowed_keys": ["draftId", "to", "subject", "body"]}
+                         "allowed_keys": ["replyToMessageId", "to", "subject", "body"]}
       }
     }
   ]

@@ -130,6 +130,8 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
             and not up["draft"]["gmail_draft_id"]
         if up["draft"] is not None and not keep_edit and not keep_mailbox:
             existing["draft"] = up["draft"]
+        elif new_activity and old_draft and old_draft.get("gmail_draft_id"):
+            old_draft["outdated"] = True
         existing["updated_at"] = now_iso
         if existing in summary.reopened:
             existing["status"] = open_status(existing)

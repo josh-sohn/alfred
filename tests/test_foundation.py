@@ -177,13 +177,10 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(self.call({"allow": {"Read": {"equals": ["file_path"]}}}, "Read", {})[0], 2)
         self.assertEqual(self.call({"allow": {"Read": {"path_prefix": 7}}}, "Read", {"file_path": "/x"})[0], 2)
 
-    def test_nonempty_and_one_of(self):
-        rules = {"allow": {"create": {"nonempty": ["replyToMessageId"]},
-                           "update": {"one_of": {"draftId": ["d1"]}}}}
+    def test_nonempty(self):
+        rules = {"allow": {"create": {"nonempty": ["replyToMessageId"]}}}
         self.assertEqual(self.call(rules, "create", {"to": ["a@example.com"]})[0], 2)
         self.assertEqual(self.call(rules, "create", {"replyToMessageId": "m1"})[0], 0)
-        self.assertEqual(self.call(rules, "update", {"draftId": "d2"})[0], 2)
-        self.assertEqual(self.call(rules, "update", {"draftId": "d1"})[0], 0)
 
 
 class PublicSafetyTest(unittest.TestCase):

@@ -9,8 +9,9 @@ has, and keeps one list of what needs you, each item with a drafted reply.
 ```
 Alfred  |  3 need you  |  last check 11:30 ok  |  next 14:30
 
-now   9hv  Gmail  meeting Confirm Thursday's sync (Sync next week, 3d)             draft in Gmail
-today nev  Slack  review  Review the launch checklist (#example-launch, 26h)       needs your choice
+now   9hv  Gmail  meeting Confirm Thursday's sync (Sync next week, 3d)            draft in Gmail
+                          Gmail draft to pat@example.com
+today nev  Slack  review  Review the launch checklist (#example-launch, 26h)      needs your choice
 later fzg  Slack  fyi     Question about the launch date (#example-team, 2h)
 
 r review  o open  d done  x dismiss  c check now  p prefs  q quit
@@ -74,7 +75,9 @@ tool disappears from the session.
     marked "may have been sent" and Alfred will not send it again.
   - `m` copies the draft and opens the conversation, so you send it yourself.
   - `e` edits it, `x` dismisses it, `n` leaves it for later.
-- Mail replies are already drafts in your mailbox; send or change them there.
+- Mail replies are already drafts in your mailbox; send or change them there. The list shows
+  who each one is addressed to. Alfred never changes a mail draft once it is in the mailbox:
+  if newer mail arrives on the thread, the list says the draft was written before it.
 - `d` done, `x` dismiss, `o` open. Items you answer anywhere else drop off at the next check.
 - Every command also works from a shell: `alfred list`, `alfred done <id>`,
   `alfred dismiss <id>`, `alfred list --json`.
