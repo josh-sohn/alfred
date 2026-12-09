@@ -171,6 +171,12 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(self.call(rules, "send", {"channel_id": "C0000000001", "message": "hi",
                                                    "reply_broadcast": True})[0], 2)
 
+    def test_a_call_the_guard_cannot_check_is_refused(self):
+        # Each of these makes the check itself fail; the harness would let any exit but 2 through.
+        self.assertEqual(self.call({"allow": {"Read": {"max_calls": "many"}}}, "Read", {})[0], 2)
+        self.assertEqual(self.call({"allow": {"Read": {"equals": ["file_path"]}}}, "Read", {})[0], 2)
+        self.assertEqual(self.call({"allow": {"Read": {"path_prefix": 7}}}, "Read", {"file_path": "/x"})[0], 2)
+
     def test_nonempty_and_one_of(self):
         rules = {"allow": {"create": {"nonempty": ["replyToMessageId"]},
                            "update": {"one_of": {"draftId": ["d1"]}}}}

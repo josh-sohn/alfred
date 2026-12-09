@@ -102,15 +102,16 @@ def check(rules, event):
 
 
 def main(argv):
+    """Exit 2 on anything unexpected: the harness lets a call through on any other failure."""
     if len(argv) != 2:
         return _block("usage: guard.py RULES.json")
     try:
         with open(argv[1], encoding="utf-8") as handle:
             rules = json.load(handle)
         event = json.load(sys.stdin)
-    except (OSError, ValueError) as exc:
-        return _block("cannot read rules or event: %s" % exc)
-    code = check(rules, event)
+        code = check(rules, event)
+    except Exception as exc:
+        return _block("cannot check this call, so it is refused: %s" % exc)
     _log(rules, {"tool": event.get("tool_name"), "allowed": code == 0})
     return code
 

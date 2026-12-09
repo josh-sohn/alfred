@@ -116,6 +116,7 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
                 continue
             existing["closed_at"] = None
             existing["close_reason"] = None
+            existing["sent"] = None
             summary.reopened.append(existing)
         else:
             summary.updated.append(existing)
@@ -174,6 +175,11 @@ def housekeeping(doc, now) -> bool:
         kept.append(item)
     doc["items"] = kept
     return changed
+
+
+def maybe_sent(item) -> bool:
+    """A send went out to the service but never came back confirmed: it may have been posted."""
+    return (item.get("sent") or {}).get("confirmed") is False
 
 
 def find(doc, ref):

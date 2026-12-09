@@ -70,8 +70,8 @@ tool disappears from the session.
     it, Alfred shows it again instead of sending. Alfred re-reads the conversation first and
     does not send if someone wrote since the draft or you already replied. A draft that still
     holds a bracketed question for you is not sent. Slack marks messages sent this way as sent
-    through your AI app. If Alfred cannot confirm whether a send went through, it says so and
-    does not offer it again.
+    through your AI app. If Alfred cannot confirm whether a send went through, the item stays
+    marked "may have been sent" and Alfred will not send it again.
   - `m` copies the draft and opens the conversation, so you send it yourself.
   - `e` edits it, `x` dismisses it, `n` leaves it for later.
 - Mail replies are already drafts in your mailbox; send or change them there.

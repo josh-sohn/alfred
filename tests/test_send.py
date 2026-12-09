@@ -8,6 +8,7 @@ from helpers import FIXTURES, TempHome
 
 from alfred import config as config_mod
 from alfred import merge, review
+from alfred.render import render_detail, render_list
 from alfred.send import send_item
 from alfred.state import Store, iso, now_utc, write_json
 
@@ -208,6 +209,18 @@ class SendTest(unittest.TestCase):
             self.assertEqual(item["status"], "waiting_on_you")
             self.assertEqual(review.pending(store.load_items()), [])
             self.assertEqual(len(events(paths, "send_unknown")), 1)
+            doc = store.load_items()
+            self.assertIn("may have been sent", render_list(doc, {}, now_utc()))
+            self.assertNotIn("you're sending it", render_list(doc, {}, now_utc()))
+            self.assertIn("may have been sent, check first", render_detail(doc["items"][0]))
+
+            # Offered again later (say a check reopened it): s must not send it blindly.
+            store.update_items(lambda d: d["items"][0].update(status="awaiting_choice"))
+            script(home, [READ, send_step()], "sent")
+            again = send_item(paths, cfg, store.load_items()["items"][0])
+            self.assertIn("may already have gone", again.message)
+            self.assertEqual(len(send_runs(paths)), 1)
+            self.assertEqual(events(paths, "sent"), [])
 
 
 class ReviewSendTest(unittest.TestCase):

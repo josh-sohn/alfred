@@ -96,6 +96,9 @@ def send_item(paths, cfg, shown, cancel=None) -> SendResult:
     draft = item.get("draft") or {}
     if item.get("status") != "awaiting_choice" or draft.get("to") != "slack" or not draft.get("text"):
         return SendResult("error", "This item has no Slack reply waiting for your choice.")
+    if merge.maybe_sent(item):
+        return SendResult("unknown", "Not sent: an earlier send of this reply may already have gone. "
+                                     "Check the conversation, then send it yourself if it is not there.")
     if approval(item) != approval(shown):
         return SendResult("changed", "Not sent: the draft or where it goes changed since it was "
                                      "shown. Here it is again.")
@@ -178,7 +181,8 @@ def settle(store, item, payload, send, outcome, approved_at, run_dir) -> SendRes
         def mark(doc):
             target = merge.find(doc, item["id"])
             merge.set_status(doc, item["id"], "sent", now_iso, reason="sent for you")
-            target["sent"] = {"at": now_iso, "permalink": permalink, "approved_at": approved_at}
+            target["sent"] = {"at": now_iso, "permalink": permalink, "approved_at": approved_at,
+                              "confirmed": True}
         store.update_items(mark)
         store.event("sent", item=item["id"], source=item["source"], to=payload["to"],
                     thread=payload["thread"], text=call.input.get(send["text"], ""),
@@ -189,7 +193,11 @@ def settle(store, item, payload, send, outcome, approved_at, run_dir) -> SendRes
         return SendResult("sent", "Sent.", permalink)
 
     if let_through(run_dir, payload["tools"]["send"]):
-        store.update_items(lambda doc: merge.set_status(doc, item["id"], "waiting_on_you", now_iso))
+        def mark_unknown(doc):
+            target = merge.set_status(doc, item["id"], "waiting_on_you", now_iso)
+            target["sent"] = {"at": now_iso, "permalink": "", "approved_at": approved_at,
+                              "confirmed": False}
+        store.update_items(mark_unknown)
         store.event("send_unknown", item=item["id"], error=(outcome.error or "")[:200])
         return SendResult("unknown", "It may have been sent: the send started but Alfred could not "
                                      "confirm it. Check the conversation before sending it yourself.")

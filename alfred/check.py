@@ -7,7 +7,6 @@ folder and returns a JSON result, which Alfred validates and merges into the lis
 from __future__ import annotations
 
 import json
-import re
 import shutil
 from datetime import timedelta
 from pathlib import Path
@@ -153,20 +152,46 @@ def draft_ids(doc):
     return ids
 
 
-def returned_by(calls, value) -> bool:
-    """Does value appear as a whole token in the answer of one of these successful calls?"""
-    token = re.compile(r"(?<![\w-])%s(?![\w-])" % re.escape(value))
-    return any(call.ok and token.search(call.result or "") for call in calls)
+def json_answers(text):
+    """The JSON objects in a tool's answer: the answer itself, or each of its text blocks."""
+    try:
+        answer = json.loads(text or "")
+    except ValueError:
+        return []
+    objects = []
+    for block in answer if isinstance(answer, list) else [answer]:
+        if isinstance(block, dict) and block.get("type") == "text":
+            try:
+                block = json.loads(block.get("text") or "")
+            except ValueError:
+                continue
+        if isinstance(block, dict):
+            objects.append(block)
+    return objects
 
 
-def keep_own_draft_ids(doc, result, calls) -> None:
-    """Drop a reported mail draft id unless a draft call of this check returned it, or the item
+def created_draft_ids(resolved, calls) -> set:
+    """Ids of the drafts this check's own successful create calls made, read from the id field."""
+    ids = set()
+    for found in resolved.values():
+        spec = found.server.get("draft_create") or {}
+        tool = found.name(spec.get("tool"))
+        for call in calls:
+            if tool and call.ok and call.name == tool:
+                for answer in json_answers(call.result):
+                    ids.update(answer[field] for field in spec.get("id_fields", [])
+                               if isinstance(answer.get(field), str) and answer[field])
+    return ids
+
+
+def keep_own_draft_ids(doc, result, created) -> None:
+    """Drop a reported mail draft id unless a create call of this check returned it, or the item
     already had it. Only such ids are later allowed for updates, so Alfred changes only its own."""
     stored = {item["key"]: (item.get("draft") or {}).get("gmail_draft_id") for item in doc.get("items", [])}
     for up in result["upsert"]:
         draft = up.get("draft") or {}
         claimed = draft.get("gmail_draft_id")
-        if claimed and claimed != stored.get(up["key"]) and not returned_by(calls, claimed):
+        if claimed and claimed != stored.get(up["key"]) and claimed not in created:
             draft["gmail_draft_id"] = ""
             draft["url"] = ""
 
@@ -293,11 +318,10 @@ def _run(paths, cfg, adapter, store, run_dir, started, dry_run, cancel, report):
         report.ok = True
         return None
     now_iso = iso(now_utc())
-    draft_tools = {tool for found in resolved.values() for tool in found.tools("draft")}
-    draft_calls = [call for call in outcome.tool_calls if call.name in draft_tools]
+    created = created_draft_ids(resolved, outcome.tool_calls)
 
     def apply(doc):
-        keep_own_draft_ids(doc, result, draft_calls)
+        keep_own_draft_ids(doc, result, created)
         return merge.apply_result(doc, result, iso(started), now_iso)
     report.summary = store.update_items(apply)
     _update_seen(store, result, resolved, started, now_iso)

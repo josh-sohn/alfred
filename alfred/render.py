@@ -26,6 +26,8 @@ def age(stamp, now) -> str:
 
 def note(item) -> str:
     draft = item.get("draft") or {}
+    if merge.maybe_sent(item):
+        return "may have been sent"
     if item.get("status") == "awaiting_choice":
         return "needs your choice"
     if item.get("status") == "waiting_on_you":
@@ -59,7 +61,7 @@ def header(doc, status, next_check, checking) -> str:
     return "  |  ".join(parts)
 
 
-NOTE_WIDTH = 17  # the longest note
+NOTE_WIDTH = 18  # the longest note
 
 
 def _middle(title, where, waited, room) -> str:
@@ -130,6 +132,8 @@ def render_detail(item, width=100) -> str:
     excerpt = clean(item.get("excerpt"))
     if excerpt:
         lines += textwrap.wrap('"%s"' % excerpt, width) + [""]
+    if merge.maybe_sent(item):
+        lines += ["This reply may have been sent, check first.", ""]
     if draft.get("text"):
         lines.append("Draft, %s%s:" % (destination(item),
                                        ", needs your input" if draft.get("needs_input") else ""))

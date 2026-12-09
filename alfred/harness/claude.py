@@ -178,7 +178,7 @@ def parse_stream(path) -> Outcome:
                     call = calls[block["tool_use_id"]]
                     call.ok = not block.get("is_error")
                     raw = block.get("content")
-                    call.result = raw if isinstance(raw, str) else json.dumps(raw)[:2000]
+                    call.result = raw if isinstance(raw, str) else json.dumps(raw)
         elif kind == "result":
             outcome.text = event.get("result") or ""
             outcome.structured = event.get("structured_output")

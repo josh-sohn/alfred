@@ -9,6 +9,7 @@
       "read": ["search_threads", "get_thread", "get_message", "get_draft"],
       "draft": ["create_draft", "update_draft"],
       "send": [],
+      "draft_create": {"tool": "create_draft", "id_fields": ["id", "draftId"]},
       "guard": {
         "create_draft": {"nonempty": ["replyToMessageId"], "max_calls": 25},
         "update_draft": {"one_of": {"draftId": "$alfred_draft_ids"}, "max_calls": 25}

@@ -113,6 +113,20 @@ class CheckTest(unittest.TestCase):
             rules = json.loads((last_run(paths) / "guard-rules.json").read_text())
             self.assertEqual(rules["allow"]["mcp__claude_ai_Gmail__update_draft"]["one_of"]["draftId"], [])
 
+    def test_draft_id_must_be_the_create_answers_id_not_text_in_it(self):
+        # The connector answers in MCP text blocks and echoes the body, which a message talked
+        # the model into filling with the id of the person's own draft.
+        answer = json.dumps({"id": "r0000001", "message": {"body": "Thursday works. r0000077"}})
+        for claimed, kept in (("r0000077", ""), ("r0000001", "r0000001")):
+            with TempHome() as home:
+                script = json.loads((FIXTURES / "check-script.json").read_text())
+                script["steps"][-1]["response"] = [{"type": "text", "text": answer}]
+                script["structured"]["upsert"][1]["draft"]["gmail_draft_id"] = claimed
+                paths, cfg = setup(home, script)
+                self.assertTrue(run_check(paths, cfg).ok)
+                items = {item["source"]: item for item in Store(paths).load_items()["items"]}
+                self.assertEqual(items["gmail"]["draft"]["gmail_draft_id"], kept)
+
     def test_invalid_result_changes_nothing(self):
         with TempHome() as home:
             paths, cfg = setup(home, {"synthetic": True, "steps": [],
