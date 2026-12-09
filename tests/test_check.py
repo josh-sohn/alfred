@@ -1,12 +1,13 @@
 """A check end to end against the fake harness: real guard, real merge, synthetic data."""
 
 import json
+import signal
 import subprocess
 import sys
 import unittest
 
 import helpers  # noqa: F401
-from helpers import FIXTURES, TempHome, fixture
+from helpers import FIXTURES, TempHome, alfred_signals, fixture, process_gone, signal_when
 
 from alfred import config as config_mod
 from alfred import merge
@@ -381,6 +382,17 @@ class CheckTest(unittest.TestCase):
                 self.assertIn(error, report.error)
                 self.assertEqual(Store(paths).load_items()["items"], [])
                 self.assertEqual(unshown_events(paths), [("r0000001", MAIL_KEY)], ending)
+
+    def test_a_hangup_stops_the_check_session(self):
+        with TempHome() as home, alfred_signals():
+            paths, cfg = setup(home, {"synthetic": True, "steps": [], "sleep": 60})
+            write_json(paths.tools_cache, {"harness": "claude", "at": iso(now_utc()),
+                                           "tools": fixture("claude-tools.json")["tools"]})
+            signal_when(lambda: any(paths.runs_dir.glob("*-check/fake-pid")), signal.SIGHUP)
+            with self.assertRaises(KeyboardInterrupt):
+                run_check(paths, cfg)
+            pid = int(next(paths.runs_dir.glob("*-check/fake-pid")).read_text())
+            self.assertTrue(process_gone(pid))
 
     def test_invalid_result_changes_nothing(self):
         with TempHome() as home:

@@ -1,10 +1,11 @@
 """Sending one approved Slack reply, against the fake harness with the real guard. Synthetic."""
 
 import json
+import signal
 import unittest
 
 import helpers  # noqa: F401
-from helpers import FIXTURES, TempHome
+from helpers import FIXTURES, TempHome, alfred_signals, process_gone, signal_when
 
 from alfred import config as config_mod
 from alfred import merge, review
@@ -197,6 +198,25 @@ class SendTest(unittest.TestCase):
             result = send_item(paths, cfg, shown)
             self.assertIn("does not match", result.message)
             self.assertEqual(send_runs(paths), [])
+
+    def test_a_send_cut_off_by_sigterm_is_stopped_and_marked_possibly_sent(self):
+        def send_let_through():
+            return any(
+                any(json.loads(line) == {"allowed": True, "tool": SEND}
+                    for line in (run / "guard.log").read_text().splitlines() if line.startswith("{"))
+                for run in send_runs(paths) if (run / "guard.log").exists())
+
+        with TempHome() as home, alfred_signals():
+            paths, cfg, store, shown = seed(home)
+            script(home, [READ, dict(send_step(), pause=60)])
+            signal_when(send_let_through, signal.SIGTERM)
+            result = send_item(paths, cfg, shown)
+            self.assertEqual(result.outcome, "unknown", result.message)
+            pid = int((send_runs(paths)[-1] / "fake-pid").read_text())
+            self.assertTrue(process_gone(pid))
+            item = store.load_items()["items"][0]
+            self.assertEqual(item["status"], "waiting_on_you")
+            self.assertIs(item["sent"]["confirmed"], False)
 
     def test_send_that_may_have_gone_is_not_offered_again(self):
         with TempHome() as home:

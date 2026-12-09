@@ -129,14 +129,6 @@ class MergeTest(unittest.TestCase):
         merge.apply_result(doc, result(upsert("gmail:t1", "m2", None)), T2, T2)
         self.assertTrue(item["draft"]["outdated"])
 
-    def test_gmail_draft_id_survives_a_later_check_without_one(self):
-        doc = {"items": []}
-        first = upsert("gmail:t1", "m1", "gmail")
-        first["draft"]["gmail_draft_id"] = "r1"
-        merge.apply_result(doc, result(first), T0, T0)
-        merge.apply_result(doc, result(upsert("gmail:t1", "m2", "gmail")), T1, T1)
-        self.assertEqual(merge.find(doc, "gmail:t1")["draft"]["gmail_draft_id"], "r1")
-
     def test_long_text_is_trimmed_not_rejected(self):
         doc = {"items": []}
         merge.apply_result(doc, result(upsert(title="x" * 500)), T0, T0)

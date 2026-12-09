@@ -37,17 +37,19 @@ r review  o open  d done  x dismiss  c check now  p prefs  q quit
 
 - Checks run at fixed times (default 08:30, 11:30, 14:30 and 17:30 on weekdays) while
   `alfred watch` is open. Press `c` to check now.
-- When the laptop sleeps or the pane is closed, nothing runs. The next check catches up from
-  where the last one stopped, so messages are late, not lost.
+- When the laptop sleeps or the pane is closed, nothing runs: closing the pane stops a check or
+  a send that is under way. The next check catches up from where the last one stopped, so
+  messages are late, not lost.
 - Each check is one agent session on your own plan, so a few checks a day is the intended
   pace. Alfred gives each session only the tools it needs, which keeps it small.
 - If Alfred saw a check create a mail draft that the list does not show, for example a second
   draft on a thread that already has one, `events.jsonl` in the state folder names it
-  (`unshown_draft`). That holds when a check succeeds, fails, times out or is stopped from the
-  pane. After such a failed or stopped check, the next check may write a second draft on the
-  same thread; the first is named there if Alfred saw it created. A draft whose creation was
-  still under way when the check stopped is not named.
-- A check interrupted with Ctrl-C in a shell names no draft it wrote in `events.jsonl`.
+  (`unshown_draft`). That holds when a check succeeds, fails, times out or is stopped in the
+  pane (`q`, Ctrl-C or closing the pane). After such a failed or stopped check, the next check
+  may write a second draft on the same thread; the first is named there if Alfred saw it
+  created. A draft whose creation was still under way when the check stopped is not named.
+- `alfred check` run in a shell and interrupted there (Ctrl-C, closing the terminal or a kill)
+  stops its session but names no draft it wrote in `events.jsonl`.
 
 ## Setup
 

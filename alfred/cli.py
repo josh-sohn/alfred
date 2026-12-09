@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import signal
 import sys
 
 from alfred import __version__
@@ -202,7 +203,19 @@ def build_parser():
     return parser
 
 
+def _interrupt(signum, frame):
+    raise KeyboardInterrupt
+
+
+def stop_on_hangup() -> None:
+    """Closing the pane or terminal (SIGHUP) or a plain kill (SIGTERM) stops Alfred the way Ctrl-C
+    does, so a running session is killed and a send is settled, never left running unsupervised."""
+    for sig in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(sig, _interrupt)
+
+
 def main(argv=None) -> int:
+    stop_on_hangup()
     parser = build_parser()
     args = parser.parse_args(argv)
     if not getattr(args, "func", None):

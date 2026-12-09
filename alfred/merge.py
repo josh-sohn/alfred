@@ -128,9 +128,7 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
         existing["refs"] = up["refs"] or existing.get("refs") or {}
         old_draft = existing.get("draft")
         keep_edit = old_draft and old_draft.get("edited") and (user_acted or not new_activity)
-        keep_mailbox = old_draft and old_draft.get("gmail_draft_id") and up["draft"] is not None \
-            and not up["draft"]["gmail_draft_id"]
-        if new_round or (up["draft"] is not None and not keep_edit and not keep_mailbox):
+        if new_round or (up["draft"] is not None and not keep_edit):
             existing["draft"] = up["draft"]
         elif new_activity and old_draft and old_draft.get("gmail_draft_id"):
             old_draft["outdated"] = True

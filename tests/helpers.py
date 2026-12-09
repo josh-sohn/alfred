@@ -3,8 +3,12 @@
 import json
 import os
 import shutil
+import signal
 import sys
 import tempfile
+import threading
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -18,6 +22,42 @@ FAKE_CLAUDE = REPO / "tests" / "fakes" / "fake_claude.py"
 def fixture(name):
     with open(FIXTURES / name, encoding="utf-8") as handle:
         return json.load(handle)
+
+
+@contextmanager
+def alfred_signals():
+    """Alfred's own SIGHUP and SIGTERM handling, as `alfred` installs it, for one test."""
+    from alfred import cli
+
+    saved = {sig: signal.getsignal(sig) for sig in (signal.SIGHUP, signal.SIGTERM)}
+    cli.stop_on_hangup()
+    try:
+        yield
+    finally:
+        for sig, handler in saved.items():
+            signal.signal(sig, handler)
+
+
+def signal_when(ready, signum, timeout=30.0):
+    """Send signum to this process as soon as ready() is true."""
+    def watch():
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if ready():
+                os.kill(os.getpid(), signum)
+                return
+            time.sleep(0.02)
+    thread = threading.Thread(target=watch, daemon=True)
+    thread.start()
+    return thread
+
+
+def process_gone(pid) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
 
 
 class TempHome:
