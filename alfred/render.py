@@ -35,6 +35,8 @@ def note(item) -> str:
     if draft.get("needs_input"):
         return "draft needs input"
     if draft.get("to") == "gmail" and draft.get("gmail_draft_id"):
+        if draft.get("unchecked"):
+            return "draft not checked"
         return "draft out of date" if draft.get("outdated") else "draft in Gmail"
     if draft.get("text"):
         return "draft ready"
@@ -94,8 +96,9 @@ def mail_draft(item) -> str:
     if draft.get("to") != "gmail" or not draft.get("gmail_draft_id"):
         return ""
     recipients = ", ".join(draft.get("recipients") or []) or "no recipients"
-    return "Gmail draft to %s%s" % (recipients, ", written before the latest mail"
-                                     if draft.get("outdated") else "")
+    return "Gmail draft to %s%s%s" % (
+        recipients, ", written before the latest mail" if draft.get("outdated") else "",
+        "; Alfred could not check it is still in Gmail" if draft.get("unchecked") else "")
 
 
 KEYS = "r review  o open  d done  x dismiss  c check now  p prefs  q quit"

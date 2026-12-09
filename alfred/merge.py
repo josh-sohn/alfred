@@ -215,6 +215,12 @@ def visible(doc, include_closed=False):
         item.get("asked_at") or item.get("first_seen_at") or ""))
 
 
+def recorded_drafts(doc):
+    """Every mail draft Alfred made and still remembers, open or closed item: key -> draft id."""
+    return {item["key"]: item["draft"]["gmail_draft_id"] for item in doc.get("items", [])
+            if (item.get("draft") or {}).get("gmail_draft_id")}
+
+
 def open_snapshot(doc):
     """What a check needs to know about items already on the list."""
     snapshot = []

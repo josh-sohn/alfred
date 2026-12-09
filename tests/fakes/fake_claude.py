@@ -6,7 +6,7 @@ and is not in --allowedTools is denied (nobody can approve), and every PreToolUs
 --settings runs before a call and blocks it on exit code 2.
 
 FAKE_CLAUDE_TOOLS   JSON file with "tools" and "servers" the session can see
-FAKE_CLAUDE_SCRIPT  JSON file: {"steps": [{"tool", "input", "response", "die"}], "structured",
+FAKE_CLAUDE_SCRIPT  JSON file: {"steps": [{"tool", "input", "response", "error", "die"}], "structured",
                     "text", "exit", "is_error", "sleep"}; "{cwd}" in inputs becomes the working
                     directory. A step with "die" ends the session once its call is allowed,
                     before any result, as a crash or a kill would. "sleep" waits that many
@@ -149,6 +149,7 @@ def main():
                         result = handle.read()
                 else:
                     result = step.get("response", "ok")
+                    error = bool(step.get("error"))
                 delivered = delivered or tool == "StructuredOutput"
         emit({"type": "user", "message": {"content": [
             {"type": "tool_result", "tool_use_id": use_id, "content": result, "is_error": error}]}})

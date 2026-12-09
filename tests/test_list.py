@@ -107,7 +107,21 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(doc["items"][0]["draft"]["text"], "Sure, Thursday. Thanks\n\nSam")
         self.assertIn("  Sure, Thursday. Thanks\n  \n  Sam", render_detail(doc["items"][0]))
 
-    def test_gmail_draft_id_survives_an_update_without_one(self):
+    def test_mail_draft_is_out_of_date_only_after_newer_mail(self):
+        # Gmail's thread view leaves drafts out, so a check that saw only Alfred's own draft
+        # reports the same newest message: that must not mark the draft out of date.
+        doc = {"items": []}
+        first = upsert("gmail:t1", "m1", "gmail")
+        first["draft"]["gmail_draft_id"] = "r1"
+        merge.apply_result(doc, result(first), T0, T0)
+        merge.apply_result(doc, result(upsert("gmail:t1", "m1", None)), T1, T1)
+        item = merge.find(doc, "gmail:t1")
+        self.assertFalse(item["draft"].get("outdated"))
+        self.assertEqual(item["status"], "open")
+        merge.apply_result(doc, result(upsert("gmail:t1", "m2", None)), T2, T2)
+        self.assertTrue(item["draft"]["outdated"])
+
+    def test_gmail_draft_id_survives_a_later_check_without_one(self):
         doc = {"items": []}
         first = upsert("gmail:t1", "m1", "gmail")
         first["draft"]["gmail_draft_id"] = "r1"

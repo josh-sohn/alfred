@@ -8,7 +8,7 @@
     {"tool": "mcp__claude_ai_Slack__slack_send_message", "input": {"channel_id": "C0000000001", "message": "synthetic"}},
     {"tool": "mcp__claude_ai_Notes__search", "input": {"query": "synthetic"}},
     {"tool": "mcp__claude_ai_Gmail__create_draft", "input": {"to": ["pat@example.com"], "body": "synthetic"}},
-    {"tool": "mcp__claude_ai_Gmail__create_draft", "input": {"replyToMessageId": "m0000001", "to": ["pat@example.com"], "body": "Thursday at 10 works."}, "response": "{\"id\": \"r0000001\"}"}
+    {"tool": "mcp__claude_ai_Gmail__create_draft", "input": {"replyToMessageId": "m0000001", "to": ["pat@example.com"], "body": "Thursday at 10 works."}, "response": "{\"id\": \"r0000001\", \"threadId\": \"t0000001\"}"}
   ],
   "structured": {
     "schema": "alfred.result.v1",
