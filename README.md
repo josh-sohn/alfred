@@ -20,9 +20,10 @@ r:review o:open d:done x:dismiss z:snooze f:redraft c:check p:prefs q:quit
 ## What it promises
 
 - **Nothing is sent without your yes for that one message.** A check has no tool that sends.
-  Mail replies become drafts in your mailbox. A Slack reply waits in the list until you choose:
-  Alfred sends it for you, or you send it yourself. Alfred never deletes a mail draft, never
-  reads or changes one unless you ask for a fresh draft, and never leaves a draft inside Slack.
+  Mail replies become drafts in your mailbox; Alfred never deletes one, and never reads or
+  changes one unless you ask for a fresh draft. Alfred never leaves anything inside Slack: a
+  reply is shown here, and Alfred asks whether to send it, one message at a time. You choose:
+  Alfred sends it for you, or you send it yourself.
 - **Your data stays yours.** Your messages are read by the model behind your own agent CLI,
   under your own plan or key, and go nowhere else. If your employer limits which AI providers
   may see work data, that limit applies here too. Alfred keeps its list in
