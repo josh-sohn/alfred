@@ -3,11 +3,15 @@
 An adapter module provides:
   NAME                       the name used in config.ini
   available() -> str | None  why it cannot run, or None when it can
-  run(run_dir, prompt, allow, deny, guard_rules, schema, model, timeout, tools) -> Outcome
+  run(run_dir, prompt, allow, deny, guard_rules, schema, model, timeout, tools, cancel) -> Outcome
+                             on any stop (timeout, cancel, interrupt, even a repeated one) it
+                             kills and reaps the session before returning or raising, so
+                             send.settle reads a final guard.log
   list_tools(run_dir, timeout) -> Outcome   (Outcome.init_tools holds every tool it can see)
   match_tool(name, bare, hint) -> bool      does a harness tool name stand for this bare tool
   is_connection_tool(name) -> bool          is it an MCP (connection) tool
   READ_TOOL, WRITE_TOOL                     the harness's built-in file tools
+A new adapter is also added to HARNESSES and get() below.
 """
 
 from __future__ import annotations
