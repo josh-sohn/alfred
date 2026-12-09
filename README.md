@@ -43,6 +43,8 @@ r review  o open  d done  x dismiss  c check now  p prefs  q quit
   pace. Alfred gives each session only the tools it needs, which keeps it small.
 - If a check writes a mail draft that the list does not show, for example a second draft on a
   thread that already has one, `events.jsonl` in the state folder names it (`unshown_draft`).
+  After a check that stopped or timed out, the next check may write a second draft on the same
+  thread; the first is named there too.
 
 ## Setup
 

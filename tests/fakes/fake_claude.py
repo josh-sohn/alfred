@@ -10,7 +10,7 @@ FAKE_CLAUDE_SCRIPT  JSON file: {"steps": [{"tool", "input", "response", "die"}],
                     "text", "exit", "is_error", "sleep"}; "{cwd}" in inputs becomes the working
                     directory. A step with "die" ends the session once its call is allowed,
                     before any result, as a crash or a kill would. "sleep" waits that many
-                    seconds before the first step.
+                    seconds after the steps, before the final result.
 It writes its argv to fake-argv.json and its pid to fake-pid in the working directory.
 Without a script it answers the doctor's probes (write probe.txt) or replies "ok".
 """
@@ -118,7 +118,6 @@ def main():
 
     denials = []
     delivered = False
-    time.sleep(float(script.get("sleep") or 0))
     for number, step in enumerate(steps):
         tool, tool_input = step["tool"], step.get("input") or {}
         use_id = "toolu_%04d" % number
@@ -153,6 +152,7 @@ def main():
         emit({"type": "user", "message": {"content": [
             {"type": "tool_result", "tool_use_id": use_id, "content": result, "is_error": error}]}})
 
+    time.sleep(float(script.get("sleep") or 0))
     final = {"type": "result", "subtype": "success", "is_error": bool(script.get("is_error")),
              "result": script.get("text", "ok"), "permission_denials": denials,
              "total_cost_usd": 0.0}

@@ -313,49 +313,49 @@ def _run(paths, cfg, adapter, store, run_dir, started, dry_run, cancel, report):
     outcome = adapter.run(run_dir, CHECK_PROMPT, allow=allow, deny=deny,
                           guard_rules=run_dir / "guard-rules.json", schema=result_schema(),
                           model=cfg.model, timeout=cfg.timeout_minutes * 60, cancel=cancel)
-    if not outcome.ok:
-        return outcome.error or "the check failed"
-    result, error = parse_result(outcome)
-    if error:
-        return error
-    write_json(run_dir / "result.json", result)
-    enabled = set(resolved)
-    result["upsert"] = [up for up in result["upsert"] if up.get("source") in enabled
-                        and up.get("key", "").split(":", 1)[0] == up.get("source")]
-    result["close"] = [c for c in result["close"] if c.get("key", "").split(":", 1)[0] in enabled]
-    result["skip"] = [s for s in result["skip"] if s.get("key", "").split(":", 1)[0] in enabled]
-    report.sources.extend(result["sources"])
-    if dry_run:
-        report.dry_items = [merge.clean_upsert(up) for up in result["upsert"]]
-        report.dry_closes = result["close"]
+    writes = draft_writes(resolved, outcome.tool_calls)
+    unshown = writes
+    try:
+        if not outcome.ok:
+            return outcome.error or "the check failed"
+        result, error = parse_result(outcome)
+        if error:
+            return error
+        write_json(run_dir / "result.json", result)
+        enabled = set(resolved)
+        result["upsert"] = [up for up in result["upsert"] if up.get("source") in enabled
+                            and up.get("key", "").split(":", 1)[0] == up.get("source")]
+        result["close"] = [c for c in result["close"] if c.get("key", "").split(":", 1)[0] in enabled]
+        result["skip"] = [s for s in result["skip"] if s.get("key", "").split(":", 1)[0] in enabled]
+        report.sources.extend(result["sources"])
+        if dry_run:
+            report.dry_items = [merge.clean_upsert(up) for up in result["upsert"]]
+            report.dry_closes = result["close"]
+            report.ok = True
+            return None
+        now_iso = iso(now_utc())
+
+        def apply(doc):
+            keep_own_drafts(doc, result, writes)
+            return merge.apply_result(doc, result, iso(started), now_iso), unshown_drafts(doc, writes)
+        report.summary, unshown = store.update_items(apply)
+        _update_seen(store, result, resolved, started, now_iso)
+        status = store.load_status()
+        status.update({
+            "last_success_at": now_iso, "consecutive_failures": 0, "last_error": None,
+            "last_result": {"ok": True, "at": now_iso, "new": len(report.summary.new),
+                            "closed": len(report.summary.closed)},
+            "sources": report.sources,
+        })
+        store.save_status(status)
+        store.event("check", new=len(report.summary.new), updated=len(report.summary.updated),
+                    reopened=len(report.summary.reopened), closed=len(report.summary.closed),
+                    denials=len(outcome.denials))
         report.ok = True
         return None
-    now_iso = iso(now_utc())
-    writes = draft_writes(resolved, outcome.tool_calls)
-    unshown = {}
-
-    def apply(doc):
-        keep_own_drafts(doc, result, writes)
-        summary = merge.apply_result(doc, result, iso(started), now_iso)
-        unshown.update(unshown_drafts(doc, writes))
-        return summary
-    report.summary = store.update_items(apply)
-    for draft_id, written in sorted(unshown.items()):
-        store.event("unshown_draft", draft=draft_id, key=written["key"])
-    _update_seen(store, result, resolved, started, now_iso)
-    status = store.load_status()
-    status.update({
-        "last_success_at": now_iso, "consecutive_failures": 0, "last_error": None,
-        "last_result": {"ok": True, "at": now_iso, "new": len(report.summary.new),
-                        "closed": len(report.summary.closed)},
-        "sources": report.sources,
-    })
-    store.save_status(status)
-    store.event("check", new=len(report.summary.new), updated=len(report.summary.updated),
-                reopened=len(report.summary.reopened), closed=len(report.summary.closed),
-                denials=len(outcome.denials))
-    report.ok = True
-    return None
+    finally:
+        for draft_id, written in sorted(unshown.items()):
+            store.event("unshown_draft", draft=draft_id, key=written["key"])
 
 
 def _update_seen(store, result, resolved, started, now_iso):

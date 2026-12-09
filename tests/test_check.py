@@ -6,14 +6,14 @@ import sys
 import unittest
 
 import helpers  # noqa: F401
-from helpers import FIXTURES, TempHome
+from helpers import FIXTURES, TempHome, fixture
 
 from alfred import config as config_mod
 from alfred import merge
 from alfred.check import run_check
 from alfred.paths import REPO_DIR
 from alfred.render import render_list
-from alfred.state import Busy, DirLock, Store, now_utc, read_json
+from alfred.state import Busy, DirLock, Store, iso, now_utc, read_json, write_json
 
 
 def setup(home, script=None):
@@ -342,6 +342,25 @@ class CheckTest(unittest.TestCase):
             self.assertTrue(run_check(paths, cfg).ok)
             self.assertEqual(merge.find(Store(paths).load_items(), MAIL_KEY)["draft"]["gmail_draft_id"], "")
             self.assertEqual(unshown_events(paths), [("r0000001", "gmail:t0000099")])
+
+    def test_a_draft_written_by_a_check_that_fails_or_stops_is_logged(self):
+        import threading
+
+        create = {"tool": CREATE, "input": {"replyToMessageId": "m0000001", "to": ["pat@example.com"],
+                                            "body": "Thursday at 10 works."}, "response": CREATED}
+        cancel = threading.Event()
+        cancel.set()
+        for ending, stop in (({"exit": 1}, None), ({"is_error": True}, None),
+                             ({"structured": {"schema": "alfred.result.v1"}}, None),
+                             ({"sleep": 30}, cancel)):
+            with TempHome() as home:
+                paths, cfg = setup(home, dict({"synthetic": True, "steps": [create]}, **ending))
+                write_json(paths.tools_cache, {"harness": "claude", "at": iso(now_utc()),
+                                               "tools": fixture("claude-tools.json")["tools"]})
+                report = run_check(paths, cfg, cancel=stop)
+                self.assertFalse(report.ok, ending)
+                self.assertEqual(Store(paths).load_items()["items"], [])
+                self.assertEqual(unshown_events(paths), [("r0000001", MAIL_KEY)], ending)
 
     def test_invalid_result_changes_nothing(self):
         with TempHome() as home:
