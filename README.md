@@ -43,9 +43,11 @@ r review  o open  d done  x dismiss  c check now  p prefs  q quit
   pace. Alfred gives each session only the tools it needs, which keeps it small.
 - If Alfred saw a check create a mail draft that the list does not show, for example a second
   draft on a thread that already has one, `events.jsonl` in the state folder names it
-  (`unshown_draft`). After a check that stopped or timed out, the next check may write a second
-  draft on the same thread; the first is named there too if Alfred saw it created. A draft whose
-  creation was still under way when the check stopped is not named.
+  (`unshown_draft`). That holds when a check succeeds, fails, times out or is stopped from the
+  pane. After such a failed or stopped check, the next check may write a second draft on the
+  same thread; the first is named there if Alfred saw it created. A draft whose creation was
+  still under way when the check stopped is not named.
+- A check interrupted with Ctrl-C in a shell names no draft it wrote in `events.jsonl`.
 
 ## Setup
 

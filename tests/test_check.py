@@ -366,9 +366,11 @@ class CheckTest(unittest.TestCase):
     def test_a_draft_written_by_a_check_that_fails_or_stops_is_logged(self):
         create = {"tool": CREATE, "input": {"replyToMessageId": "m0000001", "to": ["pat@example.com"],
                                             "body": "Thursday at 10 works."}, "response": CREATED}
-        for ending, stops in (({"exit": 1}, False), ({"is_error": True}, False),
-                              ({"structured": {"schema": "alfred.result.v1"}}, False),
-                              ({"sleep": 60}, True)):
+        for ending, stops, error in (({"exit": 1}, False, "claude exited with 1"),
+                                     ({"is_error": True}, False, "claude reported error_during_execution"),
+                                     ({"structured": {"schema": "alfred.result.v1"}}, False,
+                                      "did not match alfred.result.v1"),
+                                     ({"sleep": 60}, True, "stopped")):
             with TempHome() as home:
                 paths, cfg = setup(home, dict({"synthetic": True, "steps": [create]}, **ending))
                 stop = StopOnceCreated(paths.runs_dir) if stops else None
@@ -376,6 +378,7 @@ class CheckTest(unittest.TestCase):
                                                "tools": fixture("claude-tools.json")["tools"]})
                 report = run_check(paths, cfg, cancel=stop)
                 self.assertFalse(report.ok, ending)
+                self.assertIn(error, report.error)
                 self.assertEqual(Store(paths).load_items()["items"], [])
                 self.assertEqual(unshown_events(paths), [("r0000001", MAIL_KEY)], ending)
 
