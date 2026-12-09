@@ -147,6 +147,8 @@ class WatchTest(unittest.TestCase):
                 ok = True
                 error = ""
                 summary = type("S", (), {"new": [{"source": "slack", "title": "t"}]})()
+                reminded = []
+                waiting = (1, None)
 
             with mock.patch.object(watch, "run_check", return_value=Report()) as run:
                 w = watch.Watch(paths, cfg, ScriptedTerminal(), notifier=lambda t, b: notes.append(b))
@@ -155,7 +157,7 @@ class WatchTest(unittest.TestCase):
                 w.runner.join(5)
                 w.tick()
                 self.assertEqual(run.call_count, 1)
-                self.assertEqual(notes, ["1 new: 1 Slack"])
+                self.assertEqual(notes, ["1 new: 1 Slack. 1 needs you"])
                 self.assertIn("1 new", w.message)
                 self.assertIsNone(w.runner)  # cooling down, not restarting at once
 

@@ -61,6 +61,7 @@ def cmd_where(args, paths):
 def cmd_check(args, paths):
     from alfred.check import run_check
     from alfred.render import render_dry_run
+    from alfred.state import now_utc
 
     if _need_init(paths):
         return 1
@@ -79,9 +80,12 @@ def cmd_check(args, paths):
         print(render_dry_run(report.dry_items, report.dry_closes))
         print("Dry run: nothing was saved and no draft was written.")
         return 0
+    from alfred import notify
+
     summary = report.summary
     print("Check done: %d new, %d updated, %d reopened, %d closed." % (
         len(summary.new), len(summary.updated), len(summary.reopened), len(summary.closed)))
+    print(notify.summary_text([], False, report.reminded, report.waiting, now_utc()) + ".")
     return 0
 
 
@@ -148,6 +152,21 @@ def cmd_dismiss(args, paths):
     return 0 if _set(paths, args.item, "dismissed") else 1
 
 
+def cmd_snooze(args, paths):
+    from alfred import merge
+    from alfred.state import Store
+    from alfred.watch import snooze
+
+    store = Store(paths)
+    item = merge.find(store.load_items(), args.item)
+    if item is None:
+        print("No item %s." % args.item, file=sys.stderr)
+        return 1
+    message = snooze(store, item, args.until)
+    print(message)
+    return 0 if message.startswith("Snoozed") else 1
+
+
 def cmd_open(args, paths):
     from alfred import desktop, merge
     from alfred.state import Store
@@ -199,6 +218,10 @@ def build_parser():
                              ("dismiss", cmd_dismiss, "dismiss an item"),
                              ("open", cmd_open, "open an item's conversation")):
         add(name, func, text).add_argument("item", help="item id from the list")
+    p = add("snooze", cmd_snooze, "hide an item until a time; the first check after it reminds you")
+    p.add_argument("item", help="item id from the list")
+    p.add_argument("--until", required=True, metavar="WHEN",
+                   help="2h, 30m, 16:00, tomorrow, or a weekday such as fri")
     add("prefs", cmd_prefs, "edit your preferences")
     return parser
 

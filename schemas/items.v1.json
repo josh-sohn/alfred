@@ -53,7 +53,20 @@
               "edited": {"type": "boolean"}
             }
           },
-          "sent": {"type": ["object", "null"]}
+          "sent": {"type": ["object", "null"]},
+          "asked": {
+            "type": ["object", "null"],
+            "properties": {
+              "first_shown_at": {"type": ["string", "null"]},
+              "last_told_at": {"type": ["string", "null"]},
+              "waiting_on": {"type": ["string", "null"],
+                             "enum": ["choice", "your_reply", "gmail_draft", "you", null]},
+              "waiting_since": {"type": ["string", "null"]},
+              "step": {"type": "integer"},
+              "nudges": {"type": "integer"},
+              "remind_at": {"type": ["string", "null"]}
+            }
+          }
         }
       }
     }

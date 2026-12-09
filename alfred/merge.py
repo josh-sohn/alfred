@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 from datetime import timedelta
 
-from alfred.state import iso, parse_iso
+from alfred.state import iso, now_utc, parse_iso
 from alfred.text import draft_text, has_open_question
 
 OPEN = ("open", "awaiting_choice", "waiting_on_you")
@@ -105,6 +105,7 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
             item["refs"] = up["refs"]
             item["draft"] = up["draft"]
             item["status"] = open_status(item)
+            item["asked"] = new_asked(now_iso)
             items.append(item)
             by_key[item["key"]] = item
             taken.add(item["id"])
@@ -120,6 +121,7 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
             existing["closed_at"] = None
             existing["close_reason"] = None
             existing["sent"] = None
+            existing["asked"] = new_asked(now_iso)
             summary.reopened.append(existing)
         else:
             summary.updated.append(existing)
@@ -152,6 +154,8 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
         item["updated_at"] = now_iso
         summary.closed.append(item)
 
+    for item in items:
+        track(item, now_iso)
     housekeeping(doc, parse_iso(now_iso))
     return summary
 
@@ -184,6 +188,76 @@ def maybe_sent(item) -> bool:
     return (item.get("sent") or {}).get("confirmed") is False
 
 
+def waiting_on(item):
+    """What an open item waits on, for reminders. "choice": a Slack reply waits for the person to
+    choose who sends it. "your_reply": they said they would send it themselves. "gmail_draft": a
+    mail draft of Alfred's is in their mailbox; Alfred never reads it, so all it can know is that
+    no reply from them has shown up in the thread. "you": anything else they need to act on,
+    including a reply that may have been sent. None when it waits on nothing: closed, or kept
+    only for their information."""
+    status = item.get("status")
+    if status not in OPEN:
+        return None
+    if maybe_sent(item):
+        return "you"
+    if status == "awaiting_choice":
+        return "choice"
+    if status == "waiting_on_you":
+        return "your_reply"
+    if item.get("kind") == "fyi":
+        return None
+    draft = item.get("draft") or {}
+    if draft.get("to") == "gmail" and draft.get("gmail_draft_id"):
+        return "gmail_draft"
+    return "you"
+
+
+def new_asked(start_iso) -> dict:
+    """What Alfred remembers about putting one item in front of the person, for one round of a
+    conversation: when they first saw it, when they were last told about it, what it waits on and
+    since when, how many reminders it had (step counts those since the wait began), and their own
+    remind-me-later time."""
+    return {"first_shown_at": start_iso, "last_told_at": None, "waiting_on": None,
+            "waiting_since": start_iso, "step": 0, "nudges": 0, "remind_at": None}
+
+
+def track(item, now_iso) -> dict:
+    """Keep the item's `asked` record in step with what it waits on. A different wait starts the
+    reminder steps again from now."""
+    asked = item.get("asked")
+    if not isinstance(asked, dict):
+        asked = item["asked"] = new_asked(item.get("first_seen_at") or now_iso)
+        asked["waiting_on"] = waiting_on(item)
+    current = waiting_on(item)
+    if current != asked.get("waiting_on"):
+        asked.update(waiting_on=current, waiting_since=now_iso, step=0)
+    return asked
+
+
+def snoozed(item, now_iso) -> bool:
+    remind_at = (item.get("asked") or {}).get("remind_at")
+    return item.get("status") in OPEN and bool(remind_at) and remind_at > now_iso
+
+
+def snooze(doc, ref, until_iso, now_iso):
+    """Hide an open item until until_iso. The first check at or after that time reminds the
+    person of it."""
+    item = find(doc, ref)
+    if item is None:
+        raise KeyError(ref)
+    if item.get("status") not in OPEN:
+        raise ValueError("%s is not open" % item["id"])
+    track(item, now_iso)["remind_at"] = until_iso
+    return item
+
+
+def mark_told(doc, ref, now_iso) -> None:
+    """The person was just shown this item, so the next reminder counts from now."""
+    item = find(doc, ref)
+    if item is not None:
+        track(item, now_iso)["last_told_at"] = now_iso
+
+
 def find(doc, ref):
     for item in doc.get("items", []):
         if item["id"] == ref or item["key"] == ref:
@@ -204,15 +278,30 @@ def set_status(doc, ref, status, now_iso, reason=None):
     else:
         item["closed_at"] = None
         item["close_reason"] = None
+    track(item, now_iso)
     return item
 
 
-def visible(doc, include_closed=False):
+def reminded(item) -> int:
+    """How many times Alfred has reminded the person of this item in this round."""
+    return int((item.get("asked") or {}).get("nudges") or 0)
+
+
+def visible(doc, include_closed=False, now_iso=None):
+    """The list as shown: open items that are not snoozed, by urgency, and within an urgency the
+    ones Alfred has reminded the person of first."""
+    now_iso = now_iso or iso(now_utc())
     items = [item for item in doc.get("items", [])
-             if include_closed or item.get("status") in ("open", "awaiting_choice", "waiting_on_you")]
+             if include_closed or (item.get("status") in OPEN and not snoozed(item, now_iso))]
     return sorted(items, key=lambda item: (
         URGENCY_ORDER.get(item.get("urgency"), 3),
+        0 if reminded(item) else 1,
         item.get("asked_at") or item.get("first_seen_at") or ""))
+
+
+def snoozed_items(doc, now_iso=None):
+    now_iso = now_iso or iso(now_utc())
+    return [item for item in doc.get("items", []) if snoozed(item, now_iso)]
 
 
 def kept_drafts(doc):

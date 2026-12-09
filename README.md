@@ -14,7 +14,7 @@ now   9hv  Gmail  meeting Confirm Thursday's sync (Sync next week, 3d)          
 today nev  Slack  review  Review the launch checklist (#example-launch, 26h)      needs your choice
 later fzg  Slack  fyi     Question about the launch date (#example-team, 2h)
 
-r review  o open  d done  x dismiss  c check now  p prefs  q quit
+r:review o:open d:done x:dismiss z:snooze c:check p:prefs q:quit
 ```
 
 ## What it promises
@@ -37,6 +37,15 @@ r review  o open  d done  x dismiss  c check now  p prefs  q quit
 
 - Checks run at fixed times (default 08:30, 11:30, 14:30 and 17:30 on weekdays) while
   `alfred watch` is open. Press `c` to check now.
+- Alfred remembers, in its private state folder, what it has put in front of you and what each
+  item waits on. An item still waiting is reminded 1 day after you first saw it, then after 2
+  more days, then 4, then every 7 (`remind_after_days` in `config.ini`). After you choose to
+  send a Slack reply yourself, Alfred reminds you 4 hours later if your reply has not shown up.
+  Reminders come only with a check, each item at most once per check, and after a long break
+  you get one reminder, not one per missed step. A mail item waits until a check sees your
+  reply in the thread, so its reminder says no reply from you has been seen yet. Every check
+  says in the pane how many items still need you; a notification goes out only when something
+  is new or due a reminder.
 - When the laptop sleeps or the pane is closed, nothing runs: closing the pane stops a check or
   a send that is under way. The next check catches up from where the last one stopped, so
   messages are late, not lost.
@@ -98,8 +107,10 @@ tool disappears from the session.
   before it, and it stays until you send or delete it. Once you answer or mark the item done,
   new mail starts a new round with a new draft.
 - `d` done, `x` dismiss, `o` open. Items you answer anywhere else drop off at the next check.
+- `z` snoozes an item: it leaves the list until the time you give (`2h`, `16:00`, `tomorrow`,
+  `fri`), and the first check at or after that time reminds you of it.
 - Every command also works from a shell: `alfred list`, `alfred done <id>`,
-  `alfred dismiss <id>`, `alfred list --json`.
+  `alfred dismiss <id>`, `alfred snooze <id> --until 2h`, `alfred list --json`.
 
 ## Tuning it
 

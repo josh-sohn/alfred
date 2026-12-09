@@ -6,7 +6,7 @@ import textwrap
 from datetime import datetime
 
 from alfred import merge
-from alfred.state import parse_iso
+from alfred.state import iso, parse_iso
 from alfred.text import clean, clean_block
 
 SOURCE_LABEL = {"slack": "Slack", "gmail": "Gmail"}
@@ -46,9 +46,12 @@ def local_hhmm(stamp) -> str:
     return moment.astimezone().strftime("%H:%M") if moment else "--:--"
 
 
-def header(doc, status, next_check, checking) -> str:
-    count = len(merge.visible(doc))
-    parts = ["Alfred", "%d %s you" % (count, "needs" if count == 1 else "need")]
+def header(doc, status, next_check, checking, now=None) -> str:
+    now_iso = iso(now) if now is not None else None
+    count = len(merge.visible(doc, now_iso=now_iso))
+    snoozed = len(merge.snoozed_items(doc, now_iso))
+    parts = ["Alfred", "%d %s you%s" % (count, "needs" if count == 1 else "need",
+                                         " (%d snoozed)" % snoozed if snoozed else "")]
     last = status.get("last_result") or {}
     if checking:
         parts.append("checking since %s" % checking)
@@ -79,6 +82,8 @@ def _middle(title, where, waited, room) -> str:
 def row(item, now, width) -> str:
     label = SOURCE_LABEL.get(item.get("source"), clean(item.get("source"), 6))
     waited = age(item.get("asked_at") or item.get("first_seen_at"), now)
+    if merge.reminded(item):
+        waited = ", ".join(p for p in (waited, "reminded %dx" % merge.reminded(item)) if p)
     left = "%-5s %-4s %-6s %-7s " % (item.get("urgency", ""), item["id"], label, item.get("kind", ""))
     room = max(20, width - len(left) - NOTE_WIDTH - 2)
     middle = _middle(clean(item.get("title")), clean(item.get("where"), 30), waited, room)
@@ -98,12 +103,12 @@ def mail_draft(item) -> str:
                                      if draft.get("outdated") else "")
 
 
-KEYS = "r review  o open  d done  x dismiss  c check now  p prefs  q quit"
+KEYS = "r:review o:open d:done x:dismiss z:snooze c:check p:prefs q:quit"
 
 
 def render_list(doc, status, now, width=100, next_check=None, checking=None, message="") -> str:
-    lines = [header(doc, status, next_check, checking), ""]
-    items = merge.visible(doc)
+    lines = [header(doc, status, next_check, checking, now), ""]
+    items = merge.visible(doc, now_iso=iso(now))
     if not items:
         lines.append("Nothing needs you right now.")
     for item in items:
@@ -112,7 +117,7 @@ def render_list(doc, status, now, width=100, next_check=None, checking=None, mes
     if error and not (status.get("last_result") or {}).get("ok", True):
         lines += ["", "Last check failed: %s" % clean(error, width - 20)]
     if message:
-        lines += ["", clean(message, width)]
+        lines += [""] + textwrap.wrap(clean(message), width)
     lines += ["", KEYS]
     return "\n".join(lines)
 

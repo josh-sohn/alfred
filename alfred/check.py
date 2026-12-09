@@ -12,7 +12,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from alfred import harness as harness_mod
-from alfred import merge, schedule
+from alfred import merge, remind, schedule
 from alfred import sources as sources_mod
 from alfred.jsonschema import load_schema, validate
 from alfred.paths import REPO_DIR
@@ -31,6 +31,8 @@ class CheckReport:
         self.ok = False
         self.error = ""
         self.summary = None
+        self.reminded = []
+        self.waiting = None
         self.dry_items = []
         self.dry_closes = []
         self.sources = []
@@ -333,12 +335,18 @@ def _run(paths, cfg, adapter, store, run_dir, started, dry_run, cancel, report):
             report.dry_closes = result["close"]
             report.ok = True
             return None
-        now_iso = iso(now_utc())
+        now = now_utc()
+        now_iso = iso(now)
+        read_ok = {entry["name"] for entry in result["sources"] if entry.get("ok")} & enabled
 
         def apply(doc):
             keep_own_drafts(doc, result, writes)
-            return merge.apply_result(doc, result, iso(started), now_iso), unshown_drafts(doc, writes)
-        report.summary, unshown = store.update_items(apply)
+            summary = merge.apply_result(doc, result, iso(started), now_iso)
+            for item in summary.new:
+                item["asked"]["last_told_at"] = now_iso
+            reminded = remind.remind(doc, now, cfg, read_ok)
+            return summary, unshown_drafts(doc, writes), reminded, remind.waiting(doc, now)
+        report.summary, unshown, report.reminded, report.waiting = store.update_items(apply)
         _update_seen(store, result, resolved, started, now_iso)
         status = store.load_status()
         status.update({
@@ -350,7 +358,7 @@ def _run(paths, cfg, adapter, store, run_dir, started, dry_run, cancel, report):
         store.save_status(status)
         store.event("check", new=len(report.summary.new), updated=len(report.summary.updated),
                     reopened=len(report.summary.reopened), closed=len(report.summary.closed),
-                    denials=len(outcome.denials))
+                    reminded=len(report.reminded), denials=len(outcome.denials))
         report.ok = True
         return None
     finally:

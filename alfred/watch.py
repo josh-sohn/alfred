@@ -11,7 +11,7 @@ import threading
 import time
 from datetime import datetime
 
-from alfred import desktop, merge, notify, review, schedule
+from alfred import desktop, merge, notify, remind, review, schedule
 from alfred.check import run_check
 from alfred.render import render_list
 from alfred.state import Busy, DirLock, Store, iso, now_utc
@@ -43,15 +43,26 @@ def finished_message(runner, cfg, store, notifier) -> str:
         return runner.error
     report = runner.report
     if report.ok:
-        new = report.summary.new if report.summary else []
-        if new:
-            notifier("Alfred", notify.summary_text(new, cfg.notify_titles))
-            return "Check done: %d new." % len(new)
-        return "Check done: nothing new."
+        return check_done(report, cfg, notifier)
     status = store.load_status()
     if int(status.get("consecutive_failures") or 0) >= 2:
         notifier("Alfred", "Checks are failing. Open the Alfred pane for details.")
     return "Check failed: %s" % report.error
+
+
+def check_done(report, cfg, notifier=None) -> str:
+    """The line a finished check leaves in the pane, which always says what still needs the
+    person. A notification goes out only when something is new or due a reminder."""
+    new = report.summary.new if report.summary else []
+    now = now_utc()
+    if notifier is not None and (new or report.reminded):
+        notifier("Alfred", notify.summary_text(new, cfg.notify_titles, report.reminded,
+                                               report.waiting, now))
+    head = "%d new" % len(new) if new else "nothing new"
+    if report.reminded:
+        head += ", %d reminder%s" % (len(report.reminded), "" if len(report.reminded) == 1 else "s")
+    tail = notify.summary_text([], False, report.reminded, report.waiting, now)
+    return "Check done: %s. %s." % (head, tail) if tail else "Check done: %s." % head
 
 
 class Watch:
@@ -108,7 +119,7 @@ class Watch:
         elif key == "p":
             with self.term.lines():
                 desktop.edit_file(self.paths.preferences_file)
-        elif key in ("o", "d", "x"):
+        elif key in ("o", "d", "x", "z"):
             self.message = self.item_action(key)
         return True
 
@@ -125,12 +136,32 @@ class Watch:
             self.store.update_items(lambda doc: merge.set_status(doc, ref, "done", iso(now_utc())))
             self.store.event("done", item=item["id"])
             return "Done: %s." % item["id"]
+        if key == "z":
+            return snooze(self.store, item, self.term.ask("Remind you when (%s)? " % remind.UNTIL_HELP))
         return review.dismiss(self.store, item)
 
     def stop(self):
         if self.runner is not None:
             self.runner.cancel.set()
             self.runner.join(timeout=20)
+
+
+def snooze(store, item, until_text) -> str:
+    """Hide an item until a time the person names; the first check at or after it reminds them."""
+    if not until_text.strip():
+        return ""
+    try:
+        until = remind.parse_until(until_text, datetime.now()).astimezone()
+    except ValueError as exc:
+        return str(exc).capitalize() + "."
+    try:
+        store.update_items(lambda doc: merge.snooze(doc, item["id"], iso(until), iso(now_utc())))
+    except (KeyError, ValueError) as exc:
+        return "Not snoozed: %s." % str(exc).strip("'")
+    store.event("snoozed", item=item["id"], until=iso(until))
+    same_day = until.date() == datetime.now().astimezone().date()
+    return "Snoozed %s until %s; the first check after that reminds you." % (
+        item["id"], until.strftime("%H:%M" if same_day else "%a %H:%M"))
 
 
 def run_watch(paths, cfg, term, notifier=notify.notify) -> int:

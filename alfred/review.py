@@ -80,6 +80,7 @@ def run_review(paths, cfg, term, actions=Actions) -> int:
             if item is None or item.get("status") != "awaiting_choice":
                 break
             term.say("\n" + render_detail(item, term.width() - 2) + "\n")
+            store.update_items(lambda doc: merge.mark_told(doc, item_id, iso(now_utc())))
             key = term.choose(PROMPT, CHOICES)
             if key == "q":
                 return handled
