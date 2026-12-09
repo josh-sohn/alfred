@@ -20,7 +20,7 @@ from alfred import sources as sources_mod
 from alfred.check import new_run_dir, prune_runs
 from alfred.jsonschema import load_schema, validate
 from alfred.paths import REPO_DIR
-from alfred.state import Busy, DirLock, Hangup, Store, iso, now_utc, read_json, write_json
+from alfred.state import Busy, DirLock, Store, iso, now_utc, read_json, write_json
 from alfred.text import has_open_question
 
 SEND_PROMPT = ("Read ./SEND.md in this folder and follow it exactly. Return only the JSON result "
@@ -94,11 +94,11 @@ def send_item(paths, cfg, shown, cancel=None) -> SendResult:
     if item is None:
         return SendResult("error", "No item %s." % shown["id"])
     draft = item.get("draft") or {}
-    if item.get("status") != "awaiting_choice" or draft.get("to") != "slack" or not draft.get("text"):
-        return SendResult("error", "This item has no Slack reply waiting for your choice.")
     if merge.maybe_sent(item):
         return SendResult("unknown", "Not sent: an earlier send of this reply may already have gone. "
                                      "Check the conversation, then send it yourself if it is not there.")
+    if item.get("status") != "awaiting_choice" or draft.get("to") != "slack" or not draft.get("text"):
+        return SendResult("error", "This item has no Slack reply waiting for your choice.")
     if approval(item) != approval(shown):
         return SendResult("changed", "Not sent: the draft or where it goes changed since it was "
                                      "shown. Here it is again.")
@@ -140,18 +140,16 @@ def send_item(paths, cfg, shown, cancel=None) -> SendResult:
         allow = [tool for tool in sorted(rules) if tool != structured]
         deny = sorted(t for t in tools if adapter.is_connection_tool(t) and t not in rules)
         approved_at = iso(now_utc())
-        interrupted = None
-        try:
-            outcome = adapter.run(run_dir, SEND_PROMPT, allow=allow, deny=deny,
-                                  guard_rules=run_dir / "guard-rules.json", schema=_schema(),
-                                  model=cfg.model, timeout=SEND_TIMEOUT, cancel=cancel)
-        except KeyboardInterrupt as exc:
-            outcome = harness_mod.Outcome(ok=False, error="stopped")
-            interrupted = exc
-        prune_runs(paths)
+
+        def pending(doc):
+            merge.set_status(doc, item["id"], "waiting_on_you", approved_at)["sent"] = {
+                "at": approved_at, "permalink": "", "approved_at": approved_at, "confirmed": False}
+        store.update_items(pending)
+        outcome = adapter.run(run_dir, SEND_PROMPT, allow=allow, deny=deny,
+                              guard_rules=run_dir / "guard-rules.json", schema=_schema(),
+                              model=cfg.model, timeout=SEND_TIMEOUT, cancel=cancel)
         result = settle(store, item, payload, send, outcome, approved_at, run_dir)
-    if isinstance(interrupted, Hangup):
-        raise interrupted
+        prune_runs(paths)
     return result
 
 
@@ -171,6 +169,8 @@ def let_through(run_dir, tool) -> bool:
 
 
 def settle(store, item, payload, send, outcome, approved_at, run_dir) -> SendResult:
+    """Replace the "may already have gone" record written before the session started with what
+    the tool log shows: sent, not sent, or still unknown."""
     sent_calls = [c for c in outcome.tool_calls if c.name == payload["tools"]["send"] and c.ok]
     result = outcome.structured
     if result is not None and validate(result, _schema()):
@@ -198,14 +198,16 @@ def settle(store, item, payload, send, outcome, approved_at, run_dir) -> SendRes
         return SendResult("sent", "Sent.", permalink)
 
     if let_through(run_dir, payload["tools"]["send"]):
-        def mark_unknown(doc):
-            target = merge.set_status(doc, item["id"], "waiting_on_you", now_iso)
-            target["sent"] = {"at": now_iso, "permalink": "", "approved_at": approved_at,
-                              "confirmed": False}
-        store.update_items(mark_unknown)
         store.event("send_unknown", item=item["id"], error=(outcome.error or "")[:200])
         return SendResult("unknown", "It may have been sent: the send started but Alfred could not "
                                      "confirm it. Check the conversation before sending it yourself.")
+
+    def unsent(doc):
+        target = merge.find(doc, item["id"])
+        if target is not None and (target.get("sent") or {}).get("approved_at") == approved_at:
+            merge.set_status(doc, item["id"], "awaiting_choice", now_iso)
+            target["sent"] = None
+    store.update_items(unsent)
     if not outcome.ok:
         store.event("send_failed", item=item["id"], error=outcome.error[:200])
         return SendResult("error", "Not sent: %s" % outcome.error)

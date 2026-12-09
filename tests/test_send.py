@@ -1,11 +1,15 @@
 """Sending one approved Slack reply, against the fake harness with the real guard. Synthetic."""
 
 import json
+import os
 import signal
+import subprocess
+import sys
+import time
 import unittest
 
 import helpers  # noqa: F401
-from helpers import FIXTURES, TempHome, alfred_signals, process_gone, signal_when
+from helpers import FIXTURES, REPO, TempHome, alfred_signals, process_gone, signal_when
 
 from alfred import config as config_mod
 from alfred import merge, review
@@ -72,6 +76,25 @@ def send_runs(paths):
     return sorted(d for d in paths.runs_dir.iterdir() if d.name.endswith("-send"))
 
 
+def send_let_through(paths):
+    return any(
+        any(json.loads(line) == {"allowed": True, "tool": SEND}
+            for line in (run / "guard.log").read_text().splitlines() if line.startswith("{"))
+        for run in send_runs(paths) if (run / "guard.log").exists())
+
+
+SEND_IN_A_CHILD = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from alfred import config
+from alfred.paths import Paths
+from alfred.send import send_item
+from alfred.state import Store
+paths = Paths.from_env()
+send_item(paths, config.load(paths.config_file), Store(paths).load_items()["items"][0])
+"""
+
+
 def events(paths, kind):
     lines = paths.events_file.read_text().splitlines() if paths.events_file.exists() else []
     return [e for e in map(json.loads, lines) if e["event"] == kind]
@@ -106,7 +129,8 @@ class SendTest(unittest.TestCase):
             script(home, [READ, send_step(TEXT + " Thanks!")], "error", note="blocked")
             result = send_item(paths, cfg, shown)
             self.assertEqual(result.outcome, "error")
-            self.assertEqual(store.load_items()["items"][0]["status"], "awaiting_choice")
+            item = store.load_items()["items"][0]
+            self.assertEqual((item["status"], item["sent"]), ("awaiting_choice", None))
             self.assertEqual(events(paths, "sent"), [])
 
     def test_extra_arguments_are_blocked(self):
@@ -199,17 +223,30 @@ class SendTest(unittest.TestCase):
             self.assertIn("does not match", result.message)
             self.assertEqual(send_runs(paths), [])
 
-    def test_a_send_cut_off_by_sigterm_is_stopped_marked_possibly_sent_and_alfred_exits(self):
-        def send_let_through():
-            return any(
-                any(json.loads(line) == {"allowed": True, "tool": SEND}
-                    for line in (run / "guard.log").read_text().splitlines() if line.startswith("{"))
-                for run in send_runs(paths) if (run / "guard.log").exists())
+    def test_a_send_killed_outright_before_it_settles_stays_possibly_sent(self):
+        with TempHome() as home:
+            paths, cfg, store, shown = seed(home)
+            script(home, [READ, dict(send_step(), pause=60)])
+            child = subprocess.Popen([sys.executable, "-c", SEND_IN_A_CHILD, str(REPO)])
+            deadline = time.monotonic() + 30
+            while not send_let_through(paths) and time.monotonic() < deadline:
+                time.sleep(0.02)
+            child.kill()
+            child.wait()
+            os.kill(int((send_runs(paths)[-1] / "fake-pid").read_text()), signal.SIGKILL)
+            item = store.load_items()["items"][0]
+            self.assertEqual(item["status"], "waiting_on_you")
+            self.assertIs(item["sent"]["confirmed"], False)
+            self.assertEqual(review.pending(store.load_items()), [])
+            again = send_item(paths, cfg, item)
+            self.assertIn("may already have gone", again.message)
+            self.assertEqual(len(send_runs(paths)), 1)
 
+    def test_a_send_cut_off_by_sigterm_is_stopped_marked_possibly_sent_and_alfred_exits(self):
         with TempHome() as home, alfred_signals():
             paths, cfg, store, shown = seed(home)
             script(home, [READ, dict(send_step(), pause=60)])
-            signal_when(send_let_through, signal.SIGTERM, times=2)
+            signal_when(lambda: send_let_through(paths), signal.SIGTERM, times=2)
             with self.assertRaises(KeyboardInterrupt):
                 send_item(paths, cfg, shown)
             pid = int((send_runs(paths)[-1] / "fake-pid").read_text())
