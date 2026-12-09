@@ -53,6 +53,8 @@ r review  o open  d done  x dismiss  c check now  p prefs  q quit
 - If the pane is closed in the moment a stop (`q` or Ctrl-C) is already under way, the check
   session can run on until it finishes by itself. It can read and create drafts, and it can
   never send.
+- Pressing Ctrl-C twice in the pane while a check is running can leave that check's session
+  to finish on its own; a check session can never send.
 - A send is recorded as "may have been sent" before it starts, and that record is replaced
   once Alfred knows the outcome. However Alfred is stopped, even by a crash or power loss, a
   reply is never offered again as unsent unless Alfred knows it did not go.

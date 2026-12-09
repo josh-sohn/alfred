@@ -5,6 +5,8 @@ from __future__ import annotations
 import configparser
 from pathlib import Path
 
+from alfred.harness import HARNESSES
+
 DAY_NAMES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 DEFAULT_SOURCES = ("slack", "gmail")
 
@@ -55,12 +57,15 @@ class Config:
         schedule = parser["schedule"] if parser.has_section("schedule") else {}
         notify = parser["notify"] if parser.has_section("notify") else {}
         self.harness = (main.get("harness") or "claude").strip()
+        if self.harness not in HARNESSES:
+            raise ConfigError("harness %r is not supported; this version supports: %s"
+                              % (self.harness, ", ".join(HARNESSES)))
         self.model = (main.get("model") or "").strip() or None
-        self.timeout_minutes = int(main.get("check_timeout_minutes") or 20)
+        self.timeout_minutes = _int(main, "check_timeout_minutes", 20)
         self.times = _parse_times(schedule.get("times") or "08:30, 11:30, 14:30, 17:30")
         self.days = _parse_days(schedule.get("days") or "mon, tue, wed, thu, fri")
-        self.first_lookback_days = int(schedule.get("first_lookback_days") or 3)
-        self.max_lookback_days = int(schedule.get("max_lookback_days") or 7)
+        self.first_lookback_days = _int(schedule, "first_lookback_days", 3)
+        self.max_lookback_days = _int(schedule, "max_lookback_days", 7)
         self.notify_titles = _bool(notify.get("show_titles"), False)
         self.sources = {}
         for section in parser.sections():
@@ -79,6 +84,16 @@ class Config:
 
     def enabled_sources(self):
         return [name for name, source in sorted(self.sources.items()) if source.enabled]
+
+
+def _int(section, key, default):
+    value = section.get(key)
+    if value is None or value.strip() == "":
+        return default
+    try:
+        return int(value)
+    except ValueError:
+        raise ConfigError("%s %r is not a whole number" % (key, value))
 
 
 def _bool(value, default):

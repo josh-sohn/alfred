@@ -134,16 +134,17 @@ def _wait(process, timeout, cancel):
 
 
 def _kill_group(process) -> None:
-    for sig in (signal.SIGTERM, signal.SIGKILL):
+    sig = signal.SIGTERM
+    while True:
         try:
             os.killpg(process.pid, sig)
-        except ProcessLookupError:
-            return
+        except (ProcessLookupError, PermissionError):
+            pass
         try:
             process.wait(timeout=10)
             return
-        except subprocess.TimeoutExpired:
-            continue
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            sig = signal.SIGKILL
 
 
 def parse_stream(path) -> Outcome:

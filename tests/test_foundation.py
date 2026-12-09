@@ -77,6 +77,27 @@ class ConfigTest(unittest.TestCase):
         finally:
             os.unlink(handle.name)
 
+    def test_bad_values_are_config_errors(self):
+        cases = [
+            ("[alfred]\ncheck_timeout_minutes = soon\n", "check_timeout_minutes", "soon"),
+            ("[schedule]\nfirst_lookback_days = three\n", "first_lookback_days", "three"),
+            ("[schedule]\nmax_lookback_days = 1.5\n", "max_lookback_days", "1.5"),
+            ("[alfred]\nharness = other\n", "harness", "other"),
+        ]
+        for text, key, value in cases:
+            with self.subTest(key=key):
+                with tempfile.NamedTemporaryFile("w", suffix=".ini", delete=False) as handle:
+                    handle.write(text)
+                try:
+                    with self.assertRaises(config_mod.ConfigError) as caught:
+                        config_mod.load(handle.name)
+                finally:
+                    os.unlink(handle.name)
+                self.assertIn(key, str(caught.exception))
+                self.assertIn(value, str(caught.exception))
+        self.assertIn("claude", str(caught.exception))
+
+
 
 class SchemaTest(unittest.TestCase):
     def test_result_schema(self):

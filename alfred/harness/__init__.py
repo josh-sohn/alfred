@@ -40,11 +40,14 @@ class HarnessError(Exception):
     pass
 
 
+HARNESSES = ("claude",)
+
+
 def get(name):
     if name == "claude":
         from alfred.harness import claude
 
         return claude
     raise HarnessError(
-        "harness %r is not supported yet; this version supports: claude" % name
+        "harness %r is not supported yet; this version supports: %s" % (name, ", ".join(HARNESSES))
     )

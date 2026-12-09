@@ -2,6 +2,7 @@ import io
 import json
 import os
 import stat
+import subprocess
 import time
 import unittest
 from unittest import mock
@@ -64,6 +65,42 @@ class ClaudeAdapterTest(unittest.TestCase):
             with mock.patch.object(claude, "_wait", interrupted):
                 with self.assertRaises(KeyboardInterrupt):
                     claude.run(run_dir, "go", [], [], rules, timeout=60)
+            pid = int((run_dir / "fake-pid").read_text())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
+
+    def test_second_interrupt_while_stopping_still_reaps_the_session(self):
+        with TempHome() as home:
+            script = home.root / "slow.json"
+            script.write_text(json.dumps({"synthetic": True, "sleep": 60, "steps": []}))
+            home.set(FAKE_CLAUDE_SCRIPT=str(script))
+            run_dir = home.root / "run"
+            run_dir.mkdir()
+            rules = run_dir / "guard-rules.json"
+            rules.write_text(json.dumps({"allow": {}}))
+            first = KeyboardInterrupt("first")
+
+            def interrupted(process, timeout, cancel):
+                deadline = time.monotonic() + 10
+                while not (run_dir / "fake-pid").exists() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                raise first
+
+            real_wait = subprocess.Popen.wait
+            presses = []
+
+            def wait(process, timeout=None):
+                if not presses:
+                    presses.append(timeout)
+                    raise KeyboardInterrupt("second")
+                return real_wait(process, timeout=timeout)
+
+            with mock.patch.object(claude, "_wait", interrupted), \
+                    mock.patch.object(subprocess.Popen, "wait", wait):
+                with self.assertRaises(KeyboardInterrupt) as caught:
+                    claude.run(run_dir, "go", [], [], rules, timeout=60)
+            self.assertIs(caught.exception, first)
+            self.assertEqual(len(presses), 1)
             pid = int((run_dir / "fake-pid").read_text())
             with self.assertRaises(ProcessLookupError):
                 os.kill(pid, 0)
