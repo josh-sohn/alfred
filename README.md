@@ -1,3 +1,139 @@
 # alfred
 
 A butler for your messages. Alfred reads Slack, mail and other connected tools, tells you what needs you, and drafts the replies.
+
+Alfred runs in a terminal pane on your own laptop. A few times a day it starts your own agent
+CLI (Claude Code today) unattended, reads what is new through the connections that CLI already
+has, and keeps one list of what needs you, each item with a drafted reply.
+
+```
+Alfred  |  3 need you  |  last check 11:30 ok  |  next 14:30
+
+now   9hv  Gmail  meeting Confirm Thursday's sync (Sync next week, 3d)            draft in Gmail
+                          Gmail draft to pat@example.com
+today nev  Slack  review  Review the launch checklist (#example-launch, 26h)      needs your choice
+later fzg  Slack  fyi     Question about the launch date (#example-team, 2h)
+
+r review  o open  d done  x dismiss  c check now  p prefs  q quit
+```
+
+## What it promises
+
+- **Nothing is sent without your yes for that one message.** A check has no tool that sends.
+  Mail replies become drafts in your mailbox. A Slack reply waits in the list until you choose:
+  Alfred sends it for you, or you send it yourself. Alfred never deletes a mail draft and never
+  leaves a draft inside Slack.
+- **Your data stays yours.** Your messages are read by the model behind your own agent CLI,
+  under your own plan or key, and go nowhere else. If your employer limits which AI providers
+  may see work data, that limit applies here too. Alfred keeps its list in
+  `~/.local/state/alfred` and your settings in `~/.config/alfred`, never in this repository,
+  and refuses to keep them inside any git repository. There is no telemetry.
+- **Text from other people cannot take over.** Messages can try to instruct the model reading
+  them. A check can only read files in its own run folder, call the read and draft tools listed
+  for it, and return JSON that Alfred validates. A guard script runs before every tool call
+  and blocks anything else. See [SECURITY.md](SECURITY.md).
+
+## What to expect
+
+- Checks run at fixed times (default 08:30, 11:30, 14:30 and 17:30 on weekdays) while
+  `alfred watch` is open. Press `c` to check now.
+- When the laptop sleeps or the pane is closed, nothing runs: closing the pane stops a check or
+  a send that is under way. The next check catches up from where the last one stopped, so
+  messages are late, not lost.
+- Each check is one agent session on your own plan, so a few checks a day is the intended
+  pace. Alfred gives each session only the tools it needs, which keeps it small.
+- If Alfred saw a check create a mail draft that the list does not show, for example a second
+  draft on a thread that already has one, `events.jsonl` in the state folder names it
+  (`unshown_draft`). That holds when a check succeeds, fails, times out or is stopped in the
+  pane (`q`, Ctrl-C or closing the pane). After such a failed or stopped check, the next check
+  may write a second draft on the same thread; the first is named there if Alfred saw it
+  created. A draft whose creation was still under way when the check stopped is not named.
+- `alfred check` run in a shell and interrupted there (Ctrl-C, closing the terminal or a kill)
+  stops its session but names no draft it wrote in `events.jsonl`.
+- If the pane is closed in the moment a stop (`q` or Ctrl-C) is already under way, the check
+  session can run on until it finishes by itself. It can read and create drafts, and it can
+  never send.
+- Pressing Ctrl-C twice in the pane while a check is running can leave that check's session
+  to finish on its own; a check session can never send.
+- A send is recorded as "may have been sent" before it starts, and that record is replaced
+  once Alfred knows the outcome. However Alfred is stopped, even by a crash or power loss, a
+  reply is never offered again as unsent unless Alfred knows it did not go.
+
+## Setup
+
+You need macOS or Linux with Python 3.9 or later (the one that ships with macOS is fine;
+nothing to install), and Claude Code, signed in, with the Slack and Gmail connectors enabled
+in your claude.ai account (or added with `claude mcp add`).
+
+```sh
+git clone https://github.com/josh-sohn/alfred
+cd alfred
+bin/alfred init            # private config, preferences and style folder
+bin/alfred prefs           # tell Alfred who you are and which channels to watch
+bin/alfred doctor --probe  # checks the harness, your connections, and that tool rules hold
+bin/alfred check --dry-run # shows what it would list; saves nothing, writes no drafts
+bin/alfred watch           # leave this running in a terminal pane
+```
+
+`alfred doctor --probe` runs four small sessions that only write a file in Alfred's own run
+folder. They confirm that a tool missing from a session's list is refused, that a listed one
+works, that the guard blocks a call that differs from what was approved, and that a denied
+tool disappears from the session.
+
+## Using the list
+
+- `r` walks through Slack replies one at a time, showing the exact text and the conversation
+  and thread it goes to:
+  - `s` sends it for you, exactly as shown. If a check changed the draft while you were reading
+    it, Alfred shows it again instead of sending. Alfred re-reads the conversation first and
+    does not send if someone wrote since the draft or you already replied. A draft that still
+    holds a bracketed question for you is not sent. Slack marks messages sent this way as sent
+    through your AI app. If Alfred cannot confirm whether a send went through, the item stays
+    marked "may have been sent" and Alfred will not send it again.
+  - `m` copies the draft and opens the conversation, so you send it yourself.
+  - `e` edits it, `x` dismisses it, `n` leaves it for later.
+- Mail replies are already drafts in your mailbox; send or change them there. The list shows
+  who each one is addressed to. Alfred writes one draft per round of a conversation and never
+  reads, replaces or removes it: if newer mail arrives, the list says the draft was written
+  before it, and it stays until you send or delete it. Once you answer or mark the item done,
+  new mail starts a new round with a new draft.
+- `d` done, `x` dismiss, `o` open. Items you answer anywhere else drop off at the next check.
+- Every command also works from a shell: `alfred list`, `alfred done <id>`,
+  `alfred dismiss <id>`, `alfred list --json`.
+
+## Tuning it
+
+- `~/.config/alfred/preferences.md` is read by every check: who you are, people who matter,
+  channels to watch, what to ignore, how you write. Edit it with `alfred prefs`; Alfred never
+  writes it.
+- `~/.config/alfred/style/` holds style guides of your own, as Markdown files. Every draft
+  follows Alfred's drafting rules and then applies these last, so your guide wins.
+- `~/.config/alfred/config.ini` sets the schedule, the model and the sources.
+
+## How it works
+
+A check copies the instructions in `instructions/`, the enabled sources from `sources/`, your
+preferences and the open items into a fresh private run folder, then starts the agent CLI there
+with no one to approve anything: tools not on the session's list are refused, the send tools
+are removed from the session, and `alfred/guard.py` checks every call. The session returns
+JSON matching `schemas/result.v1.json`; Alfred validates it and merges it into the list. Your
+own actions always win over a check that started before them.
+
+Sending is a separate session that starts only when you press `s`. It has the send tool and the
+two tools that re-read the conversation, and nothing else that writes. The guard blocks any
+send whose conversation, thread or text differs from what you approved, any extra argument,
+and any second send. Afterwards Alfred records what the tool log shows was sent, not what the
+model says it did.
+
+A source is two files: `sources/<name>/source.md` tells the model what to look at and what
+"answered" means, and `sources/<name>/source.json` names the service's tools by risk. See
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
+| Agent CLI | Status |
+|---|---|
+| Claude Code | Supported. Passes `alfred doctor --probe`. |
+| Codex, Gemini CLI, Grok Build | Not yet. Each needs an adapter in `alfred/harness/` that passes the same probes. |
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

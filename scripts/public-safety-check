@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Fail if a commit would put personal data into this public repository.
+
+  scripts/public-safety-check            check every tracked file (CI)
+  scripts/public-safety-check --staged   check what is staged (the pre-commit hook)
+
+Checks: files only under the known top-level paths; no token shapes; no email addresses outside
+example domains; no Slack-style ids except synthetic ones (containing 0000); no Alfred state
+files outside tests/fixtures; every fixture marked synthetic; and none of the words in your
+private list (~/.config/alfred/private-words.txt, one per line), which never leaves your machine.
+"""
+
+import os
+import re
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
+TOP_LEVEL = {
+    ".gitignore", ".githooks", ".github", "AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "LICENSE",
+    "README.md", "SECURITY.md", "alfred", "bin", "instructions", "schemas", "scripts", "sources",
+    "templates", "tests",
+}
+
+TOKEN_PATTERNS = [
+    ("Slack token", re.compile(r"xox[abposr]-[0-9A-Za-z-]{10,}")),
+    ("GitHub token", re.compile(r"(ghp|gho|ghu|ghs|ghr)_[0-9A-Za-z]{30,}|github_pat_[0-9A-Za-z_]{30,}")),
+    ("API key", re.compile(r"sk-(ant-)?[0-9A-Za-z_-]{20,}")),
+    ("Google API key", re.compile(r"AIza[0-9A-Za-z_-]{30,}")),
+    ("private key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+]
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)+[A-Za-z]{2,}")
+ALLOWED_EMAIL_DOMAINS = ("example.com", "example.org", "example.net")
+SLACK_ID = re.compile(r"\b[UWTCDGBE][A-Z0-9]{8,11}\b")
+STATE_SCHEMAS = re.compile(r'"schema"\s*:\s*"alfred\.(items|seen|result|status)\.v1"')
+
+
+def git(*args):
+    return subprocess.run(["git"] + list(args), cwd=ROOT, check=True,
+                          stdout=subprocess.PIPE).stdout
+
+
+def tracked_files(staged):
+    if staged:
+        out = git("diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR")
+    else:
+        out = git("ls-files", "-z")
+    return [p for p in out.decode("utf-8").split("\0") if p]
+
+
+def read(path, staged):
+    if staged:
+        return git("show", ":" + path)
+    with open(os.path.join(ROOT, path), "rb") as handle:
+        return handle.read()
+
+
+def private_words():
+    config_dir = os.environ.get("ALFRED_CONFIG_DIR") or os.path.join(
+        os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "alfred")
+    path = os.path.join(config_dir, "private-words.txt")
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as handle:
+        return [w.strip() for w in handle if w.strip() and not w.strip().startswith("#")]
+
+
+def check_text(path, text, words):
+    problems = []
+    for number, line in enumerate(text.splitlines(), 1):
+        where = "%s:%d" % (path, number)
+        for label, pattern in TOKEN_PATTERNS:
+            if pattern.search(line):
+                problems.append("%s: looks like a %s" % (where, label))
+        for match in EMAIL.finditer(line):
+            domain = match.group(0).split("@", 1)[1].lower()
+            if not domain.endswith(ALLOWED_EMAIL_DOMAINS):
+                problems.append("%s: email address outside example domains" % where)
+        for match in SLACK_ID.finditer(line):
+            token = match.group(0)
+            digits = sum(c.isdigit() for c in token)
+            letters = sum(c.isalpha() for c in token)
+            if digits >= 2 and letters >= 2 and "0000" not in token:
+                problems.append("%s: looks like a Slack id (synthetic ids contain 0000)" % where)
+        lowered = line.lower()
+        for word in words:
+            if word.lower() in lowered:
+                problems.append("%s: contains a word from your private list" % where)
+    return problems
+
+
+def check_file(path, data, words):
+    problems = []
+    top = path.split("/", 1)[0]
+    if top not in TOP_LEVEL:
+        return ["%s: not under a known top-level path (see .gitignore)" % path]
+    if b"\0" in data:
+        return problems
+    text = data.decode("utf-8", errors="replace")
+    in_fixtures = path.startswith("tests/fixtures/")
+    if in_fixtures and "synthetic" not in text:
+        problems.append("%s: fixtures must be synthetic and say so" % path)
+    if path.endswith((".json", ".jsonl")) and not in_fixtures and not path.startswith("schemas/"):
+        if STATE_SCHEMAS.search(text):
+            problems.append("%s: Alfred state belongs outside the repository" % path)
+    problems.extend(check_text(path, text, words))
+    return problems
+
+
+def main(argv):
+    staged = "--staged" in argv
+    words = private_words()
+    problems = []
+    for path in tracked_files(staged):
+        try:
+            data = read(path, staged)
+        except (OSError, subprocess.CalledProcessError):
+            continue
+        problems.extend(check_file(path, data, words))
+    if problems:
+        sys.stderr.write("public-safety-check found possible personal data:\n")
+        for problem in problems:
+            sys.stderr.write("  " + problem + "\n")
+        sys.stderr.write("This repository is public. Remove it, or make the example synthetic.\n")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,27 @@
+{
+  "name": "slack",
+  "title": "Slack",
+  "drafts_to": "ask-then-send",
+  "servers": [
+    {
+      "about": "Slack's official MCP server. The claude.ai Slack connector is this server.",
+      "match": "slack",
+      "read": [
+        "slack_search_public_and_private",
+        "slack_read_thread",
+        "slack_read_channel",
+        "slack_read_user_profile",
+        "slack_search_users",
+        "slack_search_channels"
+      ],
+      "draft": [],
+      "send": ["slack_send_message"],
+      "send_read": ["slack_read_thread", "slack_read_channel"],
+      "send_params": {
+        "send": {"tool": "slack_send_message", "to": "channel_id", "thread": "thread_ts", "text": "message"},
+        "read_thread": {"tool": "slack_read_thread", "to": "channel_id", "thread": "message_ts"},
+        "read_conversation": {"tool": "slack_read_channel", "to": "channel_id"}
+      }
+    }
+  ]
+}

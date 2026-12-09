@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "alfred.result.v1",
+  "title": "What one check found. Long text is trimmed by Alfred, not rejected.",
+  "type": "object",
+  "required": ["schema", "sources", "upsert", "close", "skip"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"type": "string", "enum": ["alfred.result.v1"]},
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "ok"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {"type": "string"},
+          "ok": {"type": "boolean"},
+          "note": {"type": "string"}
+        }
+      }
+    },
+    "upsert": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["key", "source", "kind", "urgency", "title", "why", "last_activity"],
+        "additionalProperties": false,
+        "properties": {
+          "key": {"type": "string", "minLength": 3},
+          "source": {"type": "string"},
+          "kind": {"type": "string", "enum": ["reply", "review", "meeting", "decide", "fyi"]},
+          "urgency": {"type": "string", "enum": ["now", "today", "later"]},
+          "title": {"type": "string"},
+          "why": {"type": "string"},
+          "from": {"type": "string"},
+          "where": {"type": "string"},
+          "excerpt": {"type": "string"},
+          "link": {"type": "string"},
+          "asked_at": {"type": "string"},
+          "last_activity": {"type": "string"},
+          "refs": {"type": "object"},
+          "draft": {
+            "type": "object",
+            "required": ["text", "to"],
+            "additionalProperties": false,
+            "properties": {
+              "text": {"type": "string"},
+              "to": {"type": "string", "enum": ["slack", "gmail", "none"]},
+              "based_on": {"type": "string"},
+              "gmail_draft_id": {"type": "string"},
+              "url": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
+    "close": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["key", "reason"],
+        "additionalProperties": false,
+        "properties": {
+          "key": {"type": "string"},
+          "reason": {"type": "string", "enum": ["answered", "answered_by_other", "gone"]}
+        }
+      }
+    },
+    "skip": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["key", "last_activity"],
+        "additionalProperties": false,
+        "properties": {
+          "key": {"type": "string"},
+          "last_activity": {"type": "string"}
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "gmail",
+  "title": "Gmail",
+  "drafts_to": "mailbox-draft",
+  "servers": [
+    {
+      "about": "Google's Gmail MCP server, as the claude.ai Gmail connector exposes it.",
+      "match": "gmail",
+      "read": ["search_threads", "get_thread", "get_message"],
+      "draft": ["create_draft"],
+      "send": [],
+      "draft_write": {"create": "create_draft", "id_fields": ["id", "draftId"], "thread": "threadId",
+                      "to": "to", "body": "body"},
+      "guard": {
+        "create_draft": {"nonempty": ["replyToMessageId"], "max_calls": 25,
+                         "allowed_keys": ["replyToMessageId", "to", "subject", "body"]}
+      }
+    }
+  ]
+}
