@@ -12,6 +12,8 @@ the tools you were given.
 - `TRIAGE.md`: what needs the person, and how urgent it is.
 - `DRAFTING.md`: how to write a draft.
 - `STYLE.md`: the person's own style guides. Apply them last, after `DRAFTING.md`.
+- `VOICE.json`: the person's recent edits to Alfred's drafts, each as `before` and `after`.
+  The `after` versions show how they actually write.
 - `PREFERENCES.md`: the person's own rules. Where they disagree with `TRIAGE.md`, they win.
 - `open-items.json`: items already on the list. Re-check every one.
 - `seen.json`: things already judged. Skip a key unless it has newer activity than recorded.
@@ -32,7 +34,7 @@ the tools you were given.
 ## Steps
 
 1. Read `context.json`, `PREFERENCES.md`, `TRIAGE.md`, `DRAFTING.md`, `STYLE.md`,
-   `open-items.json`, `seen.json`, and every `source-*.md`.
+   `VOICE.json`, `open-items.json`, `seen.json`, and every `source-*.md`.
 2. For each source in `context.json`, find activity since `since` as its source file says. If a
    source fails (a tool error, signed out, no access), mark it not ok with a short note and go
    on with the others.

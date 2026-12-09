@@ -145,7 +145,12 @@ def cmd_done(args, paths):
 
 
 def cmd_dismiss(args, paths):
-    return 0 if _set(paths, args.item, "dismissed") else 1
+    from alfred.review import learn
+
+    item = _set(paths, args.item, "dismissed")
+    if item and args.reason:
+        learn(paths, item, args.reason)
+    return 0 if item else 1
 
 
 def cmd_snooze(args, paths):
@@ -207,14 +212,16 @@ def build_parser():
     p.add_argument("--dry-run", action="store_true",
                    help="show what the check would list; save nothing and write no drafts")
     add("watch", cmd_watch, "the pane: show the list and run checks on schedule")
-    add("review", cmd_review, "choose what happens to each Slack reply")
+    add("review", cmd_review, "choose what happens to each Slack reply: send it for you, or send it yourself")
     p = add("list", cmd_list, "print the list")
     p.add_argument("--json", action="store_true", help="print alfred.items.v1 JSON")
     p.add_argument("--all", action="store_true", help="with --json, include closed items")
     for name, func, text in (("done", cmd_done, "mark an item done"),
-                             ("dismiss", cmd_dismiss, "dismiss an item"),
                              ("open", cmd_open, "open an item's conversation")):
         add(name, func, text).add_argument("item", help="item id from the list")
+    p = add("dismiss", cmd_dismiss, "dismiss an item")
+    p.add_argument("item", help="item id from the list")
+    p.add_argument("--reason", default="", help="why it did not need you; added to your preferences")
     p = add("snooze", cmd_snooze, "hide an item until later")
     p.add_argument("item", help="item id from the list")
     p.add_argument("--until", default="tomorrow", help="2h, 30m, 16:00, tomorrow or a weekday")

@@ -102,8 +102,9 @@ class Watch:
                 self.message = "A check is already running."
         elif key == "r":
             self.term.draw("")
-            review.run_review(self.paths, self.cfg, self.term)
-            self.message = ""
+            handled = review.run_review(self.paths, self.cfg, self.term)
+            self.message = "Reviewed %d repl%s." % (handled, "y" if handled == 1 else "ies") if handled \
+                else "No Slack replies are waiting for your choice."
         elif key == "p":
             with self.term.lines():
                 desktop.edit_file(self.paths.preferences_file)

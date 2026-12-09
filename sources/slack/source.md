@@ -24,8 +24,11 @@ only while they are newer than `since`.
   for a message that is not in a thread. One item per thread or message.
 - `last_activity`: the ts of the newest message in that thread or conversation.
 - `link`: the permalink from the tool result.
-- `refs`: `{"channel_id": "...", "thread_ts": "..."}` for a thread, or
-  `{"channel_id": "...", "message_ts": "..."}` for a message that is not in a thread.
+- `refs`: `channel_id`, and `thread_ts` set to the thread a reply belongs in: the thread's
+  parent ts for a thread, or the message's own ts for a channel message that is not in a
+  thread (the reply starts a thread under it). For a direct or group message that is not in a
+  thread, leave `thread_ts` out and set `message_ts` instead; the reply goes in the
+  conversation.
 - `where`: the channel name, or "DM" or "group DM".
 
 ## Answered

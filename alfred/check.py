@@ -109,6 +109,21 @@ def style_text(paths) -> str:
     return "\n\n".join(parts) or "The person has added no style guides."
 
 
+def voice_examples(paths, limit=10):
+    """The person's most recent edits to Alfred's drafts, oldest first."""
+    if not paths.voice_file.exists():
+        return []
+    examples = []
+    for line in paths.voice_file.read_text(encoding="utf-8").splitlines()[-limit:]:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        examples.append({"kind": entry.get("kind"), "source": entry.get("source"),
+                         "before": entry.get("before", ""), "after": entry.get("after", "")})
+    return examples
+
+
 def prepare(paths, cfg, resolved, store, now, dry_run, run_dir):
     instructions = REPO_DIR / "instructions"
     _private_write(run_dir / "CHECK.md", (instructions / "check.md").read_text(encoding="utf-8"))
@@ -118,6 +133,7 @@ def prepare(paths, cfg, resolved, store, now, dry_run, run_dir):
         else "The person has not written any preferences yet."
     _private_write(run_dir / "PREFERENCES.md", prefs)
     _private_write(run_dir / "STYLE.md", style_text(paths))
+    write_json(run_dir / "VOICE.json", voice_examples(paths))
     seen = store.load_seen()
     context_sources = []
     for name, found in sorted(resolved.items()):

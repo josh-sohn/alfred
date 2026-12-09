@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "alfred.send-result.v1",
+  "title": "What one send session did",
+  "type": "object",
+  "required": ["schema", "outcome"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"type": "string", "enum": ["alfred.send-result.v1"]},
+    "outcome": {"type": "string", "enum": ["sent", "stale", "already_answered", "error"]},
+    "permalink": {"type": "string"},
+    "ts": {"type": "string"},
+    "note": {"type": "string"}
+  }
+}

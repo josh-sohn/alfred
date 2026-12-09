@@ -19,8 +19,9 @@ r review  o open  d done  x dismiss  z snooze  c check now  p prefs  q quit
 ## What it promises
 
 - **Nothing is sent without your yes for that one message.** A check has no tool that sends.
-  Mail replies become drafts in your mailbox. A Slack reply waits in the list until you choose
-  what happens to it.
+  Mail replies become drafts in your mailbox. A Slack reply waits in the list until you choose:
+  Alfred sends it for you, or you send it yourself. Alfred never deletes a mail draft and never
+  leaves a draft inside Slack.
 - **Your data stays yours.** Your messages are read by the model behind your own agent CLI,
   under your own plan or key, and go nowhere else. If your employer limits which AI providers
   may see work data, that limit applies here too. Alfred keeps its list in
@@ -63,8 +64,14 @@ tool disappears from the session.
 
 ## Using the list
 
-- `r` walks through Slack replies one at a time: `m` copies the draft and opens the
-  conversation so you send it yourself, `e` edits it, `x` dismisses, `n` leaves it for later.
+- `r` walks through Slack replies one at a time, showing the exact text and where it goes:
+  - `s` sends it for you. Alfred re-reads the conversation first and does not send if someone
+    wrote since the draft or you already replied. Slack marks messages sent this way as sent
+    through your AI app.
+  - `m` copies the draft and opens the conversation, so you send it yourself.
+  - `e` edits it, `x` dismisses it, `n` leaves it for later.
+- When you dismiss something, Alfred asks why and adds your answer to your preferences, and
+  the drafter learns from the edits you make, so the list and the drafts improve over time.
 - Mail replies are already drafts in your mailbox; send or change them there.
 - `d` done, `x` dismiss, `z` snooze, `o` open. Items you answer anywhere else drop off at the
   next check.
@@ -87,6 +94,12 @@ with no one to approve anything: tools not on the session's list are refused, th
 are removed from the session, and `alfred/guard.py` checks every call. The session returns
 JSON matching `schemas/result.v1.json`; Alfred validates it and merges it into the list. Your
 own actions always win over a check that started before them.
+
+Sending is a separate session that starts only when you press `s`. It has the send tool and the
+two tools that re-read the conversation, and nothing else that writes. The guard blocks any
+send whose conversation, thread or text differs from what you approved, any extra argument,
+and any second send. Afterwards Alfred records what the tool log shows was sent, not what the
+model says it did.
 
 A source is two files: `sources/<name>/source.md` tells the model what to look at and what
 "answered" means, and `sources/<name>/source.json` names the service's tools by risk. See
