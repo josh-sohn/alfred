@@ -171,8 +171,8 @@ def _recipients(value):
 
 def draft_writes(resolved, calls) -> dict:
     """What this check's own successful create calls wrote, by the draft id each call's answer
-    gives: the thread, recipients and body. Alfred never changes a draft after creating it, so
-    this is the full record of the draft."""
+    gives: the thread, recipients, subject and body. A check never changes a draft after
+    creating it, so this is the full record of the draft."""
     writes = {}
     for found in resolved.values():
         spec = found.server.get("draft_write") or {}
@@ -186,6 +186,8 @@ def draft_writes(resolved, calls) -> dict:
                         writes[answer[field]] = {
                             "key": "%s:%s" % (found.source.name, answer.get(spec.get("thread"))),
                             "recipients": _recipients(call.input.get(spec.get("to"))),
+                            "subject": str(call.input.get(spec.get("subject")) or "")
+                            if spec.get("subject") else "",
                             "text": str(call.input.get(spec.get("body")) or "")}
     return writes
 
@@ -202,7 +204,8 @@ def keep_own_drafts(doc, result, writes) -> None:
         claimed = draft.get("gmail_draft_id")
         written = writes.get(claimed)
         if written and written["key"] == up["key"] and up["key"] not in kept:
-            draft.update(text=written["text"], recipients=written["recipients"])
+            draft.update(text=written["text"], recipients=written["recipients"],
+                         subject=written["subject"])
         elif up["key"] in kept:
             up["draft"] = None
         elif claimed:

@@ -3,7 +3,11 @@
 A source names tools by the bare names the service's own MCP server publishes. The harness
 adapter maps each bare name to the name it actually exposes, using the server hint in "match".
 Roles: read (a check may call), draft (a check may call to leave a draft, never to send),
-send (only a send session after the person's yes), send_read (a send session may re-read).
+send (only a send session after the person's yes), send_read (a send session may re-read),
+redraft_read and redraft_write (only the two sessions of a fresh draft the person asked for:
+the first reads, the second makes one write that Alfred's code chose). The redraft roles are
+optional: a connection without those tools still checks and sends, and only a fresh draft is
+refused. A check never gets a tool from any role but read and draft.
 """
 
 from __future__ import annotations
@@ -15,6 +19,7 @@ from pathlib import Path
 from alfred.paths import REPO_DIR
 
 ROLES = ("read", "draft", "send", "send_read")
+OPTIONAL_ROLES = ("redraft_read", "redraft_write")
 
 
 class SourceError(Exception):
@@ -100,6 +105,12 @@ def resolve(source, available, adapter, pins=None):
                 else:
                     problems.append(problem)
         if not problems:
+            for role in OPTIONAL_ROLES:
+                for bare in server.get(role, []):
+                    if bare not in names:
+                        actual, _ = _find(bare, server.get("match", ""), available, adapter, pins)
+                        if actual:
+                            names[bare] = actual
             return Resolved(source, server, names), []
         if first_problems is None:
             first_problems = problems

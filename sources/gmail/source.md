@@ -33,7 +33,8 @@ with `gone`.
 `drafts_to` is `mailbox-draft`. Unless `dry_run` is true:
 
 Alfred writes one draft per thread for each round of the conversation, and never reads,
-changes or deletes a draft. `drafts.json` lists the threads whose draft still stands.
+changes or deletes a draft unless the person asks for a fresh draft, which is never part of a
+check. `drafts.json` lists the threads whose draft still stands.
 
 - A thread in `drafts.json`: call no draft tool for it, even when new mail arrived, and leave
   `draft` out of the item. Alfred tells the person the draft was written before the latest

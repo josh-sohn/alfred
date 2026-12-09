@@ -103,7 +103,7 @@ def mail_draft(item) -> str:
                                      if draft.get("outdated") else "")
 
 
-KEYS = "r:review o:open d:done x:dismiss z:snooze c:check p:prefs q:quit"
+KEYS = "r:review o:open d:done x:dismiss z:snooze f:redraft c:check p:prefs q:quit"
 
 
 def render_list(doc, status, now, width=100, next_check=None, checking=None, message="") -> str:

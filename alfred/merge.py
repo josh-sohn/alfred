@@ -55,6 +55,7 @@ def clean_upsert(up) -> dict:
             "needs_input": has_open_question(text),
             "gmail_draft_id": _trim(draft.get("gmail_draft_id"), 200),
             "recipients": [_trim(r, 200) for r in draft.get("recipients") or []][:50],
+            "subject": _trim(draft.get("subject"), 300),
             "url": _trim(draft.get("url"), 1000),
             "edited": False,
         }

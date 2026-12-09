@@ -167,6 +167,18 @@ def cmd_snooze(args, paths):
     return 0 if message.startswith("Snoozed") else 1
 
 
+def cmd_redraft(args, paths):
+    from alfred.redraft import redraft
+
+    if _need_init(paths):
+        return 1
+    result = redraft(paths, _load(paths), args.item, args.note or "", new=args.new)
+    print(result.message)
+    if result.offer_new:
+        print("To write a new draft beside it: alfred redraft %s --new" % args.item)
+    return 0 if result.ok else 1
+
+
 def cmd_open(args, paths):
     from alfred import desktop, merge
     from alfred.state import Store
@@ -222,6 +234,11 @@ def build_parser():
     p.add_argument("item", help="item id from the list")
     p.add_argument("--until", required=True, metavar="WHEN",
                    help="2h, 30m, 16:00, tomorrow, or a weekday such as fri")
+    p = add("redraft", cmd_redraft, "write a fresh draft of an item's reply; sends nothing")
+    p.add_argument("item", help="item id from the list")
+    p.add_argument("--note", metavar="TEXT", help="what to change, in your own words (kept private)")
+    p.add_argument("--new", action="store_true",
+                   help="for mail, write a new draft beside the one in your mailbox without reading it")
     add("prefs", cmd_prefs, "edit your preferences")
     return parser
 

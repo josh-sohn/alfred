@@ -11,7 +11,7 @@ import threading
 import time
 from datetime import datetime
 
-from alfred import desktop, merge, notify, remind, review, schedule
+from alfred import desktop, merge, notify, redraft, remind, review, schedule
 from alfred.check import run_check
 from alfred.render import render_list
 from alfred.state import Busy, DirLock, Store, iso, now_utc
@@ -121,6 +121,8 @@ class Watch:
                 desktop.edit_file(self.paths.preferences_file)
         elif key in ("o", "d", "x", "z"):
             self.message = self.item_action(key)
+        elif key == "f":
+            self.message = self.redraft_action()
         return True
 
     def item_action(self, key) -> str:
@@ -139,6 +141,16 @@ class Watch:
         if key == "z":
             return snooze(self.store, item, self.term.ask("Remind you when (%s)? " % remind.UNTIL_HELP))
         return review.dismiss(self.store, item)
+
+    def redraft_action(self) -> str:
+        ref = self.term.ask("Item: ").strip()
+        if not ref:
+            return ""
+        item = merge.find(self.store.load_items(), ref)
+        if item is None:
+            return "No item %s." % ref
+        note = self.term.ask("What should change? (optional, Enter for nothing) ")
+        return fresh_draft(self.paths, self.cfg, self.term, item["id"], note)
 
     def stop(self):
         if self.runner is not None:
@@ -162,6 +174,19 @@ def snooze(store, item, until_text) -> str:
     same_day = until.date() == datetime.now().astimezone().date()
     return "Snoozed %s until %s; the first check after that reminds you." % (
         item["id"], until.strftime("%H:%M" if same_day else "%a %H:%M"))
+
+
+def fresh_draft(paths, cfg, term, ref, note) -> str:
+    """Write a fresh draft while the person waits. If their mail draft could not be read, ask
+    before writing a new one beside it."""
+    term.say("Writing a fresh draft...")
+    result = redraft.redraft(paths, cfg, ref, note)
+    if result.offer_new:
+        term.say(result.message)
+        if term.choose("[y] write a new draft beside it  [n] leave it", "yn") == "y":
+            term.say("Writing a new draft...")
+            result = redraft.redraft(paths, cfg, ref, note, new=True)
+    return result.message
 
 
 def run_watch(paths, cfg, term, notifier=notify.notify) -> int:

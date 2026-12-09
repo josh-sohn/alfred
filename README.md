@@ -14,15 +14,15 @@ now   9hv  Gmail  meeting Confirm Thursday's sync (Sync next week, 3d)          
 today nev  Slack  review  Review the launch checklist (#example-launch, 26h)      needs your choice
 later fzg  Slack  fyi     Question about the launch date (#example-team, 2h)
 
-r:review o:open d:done x:dismiss z:snooze c:check p:prefs q:quit
+r:review o:open d:done x:dismiss z:snooze f:redraft c:check p:prefs q:quit
 ```
 
 ## What it promises
 
 - **Nothing is sent without your yes for that one message.** A check has no tool that sends.
   Mail replies become drafts in your mailbox. A Slack reply waits in the list until you choose:
-  Alfred sends it for you, or you send it yourself. Alfred never deletes a mail draft and never
-  leaves a draft inside Slack.
+  Alfred sends it for you, or you send it yourself. Alfred never deletes a mail draft, never
+  reads or changes one unless you ask for a fresh draft, and never leaves a draft inside Slack.
 - **Your data stays yours.** Your messages are read by the model behind your own agent CLI,
   under your own plan or key, and go nowhere else. If your employer limits which AI providers
   may see work data, that limit applies here too. Alfred keeps its list in
@@ -59,6 +59,10 @@ r:review o:open d:done x:dismiss z:snooze c:check p:prefs q:quit
   created. A draft whose creation was still under way when the check stopped is not named.
 - `alfred check` run in a shell and interrupted there (Ctrl-C, closing the terminal or a kill)
   stops its session but names no draft it wrote in `events.jsonl`.
+- A fresh mail draft whose write was cut off before Alfred saw its answer (the pane closed,
+  Ctrl-C, a crash) is reported as possibly written: the list keeps the old draft, so check your
+  mailbox. A new draft written beside yours makes two Alfred drafts on that thread; the older
+  one is named in `events.jsonl` (`unshown_draft`).
 - If the pane is closed in the moment a stop (`q` or Ctrl-C) is already under way, the check
   session can run on until it finishes by itself. It can read and create drafts, and it can
   never send.
@@ -103,14 +107,24 @@ tool disappears from the session.
   - `e` edits it, `x` dismisses it, `n` leaves it for later.
 - Mail replies are already drafts in your mailbox; send or change them there. The list shows
   who each one is addressed to. Alfred writes one draft per round of a conversation and never
-  reads, replaces or removes it: if newer mail arrives, the list says the draft was written
-  before it, and it stays until you send or delete it. Once you answer or mark the item done,
-  new mail starts a new round with a new draft.
+  reads, replaces or removes it unless you ask for a fresh draft: if newer mail arrives, the
+  list says the draft was written before it, and it stays until you send or delete it. Once you
+  answer or mark the item done, new mail starts a new round with a new draft.
+- `f` writes a fresh draft of an item's reply while you wait, optionally with a note on what to
+  change (`alfred redraft <id> --note "..."`). Your note stays in Alfred's private state folder.
+  For mail, Alfred reads the draft in your mailbox and compares it with what it last wrote
+  there: body, recipients, cc, bcc, attachments and subject. If all of it is still Alfred's, the
+  draft is updated in place. If you changed anything, or Alfred cannot tell, your draft is left
+  alone and a new one is written beside it. If the draft cannot be read or is gone, nothing
+  changes and Alfred offers to write a new one (`alfred redraft <id> --new`). For Slack, the new
+  text replaces the one in the list and waits for your choice again. A fresh draft sends
+  nothing.
 - `d` done, `x` dismiss, `o` open. Items you answer anywhere else drop off at the next check.
 - `z` snoozes an item: it leaves the list until the time you give (`2h`, `16:00`, `tomorrow`,
   `fri`), and the first check at or after that time reminds you of it.
 - Every command also works from a shell: `alfred list`, `alfred done <id>`,
-  `alfred dismiss <id>`, `alfred snooze <id> --until 2h`, `alfred list --json`.
+  `alfred dismiss <id>`, `alfred snooze <id> --until 2h`, `alfred redraft <id>`,
+  `alfred list --json`.
 
 ## Tuning it
 
@@ -135,6 +149,13 @@ two tools that re-read the conversation, and nothing else that writes. The guard
 send whose conversation, thread or text differs from what you approved, any extra argument,
 and any second send. Afterwards Alfred records what the tool log shows was sent, not what the
 model says it did.
+
+A fresh draft is two sessions that start only from `f` or `alfred redraft`, under the same lock
+as a check. The first re-reads the conversation and, for mail, fetches the draft; it has no tool
+that writes. Alfred's code, not the model, compares the draft as the tool log shows it with what
+Alfred wrote and picks the one write: update its own draft, or create a new one beside yours.
+The second session may make only that call, with exactly those values. A check still has no
+tool that reads, updates or deletes a draft.
 
 A source is two files: `sources/<name>/source.md` tells the model what to look at and what
 "answered" means, and `sources/<name>/source.json` names the service's tools by risk. See

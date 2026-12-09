@@ -48,12 +48,20 @@
               "needs_input": {"type": "boolean"},
               "gmail_draft_id": {"type": "string"},
               "recipients": {"type": "array", "items": {"type": "string"}},
+              "subject": {"type": "string"},
               "outdated": {"type": "boolean"},
               "url": {"type": "string"},
               "edited": {"type": "boolean"}
             }
           },
           "sent": {"type": ["object", "null"]},
+          "redraft": {
+            "type": ["object", "null"],
+            "properties": {
+              "at": {"type": "string"},
+              "note": {"type": "string"}
+            }
+          },
           "asked": {
             "type": ["object", "null"],
             "properties": {
