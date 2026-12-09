@@ -6,16 +6,14 @@ right above the prompt. There is no way to send several at once.
 
 from __future__ import annotations
 
-from datetime import date
-
 from alfred import desktop, merge
-from alfred.render import clean, render_detail
-from alfred.send import has_open_question, send_item
-from alfred.state import Store, append_jsonl, iso, now_utc
+from alfred.render import render_detail
+from alfred.send import send_item
+from alfred.state import Store, iso, now_utc
+from alfred.text import draft_text, has_open_question
 
 PROMPT = "[s] send it for me  [m] I'll send it  [e] edit  [x] dismiss  [n] later  [q] stop"
 CHOICES = "smexnq"
-VOICE_KEEP = 20
 
 
 class Actions:
@@ -42,23 +40,10 @@ def send_myself(store, item, actions) -> str:
     return " ".join(parts) + " Alfred closes the item once your reply shows up."
 
 
-def remember_edit(paths, item, before, after) -> None:
-    """Keep the person's last few edits; checks show them to the drafter as examples."""
-    entries = []
-    if paths.voice_file.exists():
-        entries = [line for line in paths.voice_file.read_text(encoding="utf-8").splitlines() if line]
-    paths.voice_file.write_text("\n".join(entries[-(VOICE_KEEP - 1):]) + ("\n" if entries else ""),
-                                encoding="utf-8")
-    paths.voice_file.chmod(0o600)
-    append_jsonl(paths.voice_file, {"at": iso(now_utc()), "source": item.get("source"),
-                                    "kind": item.get("kind"), "before": before, "after": after})
-
-
 def edit_draft(paths, store, item, actions) -> None:
-    draft = item.get("draft") or {}
-    before = draft.get("text", "")
-    after = actions.edit(before, paths.state_dir)
-    if after.strip() and after != before:
+    before = (item.get("draft") or {}).get("text", "")
+    after = draft_text(actions.edit(before, paths.state_dir))
+    if after and after != before:
         def change(doc):
             target = merge.find(doc, item["id"])
             target["draft"]["text"] = after
@@ -66,33 +51,20 @@ def edit_draft(paths, store, item, actions) -> None:
             target["draft"]["needs_input"] = has_open_question(after)
             target["user_changed_at"] = iso(now_utc())
         store.update_items(change)
-        remember_edit(paths, item, before, after)
 
 
-def learn(paths, item, reason) -> None:
-    """Add the person's reason for a dismissal under "Learned" in their preferences."""
-    reason = clean(reason, 200)
-    if not reason or not paths.preferences_file.exists():
-        return
-    text = paths.preferences_file.read_text(encoding="utf-8")
-    if "\n## Learned" not in "\n" + text:
-        text = text.rstrip("\n") + "\n\n## Learned\n"
-    line = "- %s (from a dismissed %s item, %s)\n" % (reason, item.get("source", ""), date.today().isoformat())
-    paths.preferences_file.write_text(text.rstrip("\n") + "\n" + line, encoding="utf-8")
-
-
-def dismiss(paths, store, item, term) -> str:
-    reason = term.ask("Why does this not need you? Alfred adds it to your preferences (Enter to skip): ")
+def dismiss(store, item) -> str:
     store.update_items(lambda doc: merge.set_status(doc, item["id"], "dismissed", iso(now_utc())))
-    store.event("dismissed", item=item["id"], source=item.get("source"), learned=bool(reason))
-    learn(paths, item, reason)
-    return "Dismissed." + (" Noted in your preferences." if reason else "")
+    store.event("dismissed", item=item["id"], source=item.get("source"))
+    return "Dismissed."
 
 
-def send_for_me(paths, cfg, item, term, actions) -> str:
+def send_for_me(paths, cfg, item, term, actions):
+    """Send the item as shown. Returns the result; its outcome is "changed" if the draft moved on."""
     term.say("Sending...")
-    result = actions.send(paths, cfg, item["id"])
-    return result.message + ("  %s" % result.permalink if result.permalink else "")
+    result = actions.send(paths, cfg, item)
+    term.say(result.message + ("  %s" % result.permalink if result.permalink else ""))
+    return result
 
 
 def run_review(paths, cfg, term, actions=Actions) -> int:
@@ -118,15 +90,15 @@ def run_review(paths, cfg, term, actions=Actions) -> int:
                     edit_draft(paths, store, item, actions)
                 continue
             if key == "s":
-                term.say(send_for_me(paths, cfg, item, term, actions))
+                if send_for_me(paths, cfg, item, term, actions).outcome == "changed":
+                    continue
             elif key == "m":
                 term.say(send_myself(store, item, actions))
             elif key == "x":
-                term.say(dismiss(paths, store, item, term))
+                term.say(dismiss(store, item))
             handled += 1
             break
     if handled:
         term.say("\nThat was the last one. Press any key to go back.")
         term.read_key(None)
     return handled
-

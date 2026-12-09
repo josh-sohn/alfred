@@ -90,6 +90,29 @@ class CheckTest(unittest.TestCase):
             update = rules["allow"]["mcp__claude_ai_Gmail__update_draft"]
             self.assertEqual(update["one_of"]["draftId"], ["r0000001"])
 
+    def test_only_draft_ids_alfred_created_are_trusted(self):
+        with TempHome() as home:
+            script = json.loads((FIXTURES / "check-script.json").read_text())
+            gmail = script["structured"]["upsert"][1]
+            # The person's own draft, seen while reading, claimed as if Alfred had made it.
+            gmail["draft"]["gmail_draft_id"] = "r0000077"
+            gmail["draft"]["url"] = "https://example.com/mail/draft/r0000077"
+            paths, cfg = setup(home, script)
+            report = run_check(paths, cfg)
+            self.assertTrue(report.ok, report.error)
+            store = Store(paths)
+            items = {item["source"]: item for item in store.load_items()["items"]}
+            self.assertEqual(items["gmail"]["draft"]["gmail_draft_id"], "")
+
+            # The next check may not update it.
+            script["steps"] = []
+            path = home.root / "second.json"
+            path.write_text(json.dumps(script))
+            home.set(FAKE_CLAUDE_SCRIPT=str(path))
+            self.assertTrue(run_check(paths, cfg).ok)
+            rules = json.loads((last_run(paths) / "guard-rules.json").read_text())
+            self.assertEqual(rules["allow"]["mcp__claude_ai_Gmail__update_draft"]["one_of"]["draftId"], [])
+
     def test_invalid_result_changes_nothing(self):
         with TempHome() as home:
             paths, cfg = setup(home, {"synthetic": True, "steps": [],

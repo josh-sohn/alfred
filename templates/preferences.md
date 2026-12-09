@@ -1,7 +1,7 @@
 # My preferences
 
 Every check reads this file. Write in plain words; short lines work best.
-Alfred only ever adds lines under "Learned"; everything else is yours.
+Alfred reads this file and never writes it.
 
 ## About me
 
@@ -39,6 +39,4 @@ How to treat invitations, reschedules and scheduling questions.
 Tone, greetings, sign-off, language. Drafts follow this.
 
 -
-
-## Learned
 

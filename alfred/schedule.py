@@ -58,32 +58,3 @@ def is_due(now_local, status, times, days):
 
 def retry_time(now_utc):
     return (now_utc + timedelta(minutes=RETRY_MINUTES)).astimezone(timezone.utc)
-
-
-DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
-
-
-def parse_snooze(text, now_local, times):
-    """'2h', '30m', '16:00', 'tomorrow' or a weekday name -> naive local datetime.
-    A day without a time means the first scheduled check time that day."""
-    text = (text or "tomorrow").strip().lower()
-    first = min(times) if times else (8, 30)
-    if text[-1:] in ("m", "h") and text[:-1].isdigit():
-        amount = int(text[:-1])
-        return now_local + (timedelta(hours=amount) if text.endswith("h") else timedelta(minutes=amount))
-    if ":" in text:
-        hour, minute = (int(part) for part in text.split(":", 1))
-        moment = now_local.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        return moment if moment > now_local else moment + timedelta(days=1)
-    if text == "tomorrow":
-        day = now_local + timedelta(days=1)
-    elif text[:3] in DAYS:
-        ahead = (DAYS.index(text[:3]) - now_local.weekday()) % 7 or 7
-        day = now_local + timedelta(days=ahead)
-    else:
-        raise ValueError("say when: 2h, 30m, 16:00, tomorrow or a weekday")
-    return day.replace(hour=first[0], minute=first[1], second=0, microsecond=0)
-
-
-def local_naive_to_utc(moment):
-    return moment.astimezone().astimezone(timezone.utc)

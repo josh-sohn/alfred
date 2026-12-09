@@ -1,38 +1,15 @@
-"""Text for the pane. Everything from a message is cleaned first: text written by other people
-must not be able to move the cursor, change colours or retitle the terminal."""
+"""Text for the pane. Everything from a message is cleaned first (see alfred/text.py)."""
 
 from __future__ import annotations
 
 import textwrap
-import unicodedata
 from datetime import datetime
 
 from alfred import merge
 from alfred.state import parse_iso
+from alfred.text import clean, clean_block
 
 SOURCE_LABEL = {"slack": "Slack", "gmail": "Gmail"}
-
-
-def clean(text, limit=None) -> str:
-    text = "" if text is None else str(text)
-    out = []
-    for char in text:
-        if char in "\n\r\t":
-            out.append(" ")
-        elif unicodedata.category(char) in ("Cc", "Cf", "Co", "Cs"):
-            continue
-        else:
-            out.append(char)
-    text = " ".join("".join(out).split())
-    if limit is not None and len(text) > limit:
-        text = text[: max(0, limit - 3)] + "..."
-    return text
-
-
-def clean_block(text) -> str:
-    """Like clean, but keeps line breaks (for showing a draft)."""
-    lines = [clean(line) for line in ("" if text is None else str(text)).splitlines()]
-    return "\n".join(lines)
 
 
 def age(stamp, now) -> str:
@@ -106,7 +83,7 @@ def row(item, now, width) -> str:
     return ("%s%-*s  %s" % (left, room, middle[:room], note(item))).rstrip()
 
 
-KEYS = "r review  o open  d done  x dismiss  z snooze  c check now  p prefs  q quit"
+KEYS = "r review  o open  d done  x dismiss  c check now  p prefs  q quit"
 
 
 def render_list(doc, status, now, width=100, next_check=None, checking=None, message="") -> str:
@@ -129,7 +106,12 @@ def destination(item) -> str:
     draft = item.get("draft") or {}
     refs = item.get("refs") or {}
     if draft.get("to") == "slack":
-        return "replying in the thread" if refs.get("thread_ts") else "replying in the conversation"
+        channel = clean(refs.get("channel_id"), 40)
+        if not channel:
+            return "for Slack, with no conversation to reply in"
+        if refs.get("thread_ts"):
+            return "replying in %s, thread %s" % (channel, clean(refs["thread_ts"], 40))
+        return "replying in %s, not in a thread" % channel
     if draft.get("to") == "gmail":
         return "saved in Gmail" if draft.get("gmail_draft_id") else "for Gmail"
     return "not sent anywhere"

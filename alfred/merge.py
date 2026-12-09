@@ -9,8 +9,9 @@ import hashlib
 from datetime import timedelta
 
 from alfred.state import iso, parse_iso
+from alfred.text import draft_text, has_open_question
 
-OPEN = ("open", "awaiting_choice", "waiting_on_you", "snoozed")
+OPEN = ("open", "awaiting_choice", "waiting_on_you")
 CLOSED = ("done", "dismissed", "answered", "sent", "stale")
 URGENCY_ORDER = {"now": 0, "today": 1, "later": 2}
 KEEP_CLOSED_DAYS = 14
@@ -43,13 +44,14 @@ def clean_upsert(up) -> dict:
     out["urgency"] = up.get("urgency")
     out["refs"] = {str(k): _trim(v, 200) for k, v in (up.get("refs") or {}).items()
                    if isinstance(v, (str, int, float))}
-    draft = up.get("draft")
-    if draft and draft.get("text", "").strip():
+    draft = up.get("draft") or {}
+    text = draft_text(_trim(draft.get("text"), DRAFT_LIMIT))
+    if text:
         out["draft"] = {
-            "text": _trim(draft.get("text"), DRAFT_LIMIT),
+            "text": text,
             "to": draft.get("to", "none"),
             "based_on": _trim(draft.get("based_on"), 120),
-            "needs_input": bool(draft.get("needs_input")),
+            "needs_input": has_open_question(text),
             "gmail_draft_id": _trim(draft.get("gmail_draft_id"), 200),
             "url": _trim(draft.get("url"), 1000),
             "edited": False,
@@ -93,7 +95,7 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
             item = {
                 "id": new_id(up["key"], taken), "key": up["key"], "source": up["source"],
                 "origin": "check", "first_seen_at": now_iso, "updated_at": now_iso,
-                "user_changed_at": None, "snooze_until": None, "closed_at": None,
+                "user_changed_at": None, "closed_at": None,
                 "close_reason": None, "sent": None,
             }
             for field in COPIED:
@@ -121,7 +123,8 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
             existing[field] = up[field]
         existing["refs"] = up["refs"] or existing.get("refs") or {}
         old_draft = existing.get("draft")
-        if up["draft"] is not None and not (old_draft and old_draft.get("edited") and not new_activity):
+        keep_edit = old_draft and old_draft.get("edited") and (user_acted or not new_activity)
+        if up["draft"] is not None and not keep_edit:
             if old_draft and not up["draft"]["gmail_draft_id"]:
                 up["draft"]["gmail_draft_id"] = old_draft.get("gmail_draft_id", "")
                 up["draft"]["url"] = up["draft"]["url"] or old_draft.get("url", "")
@@ -151,7 +154,7 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
 
 
 def housekeeping(doc, now) -> bool:
-    """Wake snoozed items, retire quiet ones, drop long-closed ones. Returns True if it changed."""
+    """Retire quiet items and drop long-closed ones. Returns True if it changed."""
     changed = False
     keep_after = iso(now - timedelta(days=KEEP_CLOSED_DAYS))
     stale_before = iso(now - timedelta(days=STALE_AFTER_DAYS))
@@ -159,11 +162,7 @@ def housekeeping(doc, now) -> bool:
     kept = []
     for item in doc.get("items", []):
         status = item.get("status")
-        if status == "snoozed" and (item.get("snooze_until") or "") <= now_iso:
-            item["status"] = open_status(item)
-            item["snooze_until"] = None
-            changed = True
-        elif status in ("open", "awaiting_choice") and item.get("origin") == "check" \
+        if status in ("open", "awaiting_choice") and item.get("origin") == "check" \
                 and (item.get("updated_at") or "") < stale_before:
             item["status"] = "stale"
             item["closed_at"] = now_iso
@@ -184,14 +183,13 @@ def find(doc, ref):
     return None
 
 
-def set_status(doc, ref, status, now_iso, snooze_until=None, reason=None):
+def set_status(doc, ref, status, now_iso, reason=None):
     item = find(doc, ref)
     if item is None:
         raise KeyError(ref)
     item["status"] = status
     item["user_changed_at"] = now_iso
     item["updated_at"] = now_iso
-    item["snooze_until"] = snooze_until if status == "snoozed" else None
     if status in CLOSED:
         item["closed_at"] = now_iso
         item["close_reason"] = reason or "you"

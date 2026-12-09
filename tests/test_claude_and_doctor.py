@@ -1,6 +1,10 @@
 import io
 import json
+import os
+import stat
+import time
 import unittest
+from unittest import mock
 
 import helpers  # noqa: F401
 from helpers import FIXTURES, TempHome
@@ -41,6 +45,29 @@ class ClaudeAdapterTest(unittest.TestCase):
         self.assertTrue(outcome.tool_calls[0].ok)
         self.assertEqual(outcome.denials, ["Write"])
 
+    def test_interrupt_while_waiting_stops_the_session(self):
+        with TempHome() as home:
+            script = home.root / "slow.json"
+            script.write_text(json.dumps({"synthetic": True, "sleep": 60, "steps": []}))
+            home.set(FAKE_CLAUDE_SCRIPT=str(script))
+            run_dir = home.root / "run"
+            run_dir.mkdir()
+            rules = run_dir / "guard-rules.json"
+            rules.write_text(json.dumps({"allow": {}}))
+
+            def interrupted(process, timeout, cancel):
+                deadline = time.monotonic() + 10
+                while not (run_dir / "fake-pid").exists() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                raise KeyboardInterrupt
+
+            with mock.patch.object(claude, "_wait", interrupted):
+                with self.assertRaises(KeyboardInterrupt):
+                    claude.run(run_dir, "go", [], [], rules, timeout=60)
+            pid = int((run_dir / "fake-pid").read_text())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
+
 
 class DoctorTest(unittest.TestCase):
     def test_doctor_with_probes_on_fake_harness(self):
@@ -54,6 +81,8 @@ class DoctorTest(unittest.TestCase):
             self.assertEqual(sum(1 for line in lines if "probe" in line and line.startswith("ok")), 4)
             cache = json.loads(paths.tools_cache.read_text())
             self.assertIn("mcp__claude_ai_Slack__slack_read_thread", cache["tools"])
+            run_dir = [d for d in paths.runs_dir.iterdir() if d.name.endswith("-doctor")][0]
+            self.assertEqual(stat.S_IMODE(run_dir.stat().st_mode), 0o700)
 
     def test_doctor_without_config(self):
         with TempHome() as home:

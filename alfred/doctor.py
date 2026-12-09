@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from alfred import harness as harness_mod
+from alfred.check import new_run_dir
 from alfred.paths import UnsafeLocation
 from alfred.state import iso, now_utc, write_json
 
@@ -37,12 +38,6 @@ def save_tools(paths, harness_name, outcome) -> None:
         "tools": outcome.init_tools,
         "servers": outcome.servers,
     })
-
-
-def new_run_dir(paths, label) -> Path:
-    run_dir = paths.runs_dir / ("%s-%s" % (now_utc().strftime("%Y%m%dT%H%M%SZ"), label))
-    run_dir.mkdir(parents=True, exist_ok=True)
-    return run_dir
 
 
 def _probe(adapter, run_dir, name, allow, deny, text, model):

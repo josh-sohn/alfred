@@ -13,7 +13,7 @@ now   9hv  Gmail  meeting Confirm Thursday's sync (Sync next week, 3d)          
 today nev  Slack  review  Review the launch checklist (#example-launch, 26h)       needs your choice
 later fzg  Slack  fyi     Question about the launch date (#example-team, 2h)
 
-r review  o open  d done  x dismiss  z snooze  c check now  p prefs  q quit
+r review  o open  d done  x dismiss  c check now  p prefs  q quit
 ```
 
 ## What it promises
@@ -64,24 +64,26 @@ tool disappears from the session.
 
 ## Using the list
 
-- `r` walks through Slack replies one at a time, showing the exact text and where it goes:
-  - `s` sends it for you. Alfred re-reads the conversation first and does not send if someone
-    wrote since the draft or you already replied. Slack marks messages sent this way as sent
-    through your AI app.
+- `r` walks through Slack replies one at a time, showing the exact text and the conversation
+  and thread it goes to:
+  - `s` sends it for you, exactly as shown. If a check changed the draft while you were reading
+    it, Alfred shows it again instead of sending. Alfred re-reads the conversation first and
+    does not send if someone wrote since the draft or you already replied. A draft that still
+    holds a bracketed question for you is not sent. Slack marks messages sent this way as sent
+    through your AI app. If Alfred cannot confirm whether a send went through, it says so and
+    does not offer it again.
   - `m` copies the draft and opens the conversation, so you send it yourself.
   - `e` edits it, `x` dismisses it, `n` leaves it for later.
-- When you dismiss something, Alfred asks why and adds your answer to your preferences, and
-  the drafter learns from the edits you make, so the list and the drafts improve over time.
 - Mail replies are already drafts in your mailbox; send or change them there.
-- `d` done, `x` dismiss, `z` snooze, `o` open. Items you answer anywhere else drop off at the
-  next check.
+- `d` done, `x` dismiss, `o` open. Items you answer anywhere else drop off at the next check.
 - Every command also works from a shell: `alfred list`, `alfred done <id>`,
-  `alfred snooze <id> --until 16:00`, `alfred list --json`.
+  `alfred dismiss <id>`, `alfred list --json`.
 
 ## Tuning it
 
 - `~/.config/alfred/preferences.md` is read by every check: who you are, people who matter,
-  channels to watch, what to ignore, how you write. Edit it with `alfred prefs`.
+  channels to watch, what to ignore, how you write. Edit it with `alfred prefs`; Alfred never
+  writes it.
 - `~/.config/alfred/style/` holds style guides of your own, as Markdown files. Every draft
   follows Alfred's drafting rules and then applies these last, so your guide wins.
 - `~/.config/alfred/config.ini` sets the schedule, the model and the sources.

@@ -99,7 +99,11 @@ def run(run_dir, prompt, allow, deny, guard_rules, schema=None, model=None, time
                 start_new_session=True)
         except OSError as exc:
             return Outcome(ok=False, error="could not start claude: %s" % exc)
-        stopped = _wait(process, timeout, cancel)
+        try:
+            stopped = _wait(process, timeout, cancel)
+        except BaseException:
+            _kill_group(process)
+            raise
         if stopped:
             _kill_group(process)
             outcome = parse_stream(stream_path)

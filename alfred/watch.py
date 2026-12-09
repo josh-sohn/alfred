@@ -70,7 +70,7 @@ class Watch:
         self.runner.start()
 
     def tick(self):
-        """One pass: collect a finished check, start a due one, tidy snoozes."""
+        """One pass: collect a finished check, start a due one, tidy the list."""
         if self.runner is not None and not self.runner.is_alive():
             self.message = finished_message(self.runner, self.cfg, self.store, self.notifier)
             self.runner = None
@@ -108,7 +108,7 @@ class Watch:
         elif key == "p":
             with self.term.lines():
                 desktop.edit_file(self.paths.preferences_file)
-        elif key in ("o", "d", "x", "z"):
+        elif key in ("o", "d", "x"):
             self.message = self.item_action(key)
         return True
 
@@ -125,17 +125,7 @@ class Watch:
             self.store.update_items(lambda doc: merge.set_status(doc, ref, "done", iso(now_utc())))
             self.store.event("done", item=item["id"])
             return "Done: %s." % item["id"]
-        if key == "x":
-            return review.dismiss(self.paths, self.store, item, self.term)
-        when = self.term.ask("Snooze until (2h, 16:00, tomorrow, fri) [tomorrow]: ")
-        try:
-            local = schedule.parse_snooze(when, datetime.now(), self.cfg.times)
-        except ValueError as exc:
-            return str(exc)
-        until = iso(schedule.local_naive_to_utc(local))
-        self.store.update_items(
-            lambda doc: merge.set_status(doc, ref, "snoozed", iso(now_utc()), snooze_until=until))
-        return "Snoozed %s until %s." % (item["id"], local.strftime("%a %H:%M"))
+        return review.dismiss(self.store, item)
 
     def stop(self):
         if self.runner is not None:

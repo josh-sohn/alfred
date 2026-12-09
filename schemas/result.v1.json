@@ -48,7 +48,6 @@
               "text": {"type": "string"},
               "to": {"type": "string", "enum": ["slack", "gmail", "none"]},
               "based_on": {"type": "string"},
-              "needs_input": {"type": "boolean"},
               "gmail_draft_id": {"type": "string"},
               "url": {"type": "string"}
             }

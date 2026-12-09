@@ -12,8 +12,6 @@ the tools you were given.
 - `TRIAGE.md`: what needs the person, and how urgent it is.
 - `DRAFTING.md`: how to write a draft.
 - `STYLE.md`: the person's own style guides. Apply them last, after `DRAFTING.md`.
-- `VOICE.json`: the person's recent edits to Alfred's drafts, each as `before` and `after`.
-  The `after` versions show how they actually write.
 - `PREFERENCES.md`: the person's own rules. Where they disagree with `TRIAGE.md`, they win.
 - `open-items.json`: items already on the list. Re-check every one.
 - `seen.json`: things already judged. Skip a key unless it has newer activity than recorded.
@@ -34,7 +32,7 @@ the tools you were given.
 ## Steps
 
 1. Read `context.json`, `PREFERENCES.md`, `TRIAGE.md`, `DRAFTING.md`, `STYLE.md`,
-   `VOICE.json`, `open-items.json`, `seen.json`, and every `source-*.md`.
+   `open-items.json`, `seen.json`, and every `source-*.md`.
 2. For each source in `context.json`, find activity since `since` as its source file says. If a
    source fails (a tool error, signed out, no access), mark it not ok with a short note and go
    on with the others.
@@ -58,7 +56,7 @@ Return one JSON object matching `alfred.result.v1`; the schema is enforced.
   needs to do, under 12 words), `why` (which rule applied, and how long it has waited, one
   line), `from` (display name), `where` (short), `excerpt` (the ask in the sender's own words,
   at most 300 characters), `link`, `asked_at` (ISO 8601 UTC), `last_activity`, `refs`, and
-  `draft` (`text`, `to`, `based_on`, `needs_input`, and for mail `gmail_draft_id` and `url`).
+  `draft` (`text`, `to`, `based_on`, and for mail `gmail_draft_id` and `url`).
 - `close`: `key` and `reason` (`answered`, `answered_by_other` or `gone`).
 - `skip`: `key` and `last_activity`.
 

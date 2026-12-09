@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from datetime import datetime
 
 from alfred import __version__
 from alfred import config as config_mod
@@ -126,13 +125,13 @@ def cmd_list(args, paths):
     return 0
 
 
-def _set(paths, ref, status, **extra):
+def _set(paths, ref, status):
     from alfred import merge
     from alfred.state import Store, iso, now_utc
 
     store = Store(paths)
     try:
-        item = store.update_items(lambda doc: merge.set_status(doc, ref, status, iso(now_utc()), **extra))
+        item = store.update_items(lambda doc: merge.set_status(doc, ref, status, iso(now_utc())))
     except KeyError:
         print("No item %s." % ref, file=sys.stderr)
         return None
@@ -145,28 +144,7 @@ def cmd_done(args, paths):
 
 
 def cmd_dismiss(args, paths):
-    from alfred.review import learn
-
-    item = _set(paths, args.item, "dismissed")
-    if item and args.reason:
-        learn(paths, item, args.reason)
-    return 0 if item else 1
-
-
-def cmd_snooze(args, paths):
-    from alfred import schedule
-    from alfred.state import iso
-
-    try:
-        local = schedule.parse_snooze(args.until, datetime.now(), _load(paths).times)
-    except ValueError as exc:
-        print(exc, file=sys.stderr)
-        return 2
-    until = iso(schedule.local_naive_to_utc(local))
-    if not _set(paths, args.item, "snoozed", snooze_until=until):
-        return 1
-    print("Snoozed until %s." % local.strftime("%a %H:%M"))
-    return 0
+    return 0 if _set(paths, args.item, "dismissed") else 1
 
 
 def cmd_open(args, paths):
@@ -217,14 +195,9 @@ def build_parser():
     p.add_argument("--json", action="store_true", help="print alfred.items.v1 JSON")
     p.add_argument("--all", action="store_true", help="with --json, include closed items")
     for name, func, text in (("done", cmd_done, "mark an item done"),
+                             ("dismiss", cmd_dismiss, "dismiss an item"),
                              ("open", cmd_open, "open an item's conversation")):
         add(name, func, text).add_argument("item", help="item id from the list")
-    p = add("dismiss", cmd_dismiss, "dismiss an item")
-    p.add_argument("item", help="item id from the list")
-    p.add_argument("--reason", default="", help="why it did not need you; added to your preferences")
-    p = add("snooze", cmd_snooze, "hide an item until later")
-    p.add_argument("item", help="item id from the list")
-    p.add_argument("--until", default="tomorrow", help="2h, 30m, 16:00, tomorrow or a weekday")
     add("prefs", cmd_prefs, "edit your preferences")
     return parser
 

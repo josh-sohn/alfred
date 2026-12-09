@@ -71,10 +71,6 @@ class Paths:
         return self.state_dir / "events.jsonl"
 
     @property
-    def voice_file(self) -> Path:
-        return self.state_dir / "voice.jsonl"
-
-    @property
     def tools_cache(self) -> Path:
         return self.state_dir / "tools.json"
 

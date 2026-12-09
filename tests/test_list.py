@@ -75,6 +75,38 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(slack["draft"]["text"], "My own words.")
         self.assertEqual(merge.find(doc, "gmail:t1")["status"], "answered")
 
+    def test_edit_made_during_a_check_survives_its_new_draft(self):
+        # The check started at T0 with the model's draft; the person edited at T1; the check
+        # finishes at T2 having seen new activity. The person's words must stay.
+        doc = {"items": []}
+        merge.apply_result(doc, result(upsert()), T0, T0)
+        slack = doc["items"][0]
+        slack["draft"]["text"] = "My own words."
+        slack["draft"]["edited"] = True
+        slack["user_changed_at"] = T1
+        merge.apply_result(doc, result(upsert(last="2.0")), T0, T2)
+        self.assertEqual(slack["draft"]["text"], "My own words.")
+        self.assertTrue(slack["draft"]["edited"])
+        # A later check with new activity, started after the edit, may redraft.
+        merge.apply_result(doc, result(upsert(last="3.0")), T2, T2)
+        self.assertEqual(slack["draft"]["text"], "Sure, Thursday.")
+
+    def test_open_question_marks_the_draft_whatever_the_model_says(self):
+        doc = {"items": []}
+        up = upsert()
+        up["draft"].update(text="Sure, [which day works?]", needs_input=False)
+        merge.apply_result(doc, result(up), T0, T0)
+        self.assertTrue(doc["items"][0]["draft"]["needs_input"])
+        self.assertIn("needs your input", render_detail(doc["items"][0]))
+
+    def test_draft_is_stored_as_the_screen_shows_it(self):
+        doc = {"items": []}
+        up = upsert()
+        up["draft"]["text"] = "\nSure,\u200b  Thursday\u202e.\tThanks \n\nSam\n"
+        merge.apply_result(doc, result(up), T0, T0)
+        self.assertEqual(doc["items"][0]["draft"]["text"], "Sure, Thursday. Thanks\n\nSam")
+        self.assertIn("  Sure, Thursday. Thanks\n  \n  Sam", render_detail(doc["items"][0]))
+
     def test_gmail_draft_id_survives_an_update_without_one(self):
         doc = {"items": []}
         first = upsert("gmail:t1", "m1", "gmail")
@@ -91,8 +123,7 @@ class MergeTest(unittest.TestCase):
     def test_housekeeping(self):
         now = datetime(2026, 2, 1, tzinfo=timezone.utc)
         doc = {"items": [
-            {"id": "aaa", "key": "k1", "status": "snoozed", "snooze_until": iso(now - timedelta(minutes=1)),
-             "draft": None, "origin": "check", "updated_at": iso(now)},
+            {"id": "aaa", "key": "k1", "status": "open", "origin": "check", "updated_at": iso(now)},
             {"id": "bbb", "key": "k2", "status": "open", "origin": "check",
              "updated_at": iso(now - timedelta(days=20))},
             {"id": "ccc", "key": "k3", "status": "done", "closed_at": iso(now - timedelta(days=30))},
@@ -167,16 +198,6 @@ class ScheduleTest(unittest.TestCase):
         status["retry_at"] = iso((now - timedelta(minutes=1)).astimezone())
         self.assertEqual(schedule.is_due(now, status, self.TIMES, self.DAYS), (True, "retry after a failed check"))
 
-    def test_parse_snooze(self):
-        now = datetime(2026, 1, 5, 9, 0)  # a Monday
-        self.assertEqual(schedule.parse_snooze("2h", now, self.TIMES), datetime(2026, 1, 5, 11, 0))
-        self.assertEqual(schedule.parse_snooze("16:00", now, self.TIMES), datetime(2026, 1, 5, 16, 0))
-        self.assertEqual(schedule.parse_snooze("08:00", now, self.TIMES), datetime(2026, 1, 6, 8, 0))
-        self.assertEqual(schedule.parse_snooze("", now, self.TIMES), datetime(2026, 1, 6, 8, 30))
-        self.assertEqual(schedule.parse_snooze("fri", now, self.TIMES), datetime(2026, 1, 9, 8, 30))
-        with self.assertRaises(ValueError):
-            schedule.parse_snooze("whenever", now, self.TIMES)
-
 
 class RenderTest(unittest.TestCase):
     def test_clean_strips_terminal_control(self):
@@ -194,6 +215,9 @@ class RenderTest(unittest.TestCase):
         self.assertIn("(#example, 24h)", text)
         detail = render_detail(doc["items"][0])
         self.assertIn("Sure, Thursday.", detail)
+        merge.apply_result(doc, result(upsert(last="2.0", where="#example", refs={
+            "channel_id": "C0000000001", "thread_ts": "1.0"})), T1, T1)
+        self.assertIn("Draft, replying in C0000000001, thread 1.0:", render_detail(doc["items"][0]))
         empty = render_list({"items": []}, {}, now)
         self.assertIn("Nothing needs you", empty)
 

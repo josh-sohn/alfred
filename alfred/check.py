@@ -7,6 +7,7 @@ folder and returns a JSON result, which Alfred validates and merges into the lis
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from datetime import timedelta
 from pathlib import Path
@@ -109,21 +110,6 @@ def style_text(paths) -> str:
     return "\n\n".join(parts) or "The person has added no style guides."
 
 
-def voice_examples(paths, limit=10):
-    """The person's most recent edits to Alfred's drafts, oldest first."""
-    if not paths.voice_file.exists():
-        return []
-    examples = []
-    for line in paths.voice_file.read_text(encoding="utf-8").splitlines()[-limit:]:
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        examples.append({"kind": entry.get("kind"), "source": entry.get("source"),
-                         "before": entry.get("before", ""), "after": entry.get("after", "")})
-    return examples
-
-
 def prepare(paths, cfg, resolved, store, now, dry_run, run_dir):
     instructions = REPO_DIR / "instructions"
     _private_write(run_dir / "CHECK.md", (instructions / "check.md").read_text(encoding="utf-8"))
@@ -133,7 +119,6 @@ def prepare(paths, cfg, resolved, store, now, dry_run, run_dir):
         else "The person has not written any preferences yet."
     _private_write(run_dir / "PREFERENCES.md", prefs)
     _private_write(run_dir / "STYLE.md", style_text(paths))
-    write_json(run_dir / "VOICE.json", voice_examples(paths))
     seen = store.load_seen()
     context_sources = []
     for name, found in sorted(resolved.items()):
@@ -166,6 +151,24 @@ def draft_ids(doc):
         if draft.get("gmail_draft_id"):
             ids.append(draft["gmail_draft_id"])
     return ids
+
+
+def returned_by(calls, value) -> bool:
+    """Does value appear as a whole token in the answer of one of these successful calls?"""
+    token = re.compile(r"(?<![\w-])%s(?![\w-])" % re.escape(value))
+    return any(call.ok and token.search(call.result or "") for call in calls)
+
+
+def keep_own_draft_ids(doc, result, calls) -> None:
+    """Drop a reported mail draft id unless a draft call of this check returned it, or the item
+    already had it. Only such ids are later allowed for updates, so Alfred changes only its own."""
+    stored = {item["key"]: (item.get("draft") or {}).get("gmail_draft_id") for item in doc.get("items", [])}
+    for up in result["upsert"]:
+        draft = up.get("draft") or {}
+        claimed = draft.get("gmail_draft_id")
+        if claimed and claimed != stored.get(up["key"]) and not returned_by(calls, claimed):
+            draft["gmail_draft_id"] = ""
+            draft["url"] = ""
 
 
 def guard_rules(adapter, run_dir, resolved, dry_run, alfred_draft_ids):
@@ -290,8 +293,13 @@ def _run(paths, cfg, adapter, store, run_dir, started, dry_run, cancel, report):
         report.ok = True
         return None
     now_iso = iso(now_utc())
-    report.summary = store.update_items(
-        lambda items: merge.apply_result(items, result, iso(started), now_iso))
+    draft_tools = {tool for found in resolved.values() for tool in found.tools("draft")}
+    draft_calls = [call for call in outcome.tool_calls if call.name in draft_tools]
+
+    def apply(doc):
+        keep_own_draft_ids(doc, result, draft_calls)
+        return merge.apply_result(doc, result, iso(started), now_iso)
+    report.summary = store.update_items(apply)
     _update_seen(store, result, resolved, started, now_iso)
     status = store.load_status()
     status.update({

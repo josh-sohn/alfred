@@ -76,10 +76,13 @@ class FakeActions:
         return cls.edited_to if cls.edited_to is not None else text
 
 
+PREFS = "# My preferences\n\n## Ignore\n\n- synthetic\n"
+
+
 def seed(paths, *keys):
     paths.ensure()
     paths.config_file.write_text("[alfred]\nharness = claude\n")
-    paths.preferences_file.write_text("# My preferences\n\n## Learned\n")
+    paths.preferences_file.write_text(PREFS)
     store = Store(paths)
     ups = [{"key": key, "source": "slack", "kind": "reply", "urgency": "today", "title": "Synthetic ask",
             "why": "Direct question", "last_activity": "1.0", "link": "https://example.com/slack/1",
@@ -110,8 +113,8 @@ class ReviewTest(unittest.TestCase):
         with TempHome() as home:
             paths = home.paths()
             store = seed(paths, "slack:C0000000001:1.0", "slack:C0000000001:2.0")
-            FakeActions.edited_to = "My own reply."
-            term = ScriptedTerminal(keys=["e", "x", "n"], answers=[""])
+            FakeActions.edited_to = "My own\u200b reply.\n"
+            term = ScriptedTerminal(keys=["e", "x", "n"], answers=["Release-bot threads never need me"])
             review.run_review(paths, config_mod.load(paths.config_file), term, FakeActions)
             items = {i["key"]: i for i in store.load_items()["items"]}
             first = items["slack:C0000000001:1.0"]
@@ -119,6 +122,9 @@ class ReviewTest(unittest.TestCase):
             self.assertEqual(first["draft"]["text"], "My own reply.")
             self.assertTrue(first["draft"]["edited"])
             self.assertEqual(items["slack:C0000000001:2.0"]["status"], "awaiting_choice")
+            # Dismissing asks nothing, and Alfred never writes the person's preferences.
+            self.assertEqual(term.answers, ["Release-bot threads never need me"])
+            self.assertEqual(paths.preferences_file.read_text(), PREFS)
 
     def test_nothing_waiting(self):
         with TempHome() as home:
@@ -159,11 +165,8 @@ class WatchTest(unittest.TestCase):
             store = seed(paths, "slack:C0000000001:1.0")
             item_id = store.load_items()["items"][0]["id"]
             cfg = config_mod.load(paths.config_file)
-            term = ScriptedTerminal(answers=[item_id, "2h", item_id])
+            term = ScriptedTerminal(answers=[item_id])
             w = watch.Watch(paths, cfg, term, notifier=lambda t, b: None)
-            w.act("z")
-            self.assertEqual(store.load_items()["items"][0]["status"], "snoozed")
-            self.assertIn("Snoozed", w.message)
             w.act("d")
             self.assertEqual(store.load_items()["items"][0]["status"], "done")
             self.assertFalse(w.act("q"))

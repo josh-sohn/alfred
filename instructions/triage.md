@@ -45,5 +45,4 @@ more than 3 days makes it `now`.
 ## When unsure
 
 Include it as `later`, with no draft, and say in `why` what made you unsure. A false alarm
-costs the person a keypress; a silent miss is the problem Alfred exists to fix. Their
-dismissals teach Alfred through `PREFERENCES.md`.
+costs the person a keypress; a silent miss is the problem Alfred exists to fix.

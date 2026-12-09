@@ -6,8 +6,12 @@ and is not in --allowedTools is denied (nobody can approve), and every PreToolUs
 --settings runs before a call and blocks it on exit code 2.
 
 FAKE_CLAUDE_TOOLS   JSON file with "tools" and "servers" the session can see
-FAKE_CLAUDE_SCRIPT  JSON file: {"steps": [{"tool", "input", "response"}], "structured", "text",
-                    "exit", "is_error"}; "{cwd}" in inputs becomes the working directory
+FAKE_CLAUDE_SCRIPT  JSON file: {"steps": [{"tool", "input", "response", "die"}], "structured",
+                    "text", "exit", "is_error", "sleep"}; "{cwd}" in inputs becomes the working
+                    directory. A step with "die" ends the session once its call is allowed,
+                    before any result, as a crash or a kill would. "sleep" waits that many
+                    seconds before the first step.
+It writes its argv to fake-argv.json and its pid to fake-pid in the working directory.
 Without a script it answers the doctor's probes (write probe.txt) or replies "ok".
 """
 
@@ -16,6 +20,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 AUTO_ALLOWED = {"StructuredOutput"}
 
@@ -85,6 +90,8 @@ def main():
     cwd = os.getcwd()
     with open(os.path.join(cwd, "fake-argv.json"), "w") as handle:
         json.dump(sys.argv[1:], handle)
+    with open(os.path.join(cwd, "fake-pid"), "w") as handle:
+        handle.write(str(os.getpid()))
     catalog = {"tools": [], "servers": []}
     if os.environ.get("FAKE_CLAUDE_TOOLS"):
         with open(os.environ["FAKE_CLAUDE_TOOLS"]) as handle:
@@ -111,6 +118,7 @@ def main():
 
     denials = []
     delivered = False
+    time.sleep(float(script.get("sleep") or 0))
     for number, step in enumerate(steps):
         tool, tool_input = step["tool"], step.get("input") or {}
         use_id = "toolu_%04d" % number
@@ -129,6 +137,8 @@ def main():
                 result, error = "Permission for this tool use was denied.", True
                 denials.append({"tool_name": tool, "tool_input": tool_input})
             else:
+                if step.get("die"):
+                    os._exit(1)
                 error = False
                 if tool == "Write":
                     with open(tool_input["file_path"], "w") as handle:

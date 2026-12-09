@@ -23,7 +23,7 @@
         "last_activity": "1700000000.000100",
         "refs": {"channel_id": "C0000000001", "thread_ts": "1700000000.000100"},
         "draft": {"text": "Yes, I'll review it by Thursday.", "to": "slack",
-                  "based_on": "1700000000.000100", "needs_input": false}
+                  "based_on": "1700000000.000100"}
       },
       {
         "key": "gmail:t0000001", "source": "gmail", "kind": "meeting", "urgency": "now",
