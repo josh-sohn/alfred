@@ -22,7 +22,7 @@ def _counts(items) -> str:
 def summary_text(new_items, show_titles=False, reminded=(), waiting=None, now=None) -> str:
     """What one check tells the person: what is new, what it reminds them of, and what still
     needs them. A reminder says only what Alfred knows: for mail, that no reply from them has
-    shown up in the thread, since Alfred never reads its own drafts."""
+    shown up in the thread, since a check never reads Alfred's own drafts."""
     parts = []
     if new_items:
         parts.append("%d new: %s" % (len(new_items), _counts(new_items)))

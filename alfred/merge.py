@@ -192,7 +192,7 @@ def maybe_sent(item) -> bool:
 def waiting_on(item):
     """What an open item waits on, for reminders. "choice": a Slack reply waits for the person to
     choose who sends it. "your_reply": they said they would send it themselves. "gmail_draft": a
-    mail draft of Alfred's is in their mailbox; Alfred never reads it, so all it can know is that
+    mail draft of Alfred's is in their mailbox; a check never reads it, so all it can know is that
     no reply from them has shown up in the thread. "you": anything else they need to act on,
     including a reply that may have been sent. None when it waits on nothing: closed, or kept
     only for their information."""

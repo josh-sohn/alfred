@@ -21,7 +21,6 @@ on the item and in the run folder the session reads, never in an event or a noti
 
 from __future__ import annotations
 
-import json
 import re
 
 from alfred import harness as harness_mod
