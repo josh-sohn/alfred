@@ -9,6 +9,12 @@ from alfred.harness import HARNESSES
 
 DAY_NAMES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 DEFAULT_SOURCES = ("slack", "gmail")
+# Reminders, at check times only: an item still waiting is reminded this many days after the
+# person first saw it, then after each next gap, and the last gap repeats.
+REMIND_AFTER_DAYS = (1, 2, 4, 7)
+# After the person chooses to send a reply themselves, how long before Alfred reminds them that
+# their reply has not shown up; after that, the gaps above.
+REMIND_OWN_REPLY_HOURS = 4
 
 
 class ConfigError(Exception):
@@ -30,6 +36,20 @@ def _parse_times(text):
             raise ConfigError("schedule time %r is out of range" % part)
         times.append((hour, minute))
     return sorted(set(times))
+
+
+def _parse_gaps(text):
+    if text is None or not text.strip():
+        return REMIND_AFTER_DAYS
+    gaps = []
+    for part in text.replace(";", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if not part.isdigit() or int(part) < 1:
+            raise ConfigError("remind_after_days %r is not a whole number of days, 1 or more" % part)
+        gaps.append(int(part))
+    return tuple(gaps) or REMIND_AFTER_DAYS
 
 
 def _parse_days(text):
@@ -66,6 +86,10 @@ class Config:
         self.days = _parse_days(schedule.get("days") or "mon, tue, wed, thu, fri")
         self.first_lookback_days = _int(schedule, "first_lookback_days", 3)
         self.max_lookback_days = _int(schedule, "max_lookback_days", 7)
+        self.remind_after_days = _parse_gaps(schedule.get("remind_after_days"))
+        self.remind_own_reply_hours = _int(schedule, "remind_own_reply_hours", REMIND_OWN_REPLY_HOURS)
+        if self.remind_own_reply_hours < 1:
+            raise ConfigError("remind_own_reply_hours must be 1 or more")
         self.notify_titles = _bool(notify.get("show_titles"), False)
         self.sources = {}
         for section in parser.sections():

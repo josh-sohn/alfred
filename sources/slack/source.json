@@ -17,8 +17,13 @@
       "draft": [],
       "send": ["slack_send_message"],
       "send_read": ["slack_read_thread", "slack_read_channel"],
+      "redraft_read": ["slack_read_thread", "slack_read_channel"],
       "send_params": {
         "send": {"tool": "slack_send_message", "to": "channel_id", "thread": "thread_ts", "text": "message"},
+        "read_thread": {"tool": "slack_read_thread", "to": "channel_id", "thread": "message_ts"},
+        "read_conversation": {"tool": "slack_read_channel", "to": "channel_id"}
+      },
+      "redraft_params": {
         "read_thread": {"tool": "slack_read_thread", "to": "channel_id", "thread": "message_ts"},
         "read_conversation": {"tool": "slack_read_channel", "to": "channel_id"}
       }

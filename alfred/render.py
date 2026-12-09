@@ -79,6 +79,8 @@ def _middle(title, where, waited, room) -> str:
 def row(item, now, width) -> str:
     label = SOURCE_LABEL.get(item.get("source"), clean(item.get("source"), 6))
     waited = age(item.get("asked_at") or item.get("first_seen_at"), now)
+    if merge.reminded(item):
+        waited = ", ".join(p for p in (waited, "reminded %dx" % merge.reminded(item)) if p)
     left = "%-5s %-4s %-6s %-7s " % (item.get("urgency", ""), item["id"], label, item.get("kind", ""))
     room = max(20, width - len(left) - NOTE_WIDTH - 2)
     middle = _middle(clean(item.get("title")), clean(item.get("where"), 30), waited, room)
@@ -98,7 +100,7 @@ def mail_draft(item) -> str:
                                      if draft.get("outdated") else "")
 
 
-KEYS = "r review  o open  d done  x dismiss  c check now  p prefs  q quit"
+KEYS = "r:review o:open d:done x:dismiss f:redraft c:check p:prefs q:quit"
 
 
 def render_list(doc, status, now, width=100, next_check=None, checking=None, message="") -> str:
@@ -112,7 +114,7 @@ def render_list(doc, status, now, width=100, next_check=None, checking=None, mes
     if error and not (status.get("last_result") or {}).get("ok", True):
         lines += ["", "Last check failed: %s" % clean(error, width - 20)]
     if message:
-        lines += ["", clean(message, width)]
+        lines += [""] + textwrap.wrap(clean(message), width)
     lines += ["", KEYS]
     return "\n".join(lines)
 

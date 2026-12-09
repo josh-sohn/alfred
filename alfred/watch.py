@@ -11,7 +11,7 @@ import threading
 import time
 from datetime import datetime
 
-from alfred import desktop, merge, notify, review, schedule
+from alfred import desktop, merge, notify, redraft, review, schedule
 from alfred.check import run_check
 from alfred.render import render_list
 from alfred.state import Busy, DirLock, Store, iso, now_utc
@@ -43,15 +43,26 @@ def finished_message(runner, cfg, store, notifier) -> str:
         return runner.error
     report = runner.report
     if report.ok:
-        new = report.summary.new if report.summary else []
-        if new:
-            notifier("Alfred", notify.summary_text(new, cfg.notify_titles))
-            return "Check done: %d new." % len(new)
-        return "Check done: nothing new."
+        return check_done(report, cfg, notifier)
     status = store.load_status()
     if int(status.get("consecutive_failures") or 0) >= 2:
         notifier("Alfred", "Checks are failing. Open the Alfred pane for details.")
     return "Check failed: %s" % report.error
+
+
+def check_done(report, cfg, notifier=None) -> str:
+    """The line a finished check leaves in the pane, which always says what still needs the
+    person. A notification goes out only when something is new or due a reminder."""
+    new = report.summary.new if report.summary else []
+    now = now_utc()
+    if notifier is not None and (new or report.reminded):
+        notifier("Alfred", notify.summary_text(new, cfg.notify_titles, report.reminded,
+                                               report.waiting, now))
+    head = "%d new" % len(new) if new else "nothing new"
+    if report.reminded:
+        head += ", %d reminder%s" % (len(report.reminded), "" if len(report.reminded) == 1 else "s")
+    tail = notify.summary_text([], False, report.reminded, report.waiting, now)
+    return "Check done: %s. %s." % (head, tail) if tail else "Check done: %s." % head
 
 
 class Watch:
@@ -110,6 +121,8 @@ class Watch:
                 desktop.edit_file(self.paths.preferences_file)
         elif key in ("o", "d", "x"):
             self.message = self.item_action(key)
+        elif key == "f":
+            self.message = self.redraft_action()
         return True
 
     def item_action(self, key) -> str:
@@ -127,10 +140,33 @@ class Watch:
             return "Done: %s." % item["id"]
         return review.dismiss(self.store, item)
 
+    def redraft_action(self) -> str:
+        ref = self.term.ask("Item: ").strip()
+        if not ref:
+            return ""
+        item = merge.find(self.store.load_items(), ref)
+        if item is None:
+            return "No item %s." % ref
+        note = self.term.ask("What should change? (optional, Enter for nothing) ")
+        return fresh_draft(self.paths, self.cfg, self.term, item["id"], note)
+
     def stop(self):
         if self.runner is not None:
             self.runner.cancel.set()
             self.runner.join(timeout=20)
+
+
+def fresh_draft(paths, cfg, term, ref, note) -> str:
+    """Write a fresh draft while the person waits. If their mail draft could not be read, ask
+    before writing a new one beside it."""
+    term.say("Writing a fresh draft...")
+    result = redraft.redraft(paths, cfg, ref, note)
+    if result.offer_new:
+        term.say(result.message)
+        if term.choose("[y] write a new draft beside it  [n] leave it", "yn") == "y":
+            term.say("Writing a new draft...")
+            result = redraft.redraft(paths, cfg, ref, note, new=True)
+    return result.message
 
 
 def run_watch(paths, cfg, term, notifier=notify.notify) -> int:

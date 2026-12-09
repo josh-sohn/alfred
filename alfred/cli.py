@@ -61,6 +61,7 @@ def cmd_where(args, paths):
 def cmd_check(args, paths):
     from alfred.check import run_check
     from alfred.render import render_dry_run
+    from alfred.state import now_utc
 
     if _need_init(paths):
         return 1
@@ -79,9 +80,12 @@ def cmd_check(args, paths):
         print(render_dry_run(report.dry_items, report.dry_closes))
         print("Dry run: nothing was saved and no draft was written.")
         return 0
+    from alfred import notify
+
     summary = report.summary
     print("Check done: %d new, %d updated, %d reopened, %d closed." % (
         len(summary.new), len(summary.updated), len(summary.reopened), len(summary.closed)))
+    print(notify.summary_text([], False, report.reminded, report.waiting, now_utc()) + ".")
     return 0
 
 
@@ -148,6 +152,18 @@ def cmd_dismiss(args, paths):
     return 0 if _set(paths, args.item, "dismissed") else 1
 
 
+def cmd_redraft(args, paths):
+    from alfred.redraft import redraft
+
+    if _need_init(paths):
+        return 1
+    result = redraft(paths, _load(paths), args.item, args.note or "", new=args.new)
+    print(result.message)
+    if result.offer_new:
+        print("To write a new draft beside it: alfred redraft %s --new" % args.item)
+    return 0 if result.ok else 1
+
+
 def cmd_open(args, paths):
     from alfred import desktop, merge
     from alfred.state import Store
@@ -199,6 +215,11 @@ def build_parser():
                              ("dismiss", cmd_dismiss, "dismiss an item"),
                              ("open", cmd_open, "open an item's conversation")):
         add(name, func, text).add_argument("item", help="item id from the list")
+    p = add("redraft", cmd_redraft, "write a fresh draft of an item's reply; sends nothing")
+    p.add_argument("item", help="item id from the list")
+    p.add_argument("--note", metavar="TEXT", help="what to change, in your own words (kept private)")
+    p.add_argument("--new", action="store_true",
+                   help="for mail, write a new draft beside the one in your mailbox without reading it")
     add("prefs", cmd_prefs, "edit your preferences")
     return parser
 

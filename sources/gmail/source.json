@@ -9,8 +9,19 @@
       "read": ["search_threads", "get_thread", "get_message"],
       "draft": ["create_draft"],
       "send": [],
+      "redraft_read": ["get_thread", "get_message", "get_draft"],
+      "redraft_write": ["update_draft", "create_draft"],
       "draft_write": {"create": "create_draft", "id_fields": ["id", "draftId"], "thread": "threadId",
-                      "to": "to", "body": "body"},
+                      "to": "to", "subject": "subject", "body": "body"},
+      "redraft_params": {
+        "read_thread": {"tool": "get_thread", "thread": "threadId"},
+        "get_draft": {"tool": "get_draft", "id": "draftId", "format": "messageFormat",
+                      "format_value": "FULL_CONTENT"},
+        "update": {"tool": "update_draft", "id": "draftId", "to": "to", "subject": "subject",
+                   "body": "body"},
+        "create": {"tool": "create_draft", "reply_to": "replyToMessageId", "to": "to",
+                   "subject": "subject", "body": "body"}
+      },
       "guard": {
         "create_draft": {"nonempty": ["replyToMessageId"], "max_calls": 25,
                          "allowed_keys": ["replyToMessageId", "to", "subject", "body"]}

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "alfred.redraft-result.v1",
+  "title": "A fresh draft the person asked for, before Alfred decides where it goes",
+  "type": "object",
+  "required": ["schema", "outcome"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"type": "string", "enum": ["alfred.redraft-result.v1"]},
+    "outcome": {"type": "string", "enum": ["ok", "error"]},
+    "text": {"type": "string"},
+    "to": {"type": "array", "items": {"type": "string"}},
+    "subject": {"type": "string"},
+    "reply_to": {"type": "string"},
+    "based_on": {"type": "string"},
+    "note": {"type": "string"}
+  }
+}

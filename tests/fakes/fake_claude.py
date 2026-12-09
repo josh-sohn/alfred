@@ -6,11 +6,13 @@ and is not in --allowedTools is denied (nobody can approve), and every PreToolUs
 --settings runs before a call and blocks it on exit code 2.
 
 FAKE_CLAUDE_TOOLS   JSON file with "tools" and "servers" the session can see
-FAKE_CLAUDE_SCRIPT  JSON file: {"steps": [{"tool", "input", "response", "die", "pause"}],
+FAKE_CLAUDE_SCRIPT  JSON file: {"steps": [{"tool", "input", "response", "error", "die", "pause"}],
                     "structured", "text", "exit", "is_error", "sleep"}; "{cwd}" in inputs becomes
-                    the working directory. A step with "die" ends the session once its call is
+                    the working directory. A file with "by_prompt": {"<word>": script} runs the
+                    script whose word appears in the prompt, for a flow of several sessions. A step with "die" ends the session once its call is
                     allowed, before any result, as a crash or a kill would; one with "pause"
-                    waits that many seconds after its call is allowed, as a slow service would.
+                    waits that many seconds after its call is allowed, as a slow service would;
+                    one with "error" answers with its response marked as a tool error.
                     "sleep" waits that many seconds after the steps, before the final result.
 It writes its argv to fake-argv.json and its pid to fake-pid in the working directory.
 Without a script it answers the doctor's probes (write probe.txt) or replies "ok".
@@ -107,6 +109,10 @@ def main():
     if os.environ.get("FAKE_CLAUDE_SCRIPT"):
         with open(os.environ["FAKE_CLAUDE_SCRIPT"]) as handle:
             script = substitute(json.load(handle), cwd)
+        for word, chosen in (script.get("by_prompt") or {}).items():
+            if word in (opts.get("prompt") or ""):
+                script = chosen
+                break
     steps = list(script.get("steps") or [])
     prompt = opts.get("prompt") or ""
     probe = re.search(r"create the file probe\.txt .* containing exactly: (.*?)\. Do nothing else", prompt)
@@ -150,6 +156,7 @@ def main():
                         result = handle.read()
                 else:
                     result = step.get("response", "ok")
+                    error = bool(step.get("error"))
                 delivered = delivered or tool == "StructuredOutput"
         emit({"type": "user", "message": {"content": [
             {"type": "tool_result", "tool_use_id": use_id, "content": result, "is_error": error}]}})
