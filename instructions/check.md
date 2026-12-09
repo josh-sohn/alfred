@@ -14,8 +14,8 @@ the tools you were given.
 - `STYLE.md`: the person's own style guides. Apply them last, after `DRAFTING.md`.
 - `PREFERENCES.md`: the person's own rules. Where they disagree with `TRIAGE.md`, they win.
 - `open-items.json`: items already on the list. Re-check every one.
-- `drafts.json`: every mail draft Alfred made and still remembers, by key, including threads
-  whose items are closed. A source file says how to use it.
+- `drafts.json`: the threads that already have a mail draft of Alfred's that still stands, by
+  key, including threads whose items are closed. A source file says how to use it.
 - `seen.json`: things already judged. Skip a key unless it has newer activity than recorded.
 
 ## Rules that never bend

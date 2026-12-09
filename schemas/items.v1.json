@@ -49,12 +49,12 @@
               "gmail_draft_id": {"type": "string"},
               "recipients": {"type": "array", "items": {"type": "string"}},
               "outdated": {"type": "boolean"},
-              "unchecked": {"type": "boolean"},
               "url": {"type": "string"},
               "edited": {"type": "boolean"}
             }
           },
-          "sent": {"type": ["object", "null"]}
+          "sent": {"type": ["object", "null"]},
+          "extra_drafts": {"type": "array", "items": {"type": "string"}}
         }
       }
     }

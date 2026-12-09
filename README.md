@@ -76,9 +76,10 @@ tool disappears from the session.
   - `m` copies the draft and opens the conversation, so you send it yourself.
   - `e` edits it, `x` dismisses it, `n` leaves it for later.
 - Mail replies are already drafts in your mailbox; send or change them there. The list shows
-  who each one is addressed to. Alfred never changes a mail draft once it is in the mailbox,
-  and keeps at most one on a thread: if newer mail arrives, the list says the draft was written
-  before it. Alfred writes a new one only once the old one was sent or deleted.
+  who each one is addressed to. Alfred writes one draft per round of a conversation and never
+  reads, replaces or removes it: if newer mail arrives, the list says the draft was written
+  before it, and it stays until you send or delete it. Once you answer or mark the item done,
+  new mail starts a new round with a new draft.
 - `d` done, `x` dismiss, `o` open. Items you answer anywhere else drop off at the next check.
 - Every command also works from a shell: `alfred list`, `alfred done <id>`,
   `alfred dismiss <id>`, `alfred list --json`.

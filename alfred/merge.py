@@ -13,6 +13,7 @@ from alfred.text import draft_text, has_open_question
 
 OPEN = ("open", "awaiting_choice", "waiting_on_you")
 CLOSED = ("done", "dismissed", "answered", "sent", "stale")
+NEW_ROUND = ("answered", "done")
 URGENCY_ORDER = {"now": 0, "today": 1, "later": 2}
 KEEP_CLOSED_DAYS = 14
 STALE_AFTER_DAYS = 14
@@ -215,10 +216,11 @@ def visible(doc, include_closed=False):
         item.get("asked_at") or item.get("first_seen_at") or ""))
 
 
-def recorded_drafts(doc):
-    """Every mail draft Alfred made and still remembers, open or closed item: key -> draft id."""
+def kept_drafts(doc):
+    """Threads whose Alfred mail draft still stands: key -> draft id. A thread gets a new draft
+    only when its item was closed as answered or done, which ends that round of the conversation."""
     return {item["key"]: item["draft"]["gmail_draft_id"] for item in doc.get("items", [])
-            if (item.get("draft") or {}).get("gmail_draft_id")}
+            if (item.get("draft") or {}).get("gmail_draft_id") and item.get("status") not in NEW_ROUND}
 
 
 def open_snapshot(doc):

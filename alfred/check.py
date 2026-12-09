@@ -7,7 +7,6 @@ folder and returns a JSON result, which Alfred validates and merges into the lis
 from __future__ import annotations
 
 import json
-import re
 import shutil
 from datetime import timedelta
 from pathlib import Path
@@ -25,7 +24,6 @@ KEEP_RUNS = 20
 OVERLAP_MINUTES = 15
 SEEN_DAYS = 30
 TOOLS_MAX_AGE_DAYS = 7
-GONE = re.compile(r"\b(404|not[ _]found)\b", re.IGNORECASE)
 
 
 class CheckReport:
@@ -139,7 +137,7 @@ def prepare(paths, cfg, resolved, store, now, dry_run, run_dir):
     })
     doc = store.load_items()
     write_json(run_dir / "open-items.json", merge.open_snapshot(doc))
-    write_json(run_dir / "drafts.json", merge.recorded_drafts(doc))
+    write_json(run_dir / "drafts.json", merge.kept_drafts(doc))
     keys = {key: entry.get("last") for key, entry in (seen.get("keys") or {}).items()
             if key.split(":", 1)[0] in resolved}
     write_json(run_dir / "seen.json", keys)
@@ -184,52 +182,48 @@ def draft_writes(resolved, calls) -> dict:
                 for field in spec.get("id_fields", []):
                     if isinstance(answer.get(field), str) and answer[field]:
                         writes[answer[field]] = {
-                            "thread": answer.get(spec.get("thread")),
+                            "key": "%s:%s" % (found.source.name, answer.get(spec.get("thread"))),
                             "recipients": _recipients(call.input.get(spec.get("to"))),
                             "text": str(call.input.get(spec.get("body")) or "")}
     return writes
 
 
-def draft_reads(resolved, calls) -> dict:
-    """What this check's own reads of recorded drafts found, by draft id: "exists", "gone" (the
-    service said not found: sent or deleted) or "failed" (anything else)."""
-    reads = {}
-    for found in resolved.values():
-        spec = found.server.get("draft_write") or {}
-        read = found.name(spec.get("read"))
-        for call in calls:
-            if read and call.name == read:
-                state = "exists" if call.ok else "gone" if GONE.search(call.result or "") else "failed"
-                reads[call.input.get(spec.get("read_id"))] = state
-    return reads
-
-
-def keep_own_drafts(doc, result, writes, reads) -> None:
-    """Alfred keeps at most one of its own drafts per mail thread, and what the list shows for it
-    is what the mailbox holds. A reported draft is taken only if a create call of this check made
-    it on the item's own thread, and only if the thread had no recorded Alfred draft or a read in
-    this check found that draft gone; then its text and recipients are what the call wrote.
-    Otherwise a recorded draft stays as it is, marked when it could not be read, and any other
-    reported id is dropped."""
+def keep_own_drafts(doc, result, writes) -> set:
+    """Alfred keeps one of its own drafts per mail thread and round of the conversation, and what
+    the list shows for it is what the mailbox holds. A reported draft is taken only if a create
+    call of this check made it on the item's own thread, and only if the thread has no draft that
+    still stands (see merge.kept_drafts); then its text and recipients are what the call wrote.
+    Otherwise a stored draft stays as it is, and any other reported id is dropped. Returns the
+    ids taken."""
     items = {item["key"]: item for item in doc.get("items", [])}
+    kept = merge.kept_drafts(doc)
+    taken = set()
     for up in result["upsert"]:
-        item = items.get(up["key"]) or {}
-        recorded = (item.get("draft") or {}).get("gmail_draft_id")
-        if recorded and reads.get(recorded) in ("exists", "failed"):
-            item["draft"]["unchecked"] = reads[recorded] == "failed"
+        stored = ((items.get(up["key"]) or {}).get("draft") or {}).get("gmail_draft_id")
         draft = up.get("draft") or {}
-        written = writes.get(draft.get("gmail_draft_id"))
-        thread = up["key"].split(":", 1)[-1]
-        if written and written["thread"] == thread and (not recorded or reads.get(recorded) == "gone"):
+        claimed = draft.get("gmail_draft_id")
+        written = writes.get(claimed)
+        if written and written["key"] == up["key"] and up["key"] not in kept:
             draft.update(text=written["text"], recipients=written["recipients"])
-        elif recorded:
+            taken.add(claimed)
+        elif stored:
             up["draft"] = None
-        elif draft.get("gmail_draft_id"):
+        elif claimed:
             draft["gmail_draft_id"] = ""
             draft["url"] = ""
+    return taken
 
 
-def guard_rules(adapter, run_dir, resolved, dry_run, doc):
+def note_extra_drafts(doc, extra) -> None:
+    """Drafts this check created that are no item's draft stay in the mailbox: the item on their
+    thread lists them, so the person can find them."""
+    for draft_id, written in extra.items():
+        item = merge.find(doc, written["key"])
+        if item is not None:
+            item.setdefault("extra_drafts", []).append(draft_id)
+
+
+def guard_rules(adapter, run_dir, resolved, dry_run):
     allow = {adapter.READ_TOOL: {"path_prefix": str(run_dir)}}
     structured = getattr(adapter, "STRUCTURED_TOOL", None)
     if structured:
@@ -238,11 +232,6 @@ def guard_rules(adapter, run_dir, resolved, dry_run, doc):
         allow.update(found.guard_rules("read"))
         if not dry_run:
             allow.update(found.guard_rules("draft"))
-    ids = sorted(merge.recorded_drafts(doc).values())
-    for rule in allow.values():
-        for field, choices in list((rule.get("one_of") or {}).items()):
-            if choices == "$alfred_draft_ids":
-                rule["one_of"][field] = ids
     return {"allow": allow, "counter_file": str(run_dir / "guard-counts.json"),
             "log_file": str(run_dir / "guard.log")}
 
@@ -325,7 +314,7 @@ def _run(paths, cfg, adapter, store, run_dir, started, dry_run, cancel, report):
     if not resolved:
         return "no source is ready: run `alfred doctor`"
     doc = prepare(paths, cfg, resolved, store, started, dry_run, run_dir)
-    rules = guard_rules(adapter, run_dir, resolved, dry_run, doc)
+    rules = guard_rules(adapter, run_dir, resolved, dry_run)
     write_json(run_dir / "guard-rules.json", rules)
     structured = getattr(adapter, "STRUCTURED_TOOL", None)
     allow = [tool for tool in sorted(rules["allow"]) if tool != structured]
@@ -352,12 +341,17 @@ def _run(paths, cfg, adapter, store, run_dir, started, dry_run, cancel, report):
         return None
     now_iso = iso(now_utc())
     writes = draft_writes(resolved, outcome.tool_calls)
-    reads = draft_reads(resolved, outcome.tool_calls)
+    extra = {}
 
     def apply(doc):
-        keep_own_drafts(doc, result, writes, reads)
-        return merge.apply_result(doc, result, iso(started), now_iso)
+        taken = keep_own_drafts(doc, result, writes)
+        summary = merge.apply_result(doc, result, iso(started), now_iso)
+        extra.update((draft_id, written) for draft_id, written in writes.items() if draft_id not in taken)
+        note_extra_drafts(doc, extra)
+        return summary
     report.summary = store.update_items(apply)
+    for draft_id, written in sorted(extra.items()):
+        store.event("extra_draft", draft=draft_id, key=written["key"])
     _update_seen(store, result, resolved, started, now_iso)
     status = store.load_status()
     status.update({
