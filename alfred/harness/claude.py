@@ -23,6 +23,7 @@ import time
 from pathlib import Path
 
 from alfred.harness import Outcome, ToolCall
+from alfred.state import Hangup
 
 NAME = "claude"
 READ_TOOL = "Read"
@@ -102,10 +103,14 @@ def run(run_dir, prompt, allow, deny, guard_rules, schema=None, model=None, time
         try:
             stopped = _wait(process, timeout, cancel)
         except BaseException:
-            _kill_group(process)
+            caught = _kill_group(process)
+            if isinstance(caught, Hangup):
+                raise caught
             raise
         if stopped:
-            _kill_group(process)
+            caught = _kill_group(process)
+            if caught is not None:
+                raise caught
             outcome = parse_stream(stream_path)
             outcome.ok = False
             outcome.error = stopped
@@ -133,7 +138,9 @@ def _wait(process, timeout, cancel):
             return "timed out after %d minutes" % max(1, timeout // 60)
 
 
-def _kill_group(process) -> None:
+def _kill_group(process):
+    """Stop and reap the session; return a Hangup or the first interrupt caught meanwhile."""
+    caught = None
     sig = signal.SIGTERM
     while True:
         try:
@@ -142,9 +149,13 @@ def _kill_group(process) -> None:
             pass
         try:
             process.wait(timeout=10)
-            return
-        except (subprocess.TimeoutExpired, KeyboardInterrupt):
-            sig = signal.SIGKILL
+            return caught
+        except subprocess.TimeoutExpired:
+            pass
+        except KeyboardInterrupt as exc:
+            if caught is None or (isinstance(exc, Hangup) and not isinstance(caught, Hangup)):
+                caught = exc
+        sig = signal.SIGKILL
 
 
 def parse_stream(path) -> Outcome:

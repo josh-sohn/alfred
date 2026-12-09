@@ -13,6 +13,7 @@ from helpers import FIXTURES, TempHome
 from alfred import config as config_mod
 from alfred.doctor import run_doctor
 from alfred.harness import claude
+from alfred.state import Hangup
 
 
 class ClaudeAdapterTest(unittest.TestCase):
@@ -69,7 +70,8 @@ class ClaudeAdapterTest(unittest.TestCase):
             with self.assertRaises(ProcessLookupError):
                 os.kill(pid, 0)
 
-    def test_second_interrupt_while_stopping_still_reaps_the_session(self):
+    def _stop_session(self, ends_wait, during_kill):
+        """Run a slow fake session; _wait ends with ends_wait, the first kill wait raises during_kill."""
         with TempHome() as home:
             script = home.root / "slow.json"
             script.write_text(json.dumps({"synthetic": True, "sleep": 60, "steps": []}))
@@ -78,13 +80,14 @@ class ClaudeAdapterTest(unittest.TestCase):
             run_dir.mkdir()
             rules = run_dir / "guard-rules.json"
             rules.write_text(json.dumps({"allow": {}}))
-            first = KeyboardInterrupt("first")
 
-            def interrupted(process, timeout, cancel):
+            def waited(process, timeout, cancel):
                 deadline = time.monotonic() + 10
                 while not (run_dir / "fake-pid").exists() and time.monotonic() < deadline:
                     time.sleep(0.05)
-                raise first
+                if isinstance(ends_wait, BaseException):
+                    raise ends_wait
+                return ends_wait
 
             real_wait = subprocess.Popen.wait
             presses = []
@@ -92,18 +95,38 @@ class ClaudeAdapterTest(unittest.TestCase):
             def wait(process, timeout=None):
                 if not presses:
                     presses.append(timeout)
-                    raise KeyboardInterrupt("second")
+                    raise during_kill
                 return real_wait(process, timeout=timeout)
 
-            with mock.patch.object(claude, "_wait", interrupted), \
+            raised = None
+            with mock.patch.object(claude, "_wait", waited), \
                     mock.patch.object(subprocess.Popen, "wait", wait):
-                with self.assertRaises(KeyboardInterrupt) as caught:
+                try:
                     claude.run(run_dir, "go", [], [], rules, timeout=60)
-            self.assertIs(caught.exception, first)
+                except BaseException as exc:
+                    raised = exc
             self.assertEqual(len(presses), 1)
             pid = int((run_dir / "fake-pid").read_text())
             with self.assertRaises(ProcessLookupError):
                 os.kill(pid, 0)
+            return raised
+
+    def test_second_interrupt_while_stopping_still_reaps_the_session(self):
+        first = KeyboardInterrupt("first")
+        raised = self._stop_session(first, KeyboardInterrupt("second"))
+        self.assertIs(raised, first)
+
+    def test_hangup_after_ctrl_c_while_stopping_wins(self):
+        hangup = Hangup()
+        raised = self._stop_session(KeyboardInterrupt("first"), hangup)
+        self.assertIs(raised, hangup)
+
+    def test_hangup_while_stopping_a_timed_out_session_is_not_swallowed(self):
+        for reason in ("stopped", "timed out after 1 minutes"):
+            with self.subTest(reason=reason):
+                hangup = Hangup()
+                raised = self._stop_session(reason, hangup)
+                self.assertIs(raised, hangup)
 
 
 class DoctorTest(unittest.TestCase):
