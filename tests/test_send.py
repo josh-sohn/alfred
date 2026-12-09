@@ -199,7 +199,7 @@ class SendTest(unittest.TestCase):
             self.assertIn("does not match", result.message)
             self.assertEqual(send_runs(paths), [])
 
-    def test_a_send_cut_off_by_sigterm_is_stopped_and_marked_possibly_sent(self):
+    def test_a_send_cut_off_by_sigterm_is_stopped_marked_possibly_sent_and_alfred_exits(self):
         def send_let_through():
             return any(
                 any(json.loads(line) == {"allowed": True, "tool": SEND}
@@ -209,9 +209,9 @@ class SendTest(unittest.TestCase):
         with TempHome() as home, alfred_signals():
             paths, cfg, store, shown = seed(home)
             script(home, [READ, dict(send_step(), pause=60)])
-            signal_when(send_let_through, signal.SIGTERM)
-            result = send_item(paths, cfg, shown)
-            self.assertEqual(result.outcome, "unknown", result.message)
+            signal_when(send_let_through, signal.SIGTERM, times=2)
+            with self.assertRaises(KeyboardInterrupt):
+                send_item(paths, cfg, shown)
             pid = int((send_runs(paths)[-1] / "fake-pid").read_text())
             self.assertTrue(process_gone(pid))
             item = store.load_items()["items"][0]

@@ -38,13 +38,16 @@ def alfred_signals():
             signal.signal(sig, handler)
 
 
-def signal_when(ready, signum, timeout=30.0):
-    """Send signum to this process as soon as ready() is true."""
+def signal_when(ready, signum, times=1, timeout=30.0):
+    """Send signum to this process as soon as ready() is true, `times` times a few ms apart, as a
+    closing terminal does (the shell and the kernel each send a hangup)."""
     def watch():
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if ready():
-                os.kill(os.getpid(), signum)
+                for _ in range(times):
+                    os.kill(os.getpid(), signum)
+                    time.sleep(0.005)
                 return
             time.sleep(0.02)
     thread = threading.Thread(target=watch, daemon=True)

@@ -10,7 +10,7 @@ import sys
 from alfred import __version__
 from alfred import config as config_mod
 from alfred.paths import Paths, UnsafeLocation
-from alfred.state import Busy
+from alfred.state import Busy, Hangup
 
 EX_TEMPFAIL = 75
 
@@ -204,12 +204,15 @@ def build_parser():
 
 
 def _interrupt(signum, frame):
-    raise KeyboardInterrupt
+    for sig in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(sig, signal.SIG_IGN)
+    raise Hangup
 
 
 def stop_on_hangup() -> None:
     """Closing the pane or terminal (SIGHUP) or a plain kill (SIGTERM) stops Alfred the way Ctrl-C
-    does, so a running session is killed and a send is settled, never left running unsupervised."""
+    does, so a running session is killed and a send is settled, never left running unsupervised.
+    Once stopping, further hangups and kills are ignored so the stop always finishes."""
     for sig in (signal.SIGHUP, signal.SIGTERM):
         signal.signal(sig, _interrupt)
 

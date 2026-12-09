@@ -72,6 +72,10 @@ def pid_alive(pid) -> bool:
     return True
 
 
+class Hangup(KeyboardInterrupt):
+    """Alfred is stopping because its pane or terminal closed (SIGHUP) or it was killed (SIGTERM)."""
+
+
 class Busy(Exception):
     def __init__(self, path, owner):
         self.path = path

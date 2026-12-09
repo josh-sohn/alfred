@@ -20,7 +20,7 @@ from alfred import sources as sources_mod
 from alfred.check import new_run_dir, prune_runs
 from alfred.jsonschema import load_schema, validate
 from alfred.paths import REPO_DIR
-from alfred.state import Busy, DirLock, Store, iso, now_utc, read_json, write_json
+from alfred.state import Busy, DirLock, Hangup, Store, iso, now_utc, read_json, write_json
 from alfred.text import has_open_question
 
 SEND_PROMPT = ("Read ./SEND.md in this folder and follow it exactly. Return only the JSON result "
@@ -140,14 +140,19 @@ def send_item(paths, cfg, shown, cancel=None) -> SendResult:
         allow = [tool for tool in sorted(rules) if tool != structured]
         deny = sorted(t for t in tools if adapter.is_connection_tool(t) and t not in rules)
         approved_at = iso(now_utc())
+        interrupted = None
         try:
             outcome = adapter.run(run_dir, SEND_PROMPT, allow=allow, deny=deny,
                                   guard_rules=run_dir / "guard-rules.json", schema=_schema(),
                                   model=cfg.model, timeout=SEND_TIMEOUT, cancel=cancel)
-        except KeyboardInterrupt:
+        except KeyboardInterrupt as exc:
             outcome = harness_mod.Outcome(ok=False, error="stopped")
+            interrupted = exc
         prune_runs(paths)
-        return settle(store, item, payload, send, outcome, approved_at, run_dir)
+        result = settle(store, item, payload, send, outcome, approved_at, run_dir)
+    if isinstance(interrupted, Hangup):
+        raise interrupted
+    return result
 
 
 def let_through(run_dir, tool) -> bool:
