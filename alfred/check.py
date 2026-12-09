@@ -348,7 +348,7 @@ def _run(paths, cfg, adapter, store, run_dir, started, dry_run, cancel, report):
             for item in summary.new:
                 item["asked"]["last_told_at"] = now_iso
             reminded = remind.remind(doc, now, cfg, read_ok)
-            return summary, unshown_drafts(doc, writes), reminded, remind.waiting(doc, now)
+            return summary, unshown_drafts(doc, writes), reminded, remind.waiting(doc)
         report.summary, unshown, report.reminded, report.waiting = store.update_items(apply)
         _update_seen(store, result, resolved, started, now_iso)
         status = store.load_status()

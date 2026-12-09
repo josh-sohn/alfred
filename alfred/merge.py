@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 from datetime import timedelta
 
-from alfred.state import iso, now_utc, parse_iso
+from alfred.state import iso, parse_iso
 from alfred.text import draft_text, has_open_question
 
 OPEN = ("open", "awaiting_choice", "waiting_on_you")
@@ -216,10 +216,9 @@ def waiting_on(item):
 def new_asked(start_iso) -> dict:
     """What Alfred remembers about putting one item in front of the person, for one round of a
     conversation: when they first saw it, when they were last told about it, what it waits on and
-    since when, how many reminders it had (step counts those since the wait began), and their own
-    remind-me-later time."""
+    since when, and how many reminders it had (step counts those since the wait began)."""
     return {"first_shown_at": start_iso, "last_told_at": None, "waiting_on": None,
-            "waiting_since": start_iso, "step": 0, "nudges": 0, "remind_at": None}
+            "waiting_since": start_iso, "step": 0, "nudges": 0}
 
 
 def track(item, now_iso) -> dict:
@@ -233,23 +232,6 @@ def track(item, now_iso) -> dict:
     if current != asked.get("waiting_on"):
         asked.update(waiting_on=current, waiting_since=now_iso, step=0)
     return asked
-
-
-def snoozed(item, now_iso) -> bool:
-    remind_at = (item.get("asked") or {}).get("remind_at")
-    return item.get("status") in OPEN and bool(remind_at) and remind_at > now_iso
-
-
-def snooze(doc, ref, until_iso, now_iso):
-    """Hide an open item until until_iso. The first check at or after that time reminds the
-    person of it."""
-    item = find(doc, ref)
-    if item is None:
-        raise KeyError(ref)
-    if item.get("status") not in OPEN:
-        raise ValueError("%s is not open" % item["id"])
-    track(item, now_iso)["remind_at"] = until_iso
-    return item
 
 
 def mark_told(doc, ref, now_iso) -> None:
@@ -288,21 +270,15 @@ def reminded(item) -> int:
     return int((item.get("asked") or {}).get("nudges") or 0)
 
 
-def visible(doc, include_closed=False, now_iso=None):
-    """The list as shown: open items that are not snoozed, by urgency, and within an urgency the
-    ones Alfred has reminded the person of first."""
-    now_iso = now_iso or iso(now_utc())
+def visible(doc, include_closed=False):
+    """The list as shown: open items by urgency, and within an urgency the ones Alfred has
+    reminded the person of first."""
     items = [item for item in doc.get("items", [])
-             if include_closed or (item.get("status") in OPEN and not snoozed(item, now_iso))]
+             if include_closed or item.get("status") in OPEN]
     return sorted(items, key=lambda item: (
         URGENCY_ORDER.get(item.get("urgency"), 3),
         0 if reminded(item) else 1,
         item.get("asked_at") or item.get("first_seen_at") or ""))
-
-
-def snoozed_items(doc, now_iso=None):
-    now_iso = now_iso or iso(now_utc())
-    return [item for item in doc.get("items", []) if snoozed(item, now_iso)]
 
 
 def kept_drafts(doc):

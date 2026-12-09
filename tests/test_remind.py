@@ -1,4 +1,4 @@
-"""Remembering what Alfred asked, reminders and snooze. Synthetic data, no account, no model."""
+"""Remembering what Alfred asked, and reminders. Synthetic data, no account, no model."""
 
 import json
 import unittest
@@ -6,10 +6,10 @@ from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 import helpers  # noqa: F401
-from helpers import FIXTURES, TempHome, alfred_signals
+from helpers import FIXTURES, TempHome
 
-from alfred import cli, config as config_mod
-from alfred import merge, notify, remind, review, watch
+from alfred import config as config_mod
+from alfred import merge, notify, remind, watch
 from alfred.check import run_check
 from alfred.paths import REPO_DIR
 from alfred.render import KEYS, render_list
@@ -128,7 +128,6 @@ class BackoffTest(unittest.TestCase):
 
         doc = merged(upsert(), upsert(MAIL, "m0000001"))
         remind.remind(doc, T0 + timedelta(days=1), CFG, {"slack"})
-        merge.snooze(doc, MAIL, iso(T0 + timedelta(days=2)), iso(T0))
         schema = {k: v for k, v in load_schema("items.v1.json").items() if not k.startswith("$")}
         self.assertEqual(validate(dict(doc, schema="alfred.items.v1"), schema), [])
 
@@ -152,7 +151,7 @@ class BackoffTest(unittest.TestCase):
                      upsert("slack:C0000000001:2.0", "2.0", asked_at="2026-01-04T00:00:00Z"))
         merge.find(doc, "slack:C0000000001:2.0")["asked"].update(waiting_since=iso(T0 - timedelta(days=2)))
         remind.remind(doc, T0 + timedelta(hours=1), CFG, {"slack"})
-        self.assertEqual([i["key"] for i in merge.visible(doc, now_iso=iso(T0))],
+        self.assertEqual([i["key"] for i in merge.visible(doc)],
                          ["slack:C0000000001:2.0", SLACK])
         shown = render_list(doc, {}, T0 + timedelta(hours=2))
         self.assertIn("reminded 1x)", shown.splitlines()[2])
@@ -165,7 +164,7 @@ class NoticeTest(unittest.TestCase):
         merge.set_status(doc, "slack:C0000000001:2.0", "waiting_on_you", iso(T0))
         now = T0 + timedelta(days=3)
         reminded = remind.remind(doc, now, CFG, {"slack", "gmail"})
-        text = notify.summary_text([], False, reminded, remind.waiting(doc, now), now)
+        text = notify.summary_text([], False, reminded, remind.waiting(doc), now)
         self.assertEqual(text, "Waiting for your choice: 1 Slack. You said you'd send it, no reply "
                                "seen yet: 1 Slack. No reply from you seen yet: 1 Gmail. 3 need you, "
                                "oldest 3d")
@@ -181,7 +180,7 @@ class NoticeTest(unittest.TestCase):
             ok = True
             summary = merge.Summary()
             reminded = []
-            waiting = remind.waiting(doc, now)
+            waiting = remind.waiting(doc)
 
         notes = []
         with mock.patch.object(watch, "now_utc", return_value=now):
@@ -200,67 +199,6 @@ class NoticeTest(unittest.TestCase):
 
     def test_the_key_line_fits_80_columns(self):
         self.assertLessEqual(len(KEYS), 79)
-        self.assertIn("z:snooze", KEYS)
-
-
-class SnoozeTest(unittest.TestCase):
-    MONDAY = datetime(2026, 1, 5, 15, 30)  # naive local time
-
-    def test_parse_until(self):
-        cases = {"2h": datetime(2026, 1, 5, 17, 30), "30m": datetime(2026, 1, 5, 16, 0),
-                 "16:00": datetime(2026, 1, 5, 16, 0), "9:15": datetime(2026, 1, 6, 9, 15),
-                 "tomorrow": datetime(2026, 1, 6), "fri": datetime(2026, 1, 9),
-                 "Monday": datetime(2026, 1, 12), "3d": datetime(2026, 1, 8, 15, 30)}
-        for text, expected in cases.items():
-            self.assertEqual(remind.parse_until(text, self.MONDAY), expected, text)
-        for bad in ("", "soon", "25:00", "next week", "-2h"):
-            with self.assertRaises(ValueError):
-                remind.parse_until(bad, self.MONDAY)
-
-    def test_a_snoozed_item_is_hidden_then_reminded_at_the_first_check_after(self):
-        doc = merged(upsert(), upsert("slack:C0000000001:2.0", "2.0"))
-        until = T0 + timedelta(hours=3)
-        merge.snooze(doc, SLACK, iso(until), iso(T0))
-        self.assertEqual([i["key"] for i in merge.visible(doc, now_iso=iso(T0))], ["slack:C0000000001:2.0"])
-        self.assertEqual(len(review.pending(doc)), 2)  # review runs at real time, long after T0
-        self.assertIn("1 needs you (1 snoozed)", render_list(doc, {}, T0 + timedelta(hours=1)))
-        self.assertEqual(remind.remind(doc, until - timedelta(minutes=1), CFG, {"slack"}), [])
-        self.assertEqual([i["key"] for i in remind.remind(doc, until, CFG, {"slack"})], [SLACK])
-        self.assertIsNone(merge.find(doc, SLACK)["asked"]["remind_at"])
-        self.assertEqual(len(merge.visible(doc, now_iso=iso(until))), 2)
-        merge.set_status(doc, SLACK, "done", iso(until))
-        with self.assertRaises(ValueError):
-            merge.snooze(doc, SLACK, iso(until), iso(until))
-
-    def test_snooze_from_the_pane_and_the_shell(self):
-        from test_review_and_watch import ScriptedTerminal, seed
-
-        with TempHome() as home:
-            paths = home.paths()
-            store = seed(paths, "slack:C0000000001:1.0", "slack:C0000000001:2.0")
-            first, second = [i["id"] for i in store.load_items()["items"]]
-            cfg = config_mod.load(paths.config_file)
-            term = ScriptedTerminal(answers=[first, "tomorrow"])
-            w = watch.Watch(paths, cfg, term, notifier=lambda t, b: None)
-            w.act("z")
-            self.assertTrue(w.message.startswith("Snoozed %s until " % first), w.message)
-            self.assertEqual([i["id"] for i in review.pending(store.load_items())], [second])
-            self.assertIn("1 needs you (1 snoozed)", w.screen())
-            with mock.patch("sys.stdout"), alfred_signals():
-                self.assertEqual(cli.main(["snooze", second, "--until", "2h"]), 0)
-                self.assertEqual(cli.main(["snooze", second, "--until", "whenever"]), 1)
-            self.assertEqual(review.pending(store.load_items()), [])
-            self.assertEqual(json.loads(_list_json(paths))["items"], [])
-
-
-def _list_json(paths):
-    import io
-    import sys
-
-    out = io.StringIO()
-    with mock.patch.object(sys, "stdout", out), alfred_signals():
-        cli.main(["list", "--json"])
-    return out.getvalue()
 
 
 class CheckRemindsTest(unittest.TestCase):

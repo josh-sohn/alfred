@@ -152,21 +152,6 @@ def cmd_dismiss(args, paths):
     return 0 if _set(paths, args.item, "dismissed") else 1
 
 
-def cmd_snooze(args, paths):
-    from alfred import merge
-    from alfred.state import Store
-    from alfred.watch import snooze
-
-    store = Store(paths)
-    item = merge.find(store.load_items(), args.item)
-    if item is None:
-        print("No item %s." % args.item, file=sys.stderr)
-        return 1
-    message = snooze(store, item, args.until)
-    print(message)
-    return 0 if message.startswith("Snoozed") else 1
-
-
 def cmd_redraft(args, paths):
     from alfred.redraft import redraft
 
@@ -230,10 +215,6 @@ def build_parser():
                              ("dismiss", cmd_dismiss, "dismiss an item"),
                              ("open", cmd_open, "open an item's conversation")):
         add(name, func, text).add_argument("item", help="item id from the list")
-    p = add("snooze", cmd_snooze, "hide an item until a time; the first check after it reminds you")
-    p.add_argument("item", help="item id from the list")
-    p.add_argument("--until", required=True, metavar="WHEN",
-                   help="2h, 30m, 16:00, tomorrow, or a weekday such as fri")
     p = add("redraft", cmd_redraft, "write a fresh draft of an item's reply; sends nothing")
     p.add_argument("item", help="item id from the list")
     p.add_argument("--note", metavar="TEXT", help="what to change, in your own words (kept private)")

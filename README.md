@@ -14,7 +14,7 @@ now   9hv  Gmail  meeting Confirm Thursday's sync (Sync next week, 3d)          
 today nev  Slack  review  Review the launch checklist (#example-launch, 26h)      needs your choice
 later fzg  Slack  fyi     Question about the launch date (#example-team, 2h)
 
-r:review o:open d:done x:dismiss z:snooze f:redraft c:check p:prefs q:quit
+r:review o:open d:done x:dismiss f:redraft c:check p:prefs q:quit
 ```
 
 ## What it promises
@@ -64,6 +64,8 @@ r:review o:open d:done x:dismiss z:snooze f:redraft c:check p:prefs q:quit
   Ctrl-C, a crash) is reported as possibly written: the list keeps the old draft, so check your
   mailbox. A new draft written beside yours makes two Alfred drafts on that thread; the older
   one is named in `events.jsonl` (`unshown_draft`).
+- A change you save to a mail draft in your mailbox in the moment between asking for a fresh
+  draft and Alfred writing it can be overwritten, because the mail tools offer no version check.
 - If the pane is closed in the moment a stop (`q` or Ctrl-C) is already under way, the check
   session can run on until it finishes by itself. It can read and create drafts, and it can
   never send.
@@ -121,11 +123,8 @@ tool disappears from the session.
   text replaces the one in the list and waits for your choice again. A fresh draft sends
   nothing.
 - `d` done, `x` dismiss, `o` open. Items you answer anywhere else drop off at the next check.
-- `z` snoozes an item: it leaves the list until the time you give (`2h`, `16:00`, `tomorrow`,
-  `fri`), and the first check at or after that time reminds you of it.
 - Every command also works from a shell: `alfred list`, `alfred done <id>`,
-  `alfred dismiss <id>`, `alfred snooze <id> --until 2h`, `alfred redraft <id>`,
-  `alfred list --json`.
+  `alfred dismiss <id>`, `alfred redraft <id>`, `alfred list --json`.
 
 ## Tuning it
 

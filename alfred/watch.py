@@ -11,7 +11,7 @@ import threading
 import time
 from datetime import datetime
 
-from alfred import desktop, merge, notify, redraft, remind, review, schedule
+from alfred import desktop, merge, notify, redraft, review, schedule
 from alfred.check import run_check
 from alfred.render import render_list
 from alfred.state import Busy, DirLock, Store, iso, now_utc
@@ -119,7 +119,7 @@ class Watch:
         elif key == "p":
             with self.term.lines():
                 desktop.edit_file(self.paths.preferences_file)
-        elif key in ("o", "d", "x", "z"):
+        elif key in ("o", "d", "x"):
             self.message = self.item_action(key)
         elif key == "f":
             self.message = self.redraft_action()
@@ -138,8 +138,6 @@ class Watch:
             self.store.update_items(lambda doc: merge.set_status(doc, ref, "done", iso(now_utc())))
             self.store.event("done", item=item["id"])
             return "Done: %s." % item["id"]
-        if key == "z":
-            return snooze(self.store, item, self.term.ask("Remind you when (%s)? " % remind.UNTIL_HELP))
         return review.dismiss(self.store, item)
 
     def redraft_action(self) -> str:
@@ -156,24 +154,6 @@ class Watch:
         if self.runner is not None:
             self.runner.cancel.set()
             self.runner.join(timeout=20)
-
-
-def snooze(store, item, until_text) -> str:
-    """Hide an item until a time the person names; the first check at or after it reminds them."""
-    if not until_text.strip():
-        return ""
-    try:
-        until = remind.parse_until(until_text, datetime.now()).astimezone()
-    except ValueError as exc:
-        return str(exc).capitalize() + "."
-    try:
-        store.update_items(lambda doc: merge.snooze(doc, item["id"], iso(until), iso(now_utc())))
-    except (KeyError, ValueError) as exc:
-        return "Not snoozed: %s." % str(exc).strip("'")
-    store.event("snoozed", item=item["id"], until=iso(until))
-    same_day = until.date() == datetime.now().astimezone().date()
-    return "Snoozed %s until %s; the first check after that reminds you." % (
-        item["id"], until.strftime("%H:%M" if same_day else "%a %H:%M"))
 
 
 def fresh_draft(paths, cfg, term, ref, note) -> str:

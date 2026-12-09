@@ -6,7 +6,7 @@ import textwrap
 from datetime import datetime
 
 from alfred import merge
-from alfred.state import iso, parse_iso
+from alfred.state import parse_iso
 from alfred.text import clean, clean_block
 
 SOURCE_LABEL = {"slack": "Slack", "gmail": "Gmail"}
@@ -46,12 +46,9 @@ def local_hhmm(stamp) -> str:
     return moment.astimezone().strftime("%H:%M") if moment else "--:--"
 
 
-def header(doc, status, next_check, checking, now=None) -> str:
-    now_iso = iso(now) if now is not None else None
-    count = len(merge.visible(doc, now_iso=now_iso))
-    snoozed = len(merge.snoozed_items(doc, now_iso))
-    parts = ["Alfred", "%d %s you%s" % (count, "needs" if count == 1 else "need",
-                                         " (%d snoozed)" % snoozed if snoozed else "")]
+def header(doc, status, next_check, checking) -> str:
+    count = len(merge.visible(doc))
+    parts = ["Alfred", "%d %s you" % (count, "needs" if count == 1 else "need")]
     last = status.get("last_result") or {}
     if checking:
         parts.append("checking since %s" % checking)
@@ -103,12 +100,12 @@ def mail_draft(item) -> str:
                                      if draft.get("outdated") else "")
 
 
-KEYS = "r:review o:open d:done x:dismiss z:snooze f:redraft c:check p:prefs q:quit"
+KEYS = "r:review o:open d:done x:dismiss f:redraft c:check p:prefs q:quit"
 
 
 def render_list(doc, status, now, width=100, next_check=None, checking=None, message="") -> str:
-    lines = [header(doc, status, next_check, checking, now), ""]
-    items = merge.visible(doc, now_iso=iso(now))
+    lines = [header(doc, status, next_check, checking), ""]
+    items = merge.visible(doc)
     if not items:
         lines.append("Nothing needs you right now.")
     for item in items:

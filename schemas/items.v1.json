@@ -71,8 +71,7 @@
                              "enum": ["choice", "your_reply", "gmail_draft", "you", null]},
               "waiting_since": {"type": ["string", "null"]},
               "step": {"type": "integer"},
-              "nudges": {"type": "integer"},
-              "remind_at": {"type": ["string", "null"]}
+              "nudges": {"type": "integer"}
             }
           }
         }

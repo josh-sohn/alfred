@@ -97,11 +97,6 @@ def _addresses(values):
     return found
 
 
-def _normal(text):
-    lines = [line.rstrip() for line in str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")]
-    return "\n".join(lines).strip("\n")
-
-
 def _quote_block(rest) -> bool:
     """Gmail's quoted history under a reply: an "On ... wrote:" line, then only quoted lines."""
     lines = [line for line in rest.split("\n") if line.strip()]
@@ -130,7 +125,7 @@ def still_alfreds(fields, draft):
     fetch asks for every populated field, so a field that is absent is empty."""
     if not fields or "plaintextBody" not in fields:
         return False, ""
-    body, mine = _normal(fields.get("plaintextBody")), _normal(draft.get("text"))
+    body, mine = draft_text(fields.get("plaintextBody")), draft_text(draft.get("text"))
     if not mine:
         return False, ""
     if body == mine:

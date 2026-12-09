@@ -150,6 +150,27 @@ class MailRedraftTest(unittest.TestCase):
             self.assertEqual(redraft(paths, cfg, MAIL).outcome, "updated")
             self.assertEqual(merge.find(store.load_items(), MAIL)["draft"]["text"], NEW)
 
+    def test_an_untouched_draft_with_indents_double_spaces_and_tabs_is_updated_in_place(self):
+        written = "Thursday at 10 works.\r\n  - bring  the\tnumbers\r\n"
+        with TempHome() as home:
+            paths, cfg, store = seed(home, text=written)
+            self.assertEqual(merge.find(store.load_items(), MAIL)["draft"]["text"],
+                             "Thursday at 10 works.\n- bring the numbers")
+            script(home, read_session(fetched(plaintextBody=written)), write_session(UPDATE, UPDATE_ARGS))
+            result = redraft(paths, cfg, MAIL)
+            self.assertEqual(result.outcome, "updated", result.message)
+            self.assertEqual(merge.find(store.load_items(), MAIL)["draft"]["text"], NEW)
+
+    def test_one_changed_word_in_an_indented_draft_is_left_alone(self):
+        written = "Thursday at 10 works.\n  - bring  the\tnumbers"
+        with TempHome() as home:
+            paths, cfg, store = seed(home, text=written)
+            script(home, read_session(fetched(plaintextBody=written.replace("numbers", "slides"))),
+                   write_session(CREATE, CREATE_ARGS))
+            result = redraft(paths, cfg, MAIL)
+            self.assertEqual(result.outcome, "beside", result.message)
+            self.assertEqual(merge.find(store.load_items(), MAIL)["draft"]["gmail_draft_id"], "r0000002")
+
     def test_a_draft_the_person_touched_is_left_alone_and_a_new_one_written_beside_it(self):
         touched = [{"plaintextBody": OLD + " Also bringing the numbers."},
                    {"plaintextBody": OLD + "\n\nThanks, Sam"},
