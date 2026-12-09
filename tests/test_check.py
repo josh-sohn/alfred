@@ -60,6 +60,26 @@ def gmail_row(paths):
     return lines[at], " ".join(more)
 
 
+class StopOnceCreated:
+    """A cancel signal that is set only once the check's stream holds the create call's result,
+    so the stop always comes after the draft was written."""
+
+    def __init__(self, runs_dir):
+        self.runs_dir = runs_dir
+
+    def is_set(self):
+        for stream in self.runs_dir.glob("*-check/stream.jsonl"):
+            for line in stream.read_text().splitlines():
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                content = (event.get("message") or {}).get("content") if event.get("type") == "user" else None
+                if any(block.get("tool_use_id") == "toolu_0000" for block in content or []):
+                    return True
+        return False
+
+
 def unshown_events(paths):
     logged = [json.loads(line) for line in paths.events_file.read_text().splitlines()]
     return [(e["draft"], e["key"]) for e in logged if e["event"] == "unshown_draft"]
@@ -344,17 +364,14 @@ class CheckTest(unittest.TestCase):
             self.assertEqual(unshown_events(paths), [("r0000001", "gmail:t0000099")])
 
     def test_a_draft_written_by_a_check_that_fails_or_stops_is_logged(self):
-        import threading
-
         create = {"tool": CREATE, "input": {"replyToMessageId": "m0000001", "to": ["pat@example.com"],
                                             "body": "Thursday at 10 works."}, "response": CREATED}
-        cancel = threading.Event()
-        cancel.set()
-        for ending, stop in (({"exit": 1}, None), ({"is_error": True}, None),
-                             ({"structured": {"schema": "alfred.result.v1"}}, None),
-                             ({"sleep": 30}, cancel)):
+        for ending, stops in (({"exit": 1}, False), ({"is_error": True}, False),
+                              ({"structured": {"schema": "alfred.result.v1"}}, False),
+                              ({"sleep": 60}, True)):
             with TempHome() as home:
                 paths, cfg = setup(home, dict({"synthetic": True, "steps": [create]}, **ending))
+                stop = StopOnceCreated(paths.runs_dir) if stops else None
                 write_json(paths.tools_cache, {"harness": "claude", "at": iso(now_utc()),
                                                "tools": fixture("claude-tools.json")["tools"]})
                 report = run_check(paths, cfg, cancel=stop)
