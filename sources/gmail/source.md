@@ -40,6 +40,9 @@ The person answered when the thread has a message from them after the ask. Close
 - An item that has a `gmail_draft_id` and no new activity: do not touch it, and leave `draft`
   out of the item; Alfred keeps the one it has.
 
+The draft tools take only `replyToMessageId` (create) or `draftId` (update), `to`, `subject`
+and a plain-text `body`; any other argument, such as cc, bcc, HTML or attachments, is blocked.
 The create-draft tool is blocked without `replyToMessageId`, and the update-draft tool works
-only on drafts Alfred made. Never send, delete or forward mail. Return `"to": "gmail"`.
+only on drafts Alfred made. Alfred shows the person the body and recipients the tool calls
+wrote, not what you report. Never send, delete or forward mail. Return `"to": "gmail"`.
 When `dry_run` is true, call no draft tool and return the draft text only.

@@ -53,6 +53,7 @@ def clean_upsert(up) -> dict:
             "based_on": _trim(draft.get("based_on"), 120),
             "needs_input": has_open_question(text),
             "gmail_draft_id": _trim(draft.get("gmail_draft_id"), 200),
+            "recipients": [_trim(r, 200) for r in draft.get("recipients") or []][:50],
             "url": _trim(draft.get("url"), 1000),
             "edited": False,
         }
@@ -125,10 +126,9 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
         existing["refs"] = up["refs"] or existing.get("refs") or {}
         old_draft = existing.get("draft")
         keep_edit = old_draft and old_draft.get("edited") and (user_acted or not new_activity)
-        if up["draft"] is not None and not keep_edit:
-            if old_draft and not up["draft"]["gmail_draft_id"]:
-                up["draft"]["gmail_draft_id"] = old_draft.get("gmail_draft_id", "")
-                up["draft"]["url"] = up["draft"]["url"] or old_draft.get("url", "")
+        keep_mailbox = old_draft and old_draft.get("gmail_draft_id") and up["draft"] is not None \
+            and not up["draft"]["gmail_draft_id"]
+        if up["draft"] is not None and not keep_edit and not keep_mailbox:
             existing["draft"] = up["draft"]
         existing["updated_at"] = now_iso
         if existing in summary.reopened:

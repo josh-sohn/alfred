@@ -170,28 +170,50 @@ def json_answers(text):
     return objects
 
 
-def created_draft_ids(resolved, calls) -> set:
-    """Ids of the drafts this check's own successful create calls made, read from the id field."""
-    ids = set()
+def _recipients(value):
+    values = value if isinstance(value, list) else [value]
+    return [str(v) for v in values if isinstance(v, (str, int, float)) and str(v)]
+
+
+def draft_writes(resolved, calls) -> dict:
+    """What this check's own successful draft calls wrote, by draft id: recipients and body.
+    A created draft's id is read from the create call's answer, an updated one's from its input."""
+    writes = {}
     for found in resolved.values():
-        spec = found.server.get("draft_create") or {}
-        tool = found.name(spec.get("tool"))
+        spec = found.server.get("draft_write") or {}
+        create, update = found.name(spec.get("create")), found.name(spec.get("update"))
         for call in calls:
-            if tool and call.ok and call.name == tool:
-                for answer in json_answers(call.result):
-                    ids.update(answer[field] for field in spec.get("id_fields", [])
-                               if isinstance(answer.get(field), str) and answer[field])
-    return ids
+            if not call.ok or call.name not in (create, update):
+                continue
+            if call.name == create:
+                ids = [answer[field] for answer in json_answers(call.result)
+                       for field in spec.get("id_fields", [])
+                       if isinstance(answer.get(field), str) and answer[field]]
+            else:
+                ids = [call.input.get(spec.get("update_id"))]
+            for draft_id in ids:
+                if isinstance(draft_id, str) and draft_id:
+                    writes[draft_id] = {"recipients": _recipients(call.input.get(spec.get("to"))),
+                                        "text": str(call.input.get(spec.get("body")) or "")}
+    return writes
 
 
-def keep_own_draft_ids(doc, result, created) -> None:
-    """Drop a reported mail draft id unless a create call of this check returned it, or the item
-    already had it. Only such ids are later allowed for updates, so Alfred changes only its own."""
+def keep_own_drafts(doc, result, writes) -> None:
+    """A mail draft on the list is what the mailbox holds. A reported draft id is kept only if a
+    draft call of this check wrote it, and then its text and recipients are what that call wrote.
+    If the item already has that id and nothing was written, the stored draft stays. Any other id
+    is dropped, so later updates are allowed only on drafts Alfred made."""
     stored = {item["key"]: (item.get("draft") or {}).get("gmail_draft_id") for item in doc.get("items", [])}
     for up in result["upsert"]:
         draft = up.get("draft") or {}
         claimed = draft.get("gmail_draft_id")
-        if claimed and claimed != stored.get(up["key"]) and claimed not in created:
+        if not claimed:
+            continue
+        if claimed in writes:
+            draft.update(writes[claimed])
+        elif claimed == stored.get(up["key"]):
+            up["draft"] = None
+        else:
             draft["gmail_draft_id"] = ""
             draft["url"] = ""
 
@@ -318,10 +340,10 @@ def _run(paths, cfg, adapter, store, run_dir, started, dry_run, cancel, report):
         report.ok = True
         return None
     now_iso = iso(now_utc())
-    created = created_draft_ids(resolved, outcome.tool_calls)
+    writes = draft_writes(resolved, outcome.tool_calls)
 
     def apply(doc):
-        keep_own_draft_ids(doc, result, created)
+        keep_own_drafts(doc, result, writes)
         return merge.apply_result(doc, result, iso(started), now_iso)
     report.summary = store.update_items(apply)
     _update_seen(store, result, resolved, started, now_iso)

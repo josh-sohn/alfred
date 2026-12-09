@@ -9,6 +9,7 @@ from helpers import FIXTURES, TempHome
 from alfred import config as config_mod
 from alfred.check import run_check
 from alfred.paths import REPO_DIR
+from alfred.render import render_detail
 from alfred.state import Busy, DirLock, Store, read_json
 
 
@@ -126,6 +127,53 @@ class CheckTest(unittest.TestCase):
                 self.assertTrue(run_check(paths, cfg).ok)
                 items = {item["source"]: item for item in Store(paths).load_items()["items"]}
                 self.assertEqual(items["gmail"]["draft"]["gmail_draft_id"], kept)
+
+    def test_mail_drafts_take_only_a_plain_reply(self):
+        create = "mcp__claude_ai_Gmail__create_draft"
+        reply = {"replyToMessageId": "m0000001", "to": ["pat@example.com"], "subject": "Re: Sync",
+                 "body": "Thursday at 10 works."}
+        extras = [{"bcc": ["someone@example.com"]}, {"cc": ["someone@example.com"]},
+                  {"htmlBody": "<p>Thursday at 10 works.</p>"}, {"attachments": ["synthetic.pdf"]},
+                  {"includeSignature": True}]
+        with TempHome() as home:
+            script = json.loads((FIXTURES / "check-script.json").read_text())
+            script["steps"] = [{"tool": create, "input": dict(reply, **extra), "response": "{}"}
+                               for extra in extras]
+            script["steps"].append({"tool": create, "input": reply, "response": "{\"id\": \"r0000001\"}"})
+            paths, cfg = setup(home, script)
+            self.assertTrue(run_check(paths, cfg).ok)
+            log = [json.loads(line) for line in (last_run(paths) / "guard.log").read_text().splitlines()]
+            self.assertEqual([e["allowed"] for e in log if e["tool"] == create],
+                             [False] * len(extras) + [True])
+
+    def test_list_shows_the_mail_draft_the_tool_call_wrote(self):
+        with TempHome() as home:
+            script = json.loads((FIXTURES / "check-script.json").read_text())
+            script["steps"] = [{"tool": "mcp__claude_ai_Gmail__create_draft", "input": {
+                "replyToMessageId": "m0000001", "to": ["pat@example.com", "sam@example.com"],
+                "subject": "Re: Sync", "body": "Thursday at 10 works. Bringing the numbers."},
+                "response": "{\"id\": \"r0000001\"}"}]
+            script["structured"]["upsert"][1]["draft"]["text"] = "Thursday at 10 works."
+            paths, cfg = setup(home, script)
+            self.assertTrue(run_check(paths, cfg).ok)
+            items = {item["source"]: item for item in Store(paths).load_items()["items"]}
+            draft = items["gmail"]["draft"]
+            self.assertEqual(draft["text"], "Thursday at 10 works. Bringing the numbers.")
+            self.assertEqual(draft["recipients"], ["pat@example.com", "sam@example.com"])
+            detail = render_detail(items["gmail"])
+            self.assertIn("Draft, saved in Gmail, to pat@example.com, sam@example.com:", detail)
+            self.assertIn("Bringing the numbers.", detail)
+
+            # A later check that reports new text without writing it leaves the mailbox's text.
+            script["steps"] = []
+            script["structured"]["upsert"][1]["draft"]["text"] = "Text that is not in the mailbox."
+            script["structured"]["upsert"][1]["last_activity"] = "m0000002"
+            path = home.root / "second.json"
+            path.write_text(json.dumps(script))
+            home.set(FAKE_CLAUDE_SCRIPT=str(path))
+            self.assertTrue(run_check(paths, cfg).ok)
+            items = {item["source"]: item for item in Store(paths).load_items()["items"]}
+            self.assertEqual(items["gmail"]["draft"]["text"], "Thursday at 10 works. Bringing the numbers.")
 
     def test_invalid_result_changes_nothing(self):
         with TempHome() as home:

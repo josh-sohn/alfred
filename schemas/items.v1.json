@@ -47,6 +47,7 @@
               "based_on": {"type": "string"},
               "needs_input": {"type": "boolean"},
               "gmail_draft_id": {"type": "string"},
+              "recipients": {"type": "array", "items": {"type": "string"}},
               "url": {"type": "string"},
               "edited": {"type": "boolean"}
             }

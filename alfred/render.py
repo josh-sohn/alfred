@@ -115,7 +115,10 @@ def destination(item) -> str:
             return "replying in %s, thread %s" % (channel, clean(refs["thread_ts"], 40))
         return "replying in %s, not in a thread" % channel
     if draft.get("to") == "gmail":
-        return "saved in Gmail" if draft.get("gmail_draft_id") else "for Gmail"
+        if not draft.get("gmail_draft_id"):
+            return "for Gmail"
+        recipients = ", ".join(clean(r, 80) for r in draft.get("recipients") or [])
+        return "saved in Gmail" + (", to %s" % recipients if recipients else "")
     return "not sent anywhere"
 
 
