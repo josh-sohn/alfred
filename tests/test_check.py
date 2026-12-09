@@ -60,6 +60,11 @@ def gmail_row(paths):
     return lines[at], " ".join(more)
 
 
+def unshown_events(paths):
+    logged = [json.loads(line) for line in paths.events_file.read_text().splitlines()]
+    return [(e["draft"], e["key"]) for e in logged if e["event"] == "unshown_draft"]
+
+
 def new_mail_check(home, script, steps, claimed):
     """The next check: new mail on the thread, the given tool steps, and a reported draft id."""
     script = json.loads(json.dumps(script))
@@ -272,12 +277,43 @@ class CheckTest(unittest.TestCase):
             self.assertTrue(run_check(paths, cfg).ok)
             item = merge.find(store.load_items(), MAIL_KEY)
             self.assertEqual(item["draft"]["gmail_draft_id"], "r0000001")
-            self.assertEqual(item["extra_drafts"], ["r0000002"])
-            logged = [json.loads(line) for line in paths.events_file.read_text().splitlines()]
-            self.assertIn({"draft": "r0000002", "key": MAIL_KEY},
-                          [{k: e[k] for k in ("draft", "key")} for e in logged if e["event"] == "extra_draft"])
+            self.assertEqual(unshown_events(paths), [("r0000002", MAIL_KEY)])
             row, line = gmail_row(paths)
-            self.assertIn("this thread has 1 more Alfred draft in Gmail", line)
+            self.assertEqual(line, "Gmail draft to pat@example.com, written before the latest mail")
+
+    def test_a_draft_for_an_item_closed_during_the_check_is_logged(self):
+        with TempHome() as home:
+            script = json.loads((FIXTURES / "check-script.json").read_text())
+            script["steps"] = []
+            paths, cfg = setup(home, script)
+            self.assertTrue(run_check(paths, cfg).ok)
+            store = Store(paths)
+            self.assertEqual(merge.find(store.load_items(), MAIL_KEY)["draft"]["gmail_draft_id"], "")
+            # The person dismisses the item after the next check started.
+            store.update_items(lambda doc: merge.set_status(doc, MAIL_KEY, "dismissed", "2999-01-01T00:00:00Z"))
+            second = {"tool": CREATE, "input": {"replyToMessageId": "m0000002", "to": ["pat@example.com"],
+                                                "body": "A second reply."},
+                      "response": json.dumps({"id": "r0000002", "threadId": "t0000001"})}
+            new_mail_check(home, script, [second], "r0000002")
+            self.assertTrue(run_check(paths, cfg).ok)
+            item = merge.find(store.load_items(), MAIL_KEY)
+            self.assertEqual(item["status"], "dismissed")
+            self.assertNotIn("r0000002", [(i.get("draft") or {}).get("gmail_draft_id")
+                                          for i in store.load_items()["items"]])
+            self.assertEqual(unshown_events(paths), [("r0000002", MAIL_KEY)])
+
+    def test_new_round_without_a_new_draft_drops_the_finished_rounds_draft(self):
+        for claimed in (None, ""):
+            with TempHome() as home:
+                paths, cfg, store, script = self.first_check_then_close(home, "answered")
+                new_mail_check(home, script, [], claimed)
+                self.assertTrue(run_check(paths, cfg).ok)
+                item = merge.find(store.load_items(), MAIL_KEY)
+                self.assertEqual(item["status"], "open")
+                self.assertNotEqual((item.get("draft") or {}).get("gmail_draft_id"), "r0000001")
+                row, line = gmail_row(paths)
+                self.assertNotIn("out of date", row)
+                self.assertEqual(line, "")
 
     def test_an_answered_or_done_thread_gets_a_new_draft(self):
         second = {"tool": CREATE, "input": {"replyToMessageId": "m0000002", "to": ["sam@example.com"],
@@ -293,7 +329,7 @@ class CheckTest(unittest.TestCase):
                 draft = item["draft"]
                 self.assertEqual((draft["gmail_draft_id"], draft["text"], draft["recipients"]),
                                  ("r0000002", "A second reply.", ["sam@example.com"]), status)
-                self.assertNotIn("extra_drafts", item)
+                self.assertEqual(unshown_events(paths), [])
                 row, line = gmail_row(paths)
                 self.assertTrue(row.endswith("draft in Gmail"), row)
                 self.assertEqual(line, "Gmail draft to sam@example.com")
@@ -305,9 +341,7 @@ class CheckTest(unittest.TestCase):
             paths, cfg = setup(home, script)
             self.assertTrue(run_check(paths, cfg).ok)
             self.assertEqual(merge.find(Store(paths).load_items(), MAIL_KEY)["draft"]["gmail_draft_id"], "")
-            logged = [json.loads(line) for line in paths.events_file.read_text().splitlines()]
-            self.assertEqual([(e["draft"], e["key"]) for e in logged if e["event"] == "extra_draft"],
-                             [("r0000001", "gmail:t0000099")])
+            self.assertEqual(unshown_events(paths), [("r0000001", "gmail:t0000099")])
 
     def test_invalid_result_changes_nothing(self):
         with TempHome() as home:

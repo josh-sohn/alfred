@@ -13,7 +13,7 @@ from alfred.text import draft_text, has_open_question
 
 OPEN = ("open", "awaiting_choice", "waiting_on_you")
 CLOSED = ("done", "dismissed", "answered", "sent", "stale")
-NEW_ROUND = ("answered", "done")
+NEW_ROUND = ("answered", "done", "sent")
 URGENCY_ORDER = {"now": 0, "today": 1, "later": 2}
 KEEP_CLOSED_DAYS = 14
 STALE_AFTER_DAYS = 14
@@ -113,6 +113,7 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
 
         user_acted = _after(existing.get("user_changed_at"), started_iso)
         new_activity = up["last_activity"] != existing.get("last_activity")
+        new_round = existing["status"] in NEW_ROUND
         if existing["status"] in CLOSED:
             if not new_activity or user_acted:
                 continue
@@ -129,7 +130,7 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
         keep_edit = old_draft and old_draft.get("edited") and (user_acted or not new_activity)
         keep_mailbox = old_draft and old_draft.get("gmail_draft_id") and up["draft"] is not None \
             and not up["draft"]["gmail_draft_id"]
-        if up["draft"] is not None and not keep_edit and not keep_mailbox:
+        if new_round or (up["draft"] is not None and not keep_edit and not keep_mailbox):
             existing["draft"] = up["draft"]
         elif new_activity and old_draft and old_draft.get("gmail_draft_id"):
             old_draft["outdated"] = True
@@ -218,7 +219,8 @@ def visible(doc, include_closed=False):
 
 def kept_drafts(doc):
     """Threads whose Alfred mail draft still stands: key -> draft id. A thread gets a new draft
-    only when its item was closed as answered or done, which ends that round of the conversation."""
+    only when its item was closed as answered, done or sent, which ends that round of the
+    conversation."""
     return {item["key"]: item["draft"]["gmail_draft_id"] for item in doc.get("items", [])
             if (item.get("draft") or {}).get("gmail_draft_id") and item.get("status") not in NEW_ROUND}
 

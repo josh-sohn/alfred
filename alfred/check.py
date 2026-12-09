@@ -188,39 +188,30 @@ def draft_writes(resolved, calls) -> dict:
     return writes
 
 
-def keep_own_drafts(doc, result, writes) -> set:
+def keep_own_drafts(doc, result, writes) -> None:
     """Alfred keeps one of its own drafts per mail thread and round of the conversation, and what
     the list shows for it is what the mailbox holds. A reported draft is taken only if a create
     call of this check made it on the item's own thread, and only if the thread has no draft that
     still stands (see merge.kept_drafts); then its text and recipients are what the call wrote.
-    Otherwise a stored draft stays as it is, and any other reported id is dropped. Returns the
-    ids taken."""
-    items = {item["key"]: item for item in doc.get("items", [])}
+    A standing draft stays as it is, and any other reported id is dropped."""
     kept = merge.kept_drafts(doc)
-    taken = set()
     for up in result["upsert"]:
-        stored = ((items.get(up["key"]) or {}).get("draft") or {}).get("gmail_draft_id")
         draft = up.get("draft") or {}
         claimed = draft.get("gmail_draft_id")
         written = writes.get(claimed)
         if written and written["key"] == up["key"] and up["key"] not in kept:
             draft.update(text=written["text"], recipients=written["recipients"])
-            taken.add(claimed)
-        elif stored:
+        elif up["key"] in kept:
             up["draft"] = None
         elif claimed:
             draft["gmail_draft_id"] = ""
             draft["url"] = ""
-    return taken
 
 
-def note_extra_drafts(doc, extra) -> None:
-    """Drafts this check created that are no item's draft stay in the mailbox: the item on their
-    thread lists them, so the person can find them."""
-    for draft_id, written in extra.items():
-        item = merge.find(doc, written["key"])
-        if item is not None:
-            item.setdefault("extra_drafts", []).append(draft_id)
+def unshown_drafts(doc, writes) -> dict:
+    """Drafts this check created that are no item's current draft after the merge."""
+    shown = {(item.get("draft") or {}).get("gmail_draft_id") for item in doc.get("items", [])}
+    return {draft_id: written for draft_id, written in writes.items() if draft_id not in shown}
 
 
 def guard_rules(adapter, run_dir, resolved, dry_run):
@@ -341,17 +332,16 @@ def _run(paths, cfg, adapter, store, run_dir, started, dry_run, cancel, report):
         return None
     now_iso = iso(now_utc())
     writes = draft_writes(resolved, outcome.tool_calls)
-    extra = {}
+    unshown = {}
 
     def apply(doc):
-        taken = keep_own_drafts(doc, result, writes)
+        keep_own_drafts(doc, result, writes)
         summary = merge.apply_result(doc, result, iso(started), now_iso)
-        extra.update((draft_id, written) for draft_id, written in writes.items() if draft_id not in taken)
-        note_extra_drafts(doc, extra)
+        unshown.update(unshown_drafts(doc, writes))
         return summary
     report.summary = store.update_items(apply)
-    for draft_id, written in sorted(extra.items()):
-        store.event("extra_draft", draft=draft_id, key=written["key"])
+    for draft_id, written in sorted(unshown.items()):
+        store.event("unshown_draft", draft=draft_id, key=written["key"])
     _update_seen(store, result, resolved, started, now_iso)
     status = store.load_status()
     status.update({

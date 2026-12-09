@@ -53,8 +53,7 @@
               "edited": {"type": "boolean"}
             }
           },
-          "sent": {"type": ["object", "null"]},
-          "extra_drafts": {"type": "array", "items": {"type": "string"}}
+          "sent": {"type": ["object", "null"]}
         }
       }
     }

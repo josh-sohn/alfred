@@ -89,18 +89,13 @@ def row(item, now, width) -> str:
 
 
 def mail_draft(item) -> str:
-    """Where a mail draft in the mailbox goes, whether newer mail came after it, and any other
-    Alfred drafts on the same thread."""
+    """Where a mail draft in the mailbox goes, and whether newer mail came after it."""
     draft = item.get("draft") or {}
-    parts = []
-    if draft.get("to") == "gmail" and draft.get("gmail_draft_id"):
-        recipients = ", ".join(draft.get("recipients") or []) or "no recipients"
-        parts.append("Gmail draft to %s%s" % (
-            recipients, ", written before the latest mail" if draft.get("outdated") else ""))
-    extra = len(item.get("extra_drafts") or [])
-    if extra:
-        parts.append("this thread has %d more Alfred draft%s in Gmail" % (extra, "" if extra == 1 else "s"))
-    return "; ".join(parts)
+    if draft.get("to") != "gmail" or not draft.get("gmail_draft_id"):
+        return ""
+    recipients = ", ".join(draft.get("recipients") or []) or "no recipients"
+    return "Gmail draft to %s%s" % (recipients, ", written before the latest mail"
+                                     if draft.get("outdated") else "")
 
 
 KEYS = "r review  o open  d done  x dismiss  c check now  p prefs  q quit"

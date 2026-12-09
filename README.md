@@ -41,6 +41,8 @@ r review  o open  d done  x dismiss  c check now  p prefs  q quit
   where the last one stopped, so messages are late, not lost.
 - Each check is one agent session on your own plan, so a few checks a day is the intended
   pace. Alfred gives each session only the tools it needs, which keeps it small.
+- If a check writes a mail draft that the list does not show, for example a second draft on a
+  thread that already has one, `events.jsonl` in the state folder names it (`unshown_draft`).
 
 ## Setup
 

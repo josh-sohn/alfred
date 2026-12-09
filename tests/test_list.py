@@ -107,6 +107,14 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(doc["items"][0]["draft"]["text"], "Sure, Thursday. Thanks\n\nSam")
         self.assertIn("  Sure, Thursday. Thanks\n  \n  Sam", render_detail(doc["items"][0]))
 
+    def test_a_sent_reply_is_not_offered_again_when_the_thread_moves_on(self):
+        doc = {"items": []}
+        merge.apply_result(doc, result(upsert()), T0, T0)
+        merge.set_status(doc, doc["items"][0]["id"], "sent", T0, reason="sent for you")
+        merge.apply_result(doc, result(upsert(last="2.0", draft_to=None)), T1, T1)
+        item = doc["items"][0]
+        self.assertEqual((item["status"], item["draft"]), ("open", None))
+
     def test_mail_draft_is_out_of_date_only_after_newer_mail(self):
         # Gmail's thread view leaves drafts out, so a check that saw only Alfred's own draft
         # reports the same newest message: that must not mark the draft out of date.
