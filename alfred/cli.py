@@ -10,7 +10,7 @@ import sys
 from alfred import __version__
 from alfred import config as config_mod
 from alfred.paths import Paths, UnsafeLocation
-from alfred.state import Busy
+from alfred.state import Busy, Hangup
 
 EX_TEMPFAIL = 75
 
@@ -206,7 +206,7 @@ def build_parser():
 def _interrupt(signum, frame):
     for sig in (signal.SIGHUP, signal.SIGTERM):
         signal.signal(sig, signal.SIG_IGN)
-    raise KeyboardInterrupt
+    raise Hangup
 
 
 def stop_on_hangup() -> None:

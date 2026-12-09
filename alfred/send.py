@@ -20,7 +20,7 @@ from alfred import sources as sources_mod
 from alfred.check import new_run_dir, prune_runs
 from alfred.jsonschema import load_schema, validate
 from alfred.paths import REPO_DIR
-from alfred.state import Busy, DirLock, Store, iso, now_utc, read_json, write_json
+from alfred.state import Busy, DirLock, Hangup, Store, iso, now_utc, read_json, write_json
 from alfred.text import has_open_question
 
 SEND_PROMPT = ("Read ./SEND.md in this folder and follow it exactly. Return only the JSON result "
@@ -145,11 +145,18 @@ def send_item(paths, cfg, shown, cancel=None) -> SendResult:
             merge.set_status(doc, item["id"], "waiting_on_you", approved_at)["sent"] = {
                 "at": approved_at, "permalink": "", "approved_at": approved_at, "confirmed": False}
         store.update_items(pending)
-        outcome = adapter.run(run_dir, SEND_PROMPT, allow=allow, deny=deny,
-                              guard_rules=run_dir / "guard-rules.json", schema=_schema(),
-                              model=cfg.model, timeout=SEND_TIMEOUT, cancel=cancel)
+        interrupted = None
+        try:
+            outcome = adapter.run(run_dir, SEND_PROMPT, allow=allow, deny=deny,
+                                  guard_rules=run_dir / "guard-rules.json", schema=_schema(),
+                                  model=cfg.model, timeout=SEND_TIMEOUT, cancel=cancel)
+        except KeyboardInterrupt as exc:
+            outcome = harness_mod.Outcome(ok=False, error="stopped")
+            interrupted = exc
         result = settle(store, item, payload, send, outcome, approved_at, run_dir)
         prune_runs(paths)
+    if isinstance(interrupted, Hangup):
+        raise interrupted
     return result
 
 
@@ -204,9 +211,11 @@ def settle(store, item, payload, send, outcome, approved_at, run_dir) -> SendRes
 
     def unsent(doc):
         target = merge.find(doc, item["id"])
-        if target is not None and (target.get("sent") or {}).get("approved_at") == approved_at:
+        if target is None or (target.get("sent") or {}).get("approved_at") != approved_at:
+            return
+        target["sent"] = None
+        if target["status"] == "waiting_on_you" and target.get("user_changed_at") == approved_at:
             merge.set_status(doc, item["id"], "awaiting_choice", now_iso)
-            target["sent"] = None
     store.update_items(unsent)
     if not outcome.ok:
         store.event("send_failed", item=item["id"], error=outcome.error[:200])

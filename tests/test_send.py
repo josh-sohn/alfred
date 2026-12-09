@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 
 import helpers  # noqa: F401
 from helpers import FIXTURES, REPO, TempHome, alfred_signals, process_gone, signal_when
@@ -231,6 +232,7 @@ class SendTest(unittest.TestCase):
             deadline = time.monotonic() + 30
             while not send_let_through(paths) and time.monotonic() < deadline:
                 time.sleep(0.02)
+            self.assertTrue(send_let_through(paths))
             child.kill()
             child.wait()
             os.kill(int((send_runs(paths)[-1] / "fake-pid").read_text()), signal.SIGKILL)
@@ -254,6 +256,53 @@ class SendTest(unittest.TestCase):
             item = store.load_items()["items"][0]
             self.assertEqual(item["status"], "waiting_on_you")
             self.assertIs(item["sent"]["confirmed"], False)
+
+    def test_ctrl_c_during_a_send_settles_it_and_returns(self):
+        def read_let_through():
+            return any(THREAD in (run / "guard.log").read_text()
+                       for run in send_runs(paths) if (run / "guard.log").exists())
+
+        with TempHome() as home:
+            paths, cfg, store, shown = seed(home)
+            script(home, [dict(READ, pause=60), send_step()])
+            signal_when(read_let_through, signal.SIGINT)
+            result = send_item(paths, cfg, shown)
+            self.assertEqual((result.outcome, result.message), ("error", "Not sent: stopped"))
+            item = store.load_items()["items"][0]
+            self.assertEqual((item["status"], item["sent"]), ("awaiting_choice", None))
+        with TempHome() as home:
+            paths, cfg, store, shown = seed(home)
+            script(home, [READ, dict(send_step(), pause=60)])
+            signal_when(lambda: send_let_through(paths), signal.SIGINT)
+            result = send_item(paths, cfg, shown)
+            self.assertEqual(result.outcome, "unknown", result.message)
+            item = store.load_items()["items"][0]
+            self.assertEqual(item["status"], "waiting_on_you")
+            self.assertIs(item["sent"]["confirmed"], False)
+
+    def test_an_item_closed_while_its_send_ran_stays_closed(self):
+        from alfred import cli
+        from alfred.harness import claude
+
+        real_run = claude.run
+        for status, close in (
+                ("answered", lambda paths, store, item: store.update_items(lambda doc: merge.apply_result(
+                    doc, {"upsert": [], "close": [{"key": item["key"], "reason": "answered"}], "skip": [],
+                          "sources": []}, iso(now_utc()), iso(now_utc())))),
+                ("done", lambda paths, store, item: cli._set(paths, item["id"], "done"))):
+            with TempHome() as home:
+                paths, cfg, store, shown = seed(home)
+                script(home, [READ], "stale", note="a new question arrived")
+
+                def run_while_closing(*args, **kwargs):
+                    close(paths, store, shown)
+                    return real_run(*args, **kwargs)
+
+                with mock.patch.object(claude, "run", run_while_closing):
+                    result = send_item(paths, cfg, shown)
+                self.assertEqual(result.outcome, "stale")
+                item = store.load_items()["items"][0]
+                self.assertEqual((item["status"], item["sent"]), (status, None), status)
 
     def test_send_that_may_have_gone_is_not_offered_again(self):
         with TempHome() as home:
