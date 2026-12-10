@@ -6,6 +6,8 @@
     {"name": "claude.ai Gmail", "status": "connected"},
     {"name": "claude.ai Linear", "status": "connected"},
     {"name": "claude.ai Notion", "status": "connected"},
+    {"name": "claude.ai Google Drive", "status": "connected"},
+    {"name": "claude.ai Google Docs", "status": "connected"},
     {"name": "claude.ai Notes", "status": "connected"}
   ],
   "tools": [
@@ -41,6 +43,14 @@
     "mcp__claude_ai_Notion__notion-get-users",
     "mcp__claude_ai_Notion__notion-create-comment",
     "mcp__claude_ai_Notion__notion-update-page",
+    "mcp__claude_ai_Google_Drive__search_files",
+    "mcp__claude_ai_Google_Drive__get_file_metadata",
+    "mcp__claude_ai_Google_Drive__read_file_content",
+    "mcp__claude_ai_Google_Drive__list_recent_files",
+    "mcp__claude_ai_Google_Drive__share_file",
+    "mcp__claude_ai_Google_Drive__trash_file",
+    "mcp__claude_ai_Google_Docs__read_doc",
+    "mcp__claude_ai_Google_Docs__update_doc",
     "mcp__claude_ai_Notes__search"
   ]
 }
