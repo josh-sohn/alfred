@@ -7,6 +7,13 @@ Unattended runs use `claude -p` with:
   --settings {hooks...}       a PreToolUse hook on every tool runs alfred/guard.py, which blocks
                               anything not listed for the session and checks arguments
   --json-schema               the final answer arrives as result.structured_output
+The session the person starts (`alfred start`) is interactive and uses:
+  --restricted                no tool that runs commands, user and project settings ignored,
+                              file tools confined to the session folder
+  --tools / --allowedTools / --disallowedTools / --settings
+                              as above, with Alfred's own hooks added to the guard
+  --append-system-prompt      Alfred's session instructions
+  --session-id or --resume    the day's conversation, so it can be picked up again that day
 Set ALFRED_CLAUDE_BIN to use a different claude command (tests point it at a fake).
 """
 
@@ -59,11 +66,62 @@ def match_tool(name, bare, hint) -> bool:
     return tool == bare and hint.lower() in server.lower()
 
 
-def guard_settings(rules_path) -> str:
+def _guard_hooks(rules_path) -> dict:
     command = "%s -I %s %s" % (
         shlex.quote(sys.executable), shlex.quote(str(GUARD)), shlex.quote(str(rules_path)))
-    return json.dumps({"hooks": {"PreToolUse": [
-        {"matcher": ".*", "hooks": [{"type": "command", "command": command}]}]}})
+    return {"PreToolUse": [{"matcher": ".*", "hooks": [{"type": "command", "command": command}]}]}
+
+
+def guard_settings(rules_path) -> str:
+    return json.dumps({"hooks": _guard_hooks(rules_path)})
+
+
+def session_settings(rules_path, hooks) -> str:
+    """The guard before every tool call, plus Alfred's hooks for an interactive session:
+      "stop": (command, timeout)   at the end of each turn; exit 2 sends the model back to work
+                                   with the message on stderr
+      "wake": (command, timeout)   in the background after each turn, also after a turn that
+                                   ended in an API error; exit 2 wakes the idle session with
+                                   the message on stderr
+      "record": (command, tools)   after each call to one of tools, with the call and its answer
+      "end": command               when the session closes"""
+    settings = _guard_hooks(rules_path)
+    if "record" in hooks and hooks["record"][1]:
+        command, tools = hooks["record"]
+        settings["PostToolUse"] = [{"matcher": "|".join(tools), "hooks": [
+            {"type": "command", "command": command, "timeout": 30}]}]
+    if "stop" in hooks:
+        command, timeout = hooks["stop"]
+        settings["Stop"] = [{"hooks": [{"type": "command", "command": command, "timeout": timeout}]}]
+    if "wake" in hooks:
+        command, timeout = hooks["wake"]
+        wake = {"type": "command", "command": command, "asyncRewake": True, "timeout": timeout}
+        settings.setdefault("Stop", [{"hooks": []}])[0]["hooks"].append(wake)
+        settings["StopFailure"] = [{"hooks": [dict(wake)]}]
+    if "end" in hooks:
+        settings["SessionEnd"] = [{"hooks": [{"type": "command", "command": hooks["end"], "timeout": 60}]}]
+    return json.dumps({"hooks": settings})
+
+
+def session_command(prompt, allow, deny, settings, system_prompt, session_id, resume, model=None,
+                    tools=READ_TOOL + "," + WRITE_TOOL):
+    """The interactive session the person talks to. The opening prompt comes first, because the
+    tool-list options take every word that follows them."""
+    command = _base_command() + [
+        prompt,
+        "--restricted",
+        "--tools", tools,
+        "--settings", settings,
+        "--append-system-prompt", system_prompt,
+    ]
+    command += ["--resume", session_id] if resume else ["--session-id", session_id]
+    if allow:
+        command += ["--allowedTools", ",".join(allow)]
+    if deny:
+        command += ["--disallowedTools", ",".join(deny)]
+    if model:
+        command += ["--model", model]
+    return command
 
 
 def build_command(prompt, allow, deny, guard_rules, schema=None, model=None, tools=READ_TOOL):

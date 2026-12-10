@@ -90,6 +90,23 @@ class Paths:
     def watch_lock(self) -> Path:
         return self.state_dir / "watch.lock"
 
+    # The session the person starts with `alfred start`. Only work/ is the model's folder.
+    @property
+    def session_dir(self) -> Path:
+        return self.state_dir / "session"
+
+    @property
+    def session_work(self) -> Path:
+        return self.session_dir / "work"
+
+    @property
+    def session_file(self) -> Path:
+        return self.session_dir / "session.json"
+
+    @property
+    def session_calls(self) -> Path:
+        return self.session_dir / "calls.jsonl"
+
     def assert_safe(self) -> None:
         """Refuse to use any private directory that sits inside a git work tree."""
         for label, directory in (("config", self.config_dir), ("state", self.state_dir)):
@@ -104,6 +121,7 @@ class Paths:
     def ensure(self) -> None:
         """Create the private directories (mode 0700) after checking where they are."""
         self.assert_safe()
-        for directory in (self.config_dir, self.state_dir, self.runs_dir, self.style_dir):
+        for directory in (self.config_dir, self.state_dir, self.runs_dir, self.style_dir,
+                          self.session_dir):
             directory.mkdir(parents=True, exist_ok=True)
             os.chmod(directory, 0o700)

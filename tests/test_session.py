@@ -1,0 +1,250 @@
+"""The session the person starts (`alfred start`) and its hooks, on the fake harness with
+synthetic data. Nothing here starts a real agent session."""
+
+import json
+import subprocess
+import sys
+import unittest
+import uuid
+
+import helpers  # noqa: F401
+from helpers import REPO, TempHome, fixture
+
+from alfred import config as config_mod
+from alfred import session
+from alfred.state import Store
+
+CREATE = "mcp__claude_ai_Gmail__create_draft"
+SEND = "mcp__claude_ai_Slack__slack_send_message"
+
+
+def setup(home):
+    paths = home.paths()
+    paths.ensure()
+    paths.config_file.write_text((REPO / "templates" / "config.ini").read_text())
+    paths.preferences_file.write_text("# My preferences\n\n## Ignore\n\n- #example-noise\n")
+    return paths, config_mod.load(paths.config_file)
+
+
+def started(paths, cfg):
+    """Run `alfred start` up to the point of starting the CLI; return the command it would run."""
+    calls = []
+    code = session.start(paths, cfg, execute=lambda command, cwd: calls.append((command, cwd)),
+                         out=lambda text: None)
+    assert code == 0 and len(calls) == 1, code
+    command, cwd = calls[0]
+    assert cwd == paths.session_work
+    return command
+
+
+def option(command, name):
+    return command[command.index(name) + 1]
+
+
+def guard(paths, tool, tool_input):
+    event = json.dumps({"tool_name": tool, "tool_input": tool_input}).encode()
+    return subprocess.run([sys.executable, "-I", str(REPO / "alfred" / "guard.py"),
+                           str(paths.session_dir / "guard-rules.json")], input=event,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode
+
+
+def event(paths, **fields):
+    fields.setdefault("session_id", session.load_state(paths)["session_id"])
+    return fields
+
+
+def write_result(paths, result):
+    (paths.session_work / "out" / "result.json").write_text(json.dumps(result))
+
+
+def record_create(paths, draft_id="r0000001", thread="t0000001"):
+    session.on_record(paths, None, event(
+        paths, tool_name=CREATE,
+        tool_input={"replyToMessageId": "m0000001", "to": ["pat@example.com"], "body": "Thursday at 10 works."},
+        tool_response=[{"type": "text", "text": json.dumps({"id": draft_id, "threadId": thread})}]))
+
+
+class StartTest(unittest.TestCase):
+    def test_start_runs_a_restricted_session_with_no_send_tool(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            command = started(paths, cfg)
+            self.assertIn("--restricted", command)
+            self.assertEqual(option(command, "--tools"), "Read,Write")
+            allowed = option(command, "--allowedTools").split(",")
+            denied = option(command, "--disallowedTools").split(",")
+            self.assertIn(CREATE, allowed)
+            self.assertIn("mcp__claude_ai_Slack__slack_list_user_channels", allowed)
+            for tool in (SEND, "mcp__claude_ai_Gmail__send_message", "mcp__claude_ai_Gmail__update_draft",
+                         "mcp__claude_ai_Gmail__delete_draft", "mcp__claude_ai_Notes__search"):
+                self.assertIn(tool, denied)
+                self.assertNotIn(tool, allowed)
+            self.assertIn("Alfred, the session", option(command, "--append-system-prompt"))
+            uuid.UUID(option(command, "--session-id"))
+            self.assertTrue(command[len(session.harness_mod.get("claude")._base_command())]
+                            .startswith("Alfred: the session started"))
+
+            hooks = json.loads(option(command, "--settings"))["hooks"]
+            self.assertIn("guard.py", hooks["PreToolUse"][0]["hooks"][0]["command"])
+            self.assertEqual(hooks["PostToolUse"][0]["matcher"], CREATE)
+            self.assertTrue(hooks["Stop"][0]["hooks"][0]["command"].endswith("hook stop"))
+            self.assertTrue(hooks["SessionEnd"][0]["hooks"][0]["command"].endswith("hook end"))
+
+            work = paths.session_work
+            for name in ("CHECK.md", "TRIAGE.md", "DRAFTING.md", "PREFERENCES.md", "STYLE.md",
+                         "source-slack.md", "source-gmail.md", "context.json", "open-items.json",
+                         "drafts.json", "seen.json"):
+                self.assertTrue((work / name).exists(), name)
+            self.assertTrue((work / "out").is_dir())
+            state = session.load_state(paths)
+            self.assertFalse(state["resumed"])
+            self.assertEqual(state["turns"], 0)
+
+    def test_the_session_reads_its_folder_writes_only_out_and_cannot_send(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            started(paths, cfg)
+            work = paths.session_work
+            self.assertEqual(guard(paths, "Read", {"file_path": str(work / "context.json")}), 0)
+            self.assertEqual(guard(paths, "Read", {"file_path": str(paths.items_file)}), 2)
+            self.assertEqual(guard(paths, "Write", {"file_path": str(work / "out" / "result.json")}), 0)
+            self.assertEqual(guard(paths, "Write", {"file_path": str(work / "context.json")}), 2)
+            self.assertEqual(guard(paths, "Write", {"file_path": str(paths.items_file)}), 2)
+            self.assertEqual(guard(paths, SEND, {"channel_id": "C0000000001", "message": "hi"}), 2)
+            self.assertEqual(guard(paths, "Bash", {"command": "true"}), 2)
+            self.assertEqual(guard(paths, CREATE, {"to": ["pat@example.com"], "body": "x"}), 2)
+            self.assertEqual(guard(paths, CREATE, {"replyToMessageId": "m0000001", "body": "x"}), 0)
+
+    def test_a_second_start_the_same_day_resumes_the_conversation(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            first = option(started(paths, cfg), "--session-id")
+            again = started(paths, cfg)  # no turn ended yet: nothing to resume
+            self.assertNotIn("--resume", again)
+            session.on_stop(paths, cfg, event(paths))
+            resumed = started(paths, cfg)
+            self.assertEqual(option(resumed, "--resume"), option(again, "--session-id"))
+            self.assertNotEqual(first, option(again, "--session-id"))
+            self.assertTrue(session.load_state(paths)["resumed"])
+
+            session.update_state(paths, lambda state: state.update(day="2000-01-01"))
+            tomorrow = started(paths, cfg)
+            self.assertNotIn("--resume", tomorrow)
+
+    def test_start_refuses_when_no_source_is_ready(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            tools = home.root / "tools.json"
+            tools.write_text(json.dumps({"synthetic": True, "tools": [], "servers": []}))
+            home.set(FAKE_CLAUDE_TOOLS=str(tools))
+            said = []
+            self.assertEqual(session.start(paths, cfg, execute=lambda *a: self.fail("started"),
+                                           out=said.append), 1)
+            self.assertIn("No source is ready", said[-1])
+
+
+class HookTest(unittest.TestCase):
+    def test_stop_merges_the_result_like_a_check(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            started(paths, cfg)
+            record_create(paths)
+            result = fixture("check-script.json")["structured"]
+            write_result(paths, result)
+            notes = []
+            code, message = session.on_stop(paths, cfg, event(paths), lambda title, body: notes.append(body))
+            self.assertEqual(code, 0, message)
+            self.assertIn("2 new", message)
+            self.assertEqual(notes, ["2 new: 1 Gmail, 1 Slack. 2 need you, oldest 0m"])
+            items = {item["source"]: item for item in Store(paths).load_items()["items"]}
+            self.assertEqual(items["slack"]["status"], "awaiting_choice")
+            self.assertEqual(items["gmail"]["draft"]["gmail_draft_id"], "r0000001")
+            self.assertEqual(items["gmail"]["draft"]["recipients"], ["pat@example.com"])
+            self.assertFalse((paths.session_work / "out" / "result.json").exists())
+            snapshot = json.loads((paths.session_work / "open-items.json").read_text())
+            self.assertEqual({entry["id"] for entry in snapshot}, {item["id"] for item in items.values()})
+            seen = Store(paths).load_seen()
+            self.assertEqual(set(seen["sources"]), {"slack", "gmail"})
+            state = session.load_state(paths)
+            self.assertEqual((state["turns"], state["calls_seen"]), (1, 1))
+
+    def test_a_draft_id_no_create_call_of_the_session_made_is_not_shown(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            started(paths, cfg)
+            write_result(paths, fixture("check-script.json")["structured"])
+            self.assertEqual(session.on_stop(paths, cfg, event(paths))[0], 0)
+            gmail = [i for i in Store(paths).load_items()["items"] if i["source"] == "gmail"][0]
+            self.assertEqual(gmail["draft"]["gmail_draft_id"], "")
+
+    def test_a_result_that_does_not_validate_goes_back_once(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            started(paths, cfg)
+            write_result(paths, {"schema": "alfred.result.v1", "sources": []})
+            code, message = session.on_stop(paths, cfg, event(paths))
+            self.assertEqual(code, 2)
+            self.assertIn("could not use out/result.json", message)
+            code, message = session.on_stop(paths, cfg, event(paths, stop_hook_active=True))
+            self.assertEqual(code, 0)
+            self.assertIn("could not use", message)
+            self.assertEqual(Store(paths).load_items()["items"], [])
+            self.assertTrue((paths.session_dir / "rejected-result.json").exists())
+
+    def test_hooks_of_an_older_session_do_nothing(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            started(paths, cfg)
+            write_result(paths, fixture("check-script.json")["structured"])
+            other = {"session_id": str(uuid.uuid4())}
+            self.assertEqual(session.on_stop(paths, cfg, other), (0, ""))
+            session.on_record(paths, cfg, dict(other, tool_name=CREATE, tool_input={}, tool_response="{}"))
+            self.assertEqual(Store(paths).load_items()["items"], [])
+            self.assertFalse(paths.session_calls.exists())
+
+    def test_the_draft_limit_holds_per_turn(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            started(paths, cfg)
+            draft = {"replyToMessageId": "m0000001", "body": "x"}
+            for _ in range(25):
+                self.assertEqual(guard(paths, CREATE, draft), 0)
+            self.assertEqual(guard(paths, CREATE, draft), 2)
+            session.on_stop(paths, cfg, event(paths))
+            self.assertEqual(guard(paths, CREATE, draft), 0)
+
+    def test_end_names_a_draft_no_result_showed(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            started(paths, cfg)
+            record_create(paths, "r0000005", "t0000005")
+            session.on_end(paths, cfg, event(paths, reason="prompt_input_exit"))
+            logged = [json.loads(line) for line in paths.events_file.read_text().splitlines()]
+            self.assertIn(("unshown_draft", "r0000005", "gmail:t0000005"),
+                          [(e["event"], e.get("draft"), e.get("key")) for e in logged])
+            self.assertIsNotNone(session.load_state(paths)["ended_at"])
+
+    def test_the_cli_hook_never_fails_with_exit_2(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            started(paths, cfg)
+            paths.config_file.write_text("[alfred]\nharness = other\n")
+            proc = subprocess.run([sys.executable, str(REPO / "bin" / "alfred"), "hook", "stop"],
+                                  input=json.dumps(event(paths)).encode(), stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, env=home.env())
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+
+    def test_the_cli_hook_sends_a_bad_result_back_with_exit_2(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            started(paths, cfg)
+            write_result(paths, {"schema": "something else"})
+            proc = subprocess.run([sys.executable, str(REPO / "bin" / "alfred"), "hook", "stop"],
+                                  input=json.dumps(event(paths)).encode(), stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, env=home.env())
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn(b"could not use out/result.json", proc.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -297,7 +297,7 @@ def open_snapshot(doc):
             continue
         draft = item.get("draft") or {}
         snapshot.append({
-            "key": item["key"], "source": item["source"], "kind": item["kind"],
+            "id": item["id"], "key": item["key"], "source": item["source"], "kind": item["kind"],
             "status": item["status"], "title": item.get("title", ""),
             "last_activity": item.get("last_activity", ""), "refs": item.get("refs") or {},
             "draft": {"to": draft.get("to"), "text": draft.get("text", ""),

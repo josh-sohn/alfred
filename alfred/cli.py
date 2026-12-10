@@ -98,6 +98,37 @@ def cmd_watch(args, paths):
     return run_watch(paths, _load(paths), Terminal())
 
 
+def cmd_start(args, paths):
+    from alfred.session import start
+
+    if _need_init(paths):
+        return 1
+    return start(paths, _load(paths))
+
+
+def cmd_hook(args, paths):
+    """One of the session's hooks, run by the agent CLI with the event as JSON on stdin. Exit 2
+    has a meaning to the CLI, so a failure here exits 1."""
+    from alfred import notify, session
+
+    try:
+        event = json.load(sys.stdin)
+        cfg = _load(paths)
+        handler = session.HOOKS[args.event]
+        if args.event == "stop":
+            code, message = handler(paths, cfg, event, notify.notify)
+        else:
+            code, message = handler(paths, cfg, event)
+    except Exception as exc:  # the hook must not fail as exit 2, which the CLI acts on
+        print("alfred hook %s failed: %s" % (args.event, exc), file=sys.stderr)
+        return 1
+    if code == 2:
+        print(message, file=sys.stderr)
+    elif message:
+        print(json.dumps({"systemMessage": message}))
+    return code
+
+
 def cmd_review(args, paths):
     from alfred.review import run_review
     from alfred.term import Terminal
@@ -206,6 +237,9 @@ def build_parser():
     p = add("check", cmd_check, "run one check now")
     p.add_argument("--dry-run", action="store_true",
                    help="show what the check would list; save nothing and write no drafts")
+    add("start", cmd_start, "start Alfred as a session you talk to; it reads, decides and drafts")
+    p = add("hook", cmd_hook, "used by the session's agent CLI, not by hand")
+    p.add_argument("event", choices=["stop", "record", "end"])
     add("watch", cmd_watch, "the pane: show the list and run checks on schedule")
     add("review", cmd_review, "choose what happens to each Slack reply: send it for you, or send it yourself")
     p = add("list", cmd_list, "print the list")
@@ -246,14 +280,15 @@ def main(argv=None) -> int:
         parser.print_help()
         return 2
     paths = Paths.from_env()
+    usage_error = 1 if args.command == "hook" else 2  # to the agent CLI, a hook's 2 means "act"
     try:
         paths.assert_safe()
         return args.func(args, paths)
     except config_mod.ConfigError as exc:
         print("config error: %s" % exc, file=sys.stderr)
-        return 2
+        return usage_error
     except UnsafeLocation as exc:
         print(exc, file=sys.stderr)
-        return 2
+        return usage_error
     except KeyboardInterrupt:
         return 130

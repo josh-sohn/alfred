@@ -19,7 +19,8 @@ r:review o:open d:done x:dismiss f:redraft c:check p:prefs q:quit
 
 ## What it promises
 
-- **Nothing is sent without your yes for that one message.** A check has no tool that sends.
+- **Nothing is sent without your yes for that one message.** Neither a check nor the session
+  you talk to has a tool that sends.
   Mail replies become drafts in your mailbox; Alfred never deletes one, and never reads or
   changes one unless you ask for a fresh draft. Alfred never leaves anything inside Slack: a
   reply is shown here, and Alfred asks whether to send it, one message at a time. You choose:
@@ -95,6 +96,26 @@ bin/alfred watch           # leave this running in a terminal pane
 folder. They confirm that a tool missing from a session's list is refused, that a listed one
 works, that the guard blocks a call that differs from what was approved, and that a denied
 tool disappears from the session.
+
+## Alfred as a session
+
+`bin/alfred start` starts Alfred as a session you talk to: your agent CLI, interactive, in a
+private folder in Alfred's state folder. It catches up on what is new, tells you what needs you,
+and drafts the replies the way a check does: mail replies become drafts in your mailbox, Slack
+replies wait in the list for your choice. Ask it about anything on the list or in your sources.
+Started again on the same day, it picks up that day's conversation, so a follow-up in a thread
+it saw earlier has that thread in mind.
+
+The session has no tool that sends, and no tool that runs commands. It can read only its own
+folder and write only its `out/` folder; the guard blocks anything else. It never changes the
+list itself: it writes a result, and at the end of each turn Alfred validates it and merges it
+the way it merges a check's. To send a Slack reply, run `alfred review` in another terminal
+(or press `r` in `alfred watch`) and press `s`.
+
+`alfred start` rather than running the agent CLI yourself in this folder: here the CLI would
+load the instructions for working on Alfred's code and your own tool permissions, while
+`alfred start` gives the session only Alfred's instructions, only the tools listed for it, and
+the guard.
 
 ## Using the list
 
