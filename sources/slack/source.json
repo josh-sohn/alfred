@@ -12,7 +12,8 @@
         "slack_read_channel",
         "slack_read_user_profile",
         "slack_search_users",
-        "slack_search_channels"
+        "slack_search_channels",
+        "slack_list_user_channels"
       ],
       "draft": [],
       "send": ["slack_send_message"],

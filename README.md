@@ -85,7 +85,7 @@ in your claude.ai account (or added with `claude mcp add`).
 git clone https://github.com/josh-sohn/alfred
 cd alfred
 bin/alfred init            # private config, preferences and style folder
-bin/alfred prefs           # tell Alfred who you are and which channels to watch
+bin/alfred prefs           # tell Alfred who you are and which channels to ignore
 bin/alfred doctor --probe  # checks the harness, your connections, and that tool rules hold
 bin/alfred check --dry-run # shows what it would list; saves nothing, writes no drafts
 bin/alfred watch           # leave this running in a terminal pane
@@ -129,8 +129,11 @@ tool disappears from the session.
 ## Tuning it
 
 - `~/.config/alfred/preferences.md` is read by every check: who you are, people who matter,
-  channels to watch, what to ignore, how you write. Edit it with `alfred prefs`; Alfred never
-  writes it.
+  what to ignore, how you write. Edit it with `alfred prefs`; Alfred never writes it.
+- Slack: Alfred reads every channel you are a member of, so a channel you join is covered
+  without editing anything. List a channel under "Ignore" in your preferences to stop Alfred
+  reading it; a direct message or a mention of you there still reaches you. List a channel
+  under "Watched channels" to have Alfred read it although you are not a member.
 - `~/.config/alfred/style/` holds style guides of your own, as Markdown files. Every draft
   follows Alfred's drafting rules and then applies these last, so your guide wins.
 - `~/.config/alfred/config.ini` sets the schedule, the model and the sources.

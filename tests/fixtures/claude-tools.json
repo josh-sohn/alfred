@@ -13,6 +13,7 @@
     "mcp__claude_ai_Slack__slack_read_user_profile",
     "mcp__claude_ai_Slack__slack_search_users",
     "mcp__claude_ai_Slack__slack_search_channels",
+    "mcp__claude_ai_Slack__slack_list_user_channels",
     "mcp__claude_ai_Slack__slack_send_message",
     "mcp__claude_ai_Slack__slack_send_message_draft",
     "mcp__claude_ai_Slack__slack_schedule_message",
