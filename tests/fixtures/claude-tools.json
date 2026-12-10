@@ -5,6 +5,7 @@
     {"name": "claude.ai Slack", "status": "connected"},
     {"name": "claude.ai Gmail", "status": "connected"},
     {"name": "claude.ai Linear", "status": "connected"},
+    {"name": "claude.ai Notion", "status": "connected"},
     {"name": "claude.ai Notes", "status": "connected"}
   ],
   "tools": [
@@ -33,6 +34,13 @@
     "mcp__claude_ai_Linear__whoami",
     "mcp__claude_ai_Linear__save_issue",
     "mcp__claude_ai_Linear__save_comment",
+    "mcp__claude_ai_Notion__notion-search",
+    "mcp__claude_ai_Notion__notion-fetch",
+    "mcp__claude_ai_Notion__notion-get-comments",
+    "mcp__claude_ai_Notion__notion-get-self",
+    "mcp__claude_ai_Notion__notion-get-users",
+    "mcp__claude_ai_Notion__notion-create-comment",
+    "mcp__claude_ai_Notion__notion-update-page",
     "mcp__claude_ai_Notes__search"
   ]
 }
