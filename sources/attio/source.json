@@ -1,0 +1,16 @@
+{
+  "name": "attio",
+  "title": "Attio",
+  "interval_minutes": 240,
+  "drafts_to": "none",
+  "servers": [
+    {
+      "about": "Attio's MCP server, as the claude.ai Attio connector exposes it. Read tools only: Alfred never changes a record or a task.",
+      "match": "attio",
+      "probe": ["whoami", "list-tasks"],
+      "read": ["whoami", "list-tasks", "get-records-by-ids", "list-comments", "list-comment-replies", "search-records"],
+      "draft": [],
+      "send": []
+    }
+  ]
+}

@@ -8,6 +8,8 @@
     {"name": "claude.ai Notion", "status": "connected"},
     {"name": "claude.ai Google Drive", "status": "connected"},
     {"name": "claude.ai Google Docs", "status": "connected"},
+    {"name": "claude.ai Attio", "status": "connected"},
+    {"name": "claude.ai Claude Docs", "status": "connected"},
     {"name": "claude.ai Notes", "status": "connected"}
   ],
   "tools": [
@@ -51,6 +53,17 @@
     "mcp__claude_ai_Google_Drive__trash_file",
     "mcp__claude_ai_Google_Docs__read_doc",
     "mcp__claude_ai_Google_Docs__update_doc",
+    "mcp__claude_ai_Attio__whoami",
+    "mcp__claude_ai_Attio__list-tasks",
+    "mcp__claude_ai_Attio__get-records-by-ids",
+    "mcp__claude_ai_Attio__list-comments",
+    "mcp__claude_ai_Attio__list-comment-replies",
+    "mcp__claude_ai_Attio__search-records",
+    "mcp__claude_ai_Attio__update-task",
+    "mcp__claude_ai_Attio__create-note",
+    "mcp__claude_ai_Claude_Docs__read",
+    "mcp__claude_ai_Claude_Docs__query",
+    "mcp__claude_ai_Claude_Docs__update",
     "mcp__claude_ai_Notes__search"
   ]
 }
