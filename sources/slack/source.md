@@ -58,3 +58,16 @@ group, an answer from someone else closes it with `answered_by_other`.
 `based_on` set to the ts of the newest message you read. The person chooses later whether
 Alfred sends it or they send it themselves. You have no tool that posts, schedules or drafts in
 Slack, and you must not look for one.
+
+## Anything new?
+
+For the watcher's quick look. Search with `after` set to `since_epoch`, sorted by timestamp,
+`response_format` set to `concise`, `include_context` set to false, and `limit` 20:
+
+1. `to:me`, which also finds direct mentions in ignored channels.
+2. With `only_my_channels` set to true and no `channel_types`, so direct and group messages
+   count too: the query as in "What to look at" step 4.
+3. For each channel under "Watched channels": `in:#<name>`.
+
+Count the distinct messages newer than `since` that are not the person's own and not from a
+bot, leaving out ignored channels except for direct mentions. `newest` is the newest one's ts.

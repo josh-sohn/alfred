@@ -107,6 +107,14 @@ class Paths:
     def session_calls(self) -> Path:
         return self.session_dir / "calls.jsonl"
 
+    @property
+    def watcher_lock(self) -> Path:
+        return self.session_dir / "watcher.lock"
+
+    @property
+    def probes_file(self) -> Path:
+        return self.state_dir / "probes.json"
+
     def assert_safe(self) -> None:
         """Refuse to use any private directory that sits inside a git work tree."""
         for label, directory in (("config", self.config_dir), ("state", self.state_dir)):

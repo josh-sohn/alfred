@@ -87,7 +87,12 @@ class StartTest(unittest.TestCase):
             hooks = json.loads(option(command, "--settings"))["hooks"]
             self.assertIn("guard.py", hooks["PreToolUse"][0]["hooks"][0]["command"])
             self.assertEqual(hooks["PostToolUse"][0]["matcher"], CREATE)
-            self.assertTrue(hooks["Stop"][0]["hooks"][0]["command"].endswith("hook stop"))
+            stop, wake = hooks["Stop"][0]["hooks"]
+            self.assertTrue(stop["command"].endswith("hook stop"))
+            self.assertNotIn("asyncRewake", stop)
+            self.assertTrue(wake["command"].endswith("hook wake"))
+            self.assertTrue(wake["asyncRewake"])
+            self.assertEqual(hooks["StopFailure"][0]["hooks"], [wake])
             self.assertTrue(hooks["SessionEnd"][0]["hooks"][0]["command"].endswith("hook end"))
 
             work = paths.session_work

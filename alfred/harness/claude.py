@@ -36,6 +36,7 @@ NAME = "claude"
 READ_TOOL = "Read"
 WRITE_TOOL = "Write"
 STRUCTURED_TOOL = "StructuredOutput"
+FAST_MODEL = "haiku"  # the fast tier, for the watcher's quick looks
 GUARD = Path(__file__).resolve().parent.parent / "guard.py"
 LIST_PROMPT = "Reply with the single word ok. Do not call any tool."
 

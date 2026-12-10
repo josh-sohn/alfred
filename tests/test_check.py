@@ -404,7 +404,8 @@ class CheckTest(unittest.TestCase):
             write_json(paths.tools_cache, {"harness": "claude", "at": iso(now_utc()),
                                            "tools": fixture("claude-tools.json")["tools"]})
             signal_when(lambda: any(paths.runs_dir.glob("*-check/fake-pid")), signal.SIGHUP, times=2)
-            self.assertEqual(watch.run_watch(paths, cfg, ScriptedTerminal(), notifier=lambda t, b: None), 0)
+            self.assertEqual(watch.run_watch(paths, cfg, ScriptedTerminal(keys=["c"]),
+                                             notifier=lambda t, b: None), 0)
             pid = int(next(paths.runs_dir.glob("*-check/fake-pid")).read_text())
             self.assertTrue(process_gone(pid))
             self.assertFalse(paths.watch_lock.exists())
@@ -420,7 +421,7 @@ class CheckTest(unittest.TestCase):
             self.assertEqual(store.load_items()["items"], [])
             status = store.load_status()
             self.assertEqual(status["consecutive_failures"], 1)
-            self.assertTrue(status["retry_at"])
+            self.assertFalse(status["last_result"]["ok"])
 
     def test_dry_run_writes_no_drafts_and_saves_nothing(self):
         with TempHome() as home:
@@ -447,7 +448,7 @@ class CheckTest(unittest.TestCase):
             self.assertIn("not found", report.error)
             status = Store(paths).load_status()
             self.assertEqual(status["consecutive_failures"], 1)
-            self.assertTrue(status["last_attempt_at"])
+            self.assertIn("not found", status["last_error"])
 
     def test_one_check_at_a_time(self):
         with TempHome() as home:

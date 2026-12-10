@@ -1,11 +1,13 @@
 {
   "name": "slack",
   "title": "Slack",
+  "interval_minutes": 15,
   "drafts_to": "ask-then-send",
   "servers": [
     {
       "about": "Slack's official MCP server. The claude.ai Slack connector is this server.",
       "match": "slack",
+      "probe": ["slack_search_public_and_private"],
       "read": [
         "slack_search_public_and_private",
         "slack_read_thread",

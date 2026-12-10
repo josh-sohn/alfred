@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import textwrap
-from datetime import datetime
 
 from alfred import merge
 from alfred.state import parse_iso
@@ -46,7 +45,7 @@ def local_hhmm(stamp) -> str:
     return moment.astimezone().strftime("%H:%M") if moment else "--:--"
 
 
-def header(doc, status, next_check, checking) -> str:
+def header(doc, status, watching, checking) -> str:
     count = len(merge.visible(doc))
     parts = ["Alfred", "%d %s you" % (count, "needs" if count == 1 else "need")]
     last = status.get("last_result") or {}
@@ -55,9 +54,8 @@ def header(doc, status, next_check, checking) -> str:
     elif last:
         state = "ok" if last.get("ok") else "failed"
         parts.append("last check %s %s" % (local_hhmm(last.get("at")), state))
-    if next_check is not None:
-        same_day = next_check.date() == datetime.now().date()
-        parts.append("next %s" % next_check.strftime("%H:%M" if same_day else "%a %H:%M"))
+    if watching is not None:
+        parts.append("watching" if watching else "not watching: alfred start")
     return "  |  ".join(parts)
 
 
@@ -103,8 +101,8 @@ def mail_draft(item) -> str:
 KEYS = "r:review o:open d:done x:dismiss f:redraft c:check p:prefs q:quit"
 
 
-def render_list(doc, status, now, width=100, next_check=None, checking=None, message="") -> str:
-    lines = [header(doc, status, next_check, checking), ""]
+def render_list(doc, status, now, width=100, watching=None, checking=None, message="") -> str:
+    lines = [header(doc, status, watching, checking), ""]
     items = merge.visible(doc)
     if not items:
         lines.append("Nothing needs you right now.")

@@ -28,7 +28,8 @@ from alfred import check
 from alfred import harness as harness_mod
 from alfred.harness import ToolCall
 from alfred.paths import REPO_DIR
-from alfred.state import Busy, DirLock, Store, append_jsonl, iso, now_utc, parse_iso, read_json, write_json
+from alfred.state import (Busy, DirLock, Store, append_jsonl, iso, now_utc, parse_iso, pid_alive,
+                          read_json, write_json)
 
 START_PROMPT = ("Alfred: the session started at %s. Do what \"When the session starts\" in your "
                 "instructions says.")
@@ -53,6 +54,12 @@ def update_state(paths, change) -> dict:
         change(state)
         write_json(paths.session_file, state)
         return state
+
+
+def is_open(paths) -> bool:
+    """Is a session open now? Its agent CLI runs under the pid `alfred start` handed it."""
+    state = load_state(paths)
+    return bool(state.get("pid")) and not state.get("ended_at") and pid_alive(state["pid"])
 
 
 def ours(paths, event) -> bool:
@@ -149,8 +156,11 @@ def plan_start(paths, cfg, out=print):
     rules_path = paths.session_dir / "guard-rules.json"
     rules = guard_rules(adapter, paths, resolved)
     write_json(rules_path, rules)
+    from alfred.watcher import HOOK_TIMEOUT_SECONDS
+
     settings = adapter.session_settings(rules_path, {
         "stop": (hook_command("stop"), STOP_TIMEOUT_SECONDS),
+        "wake": (hook_command("wake"), HOOK_TIMEOUT_SECONDS),
         "record": (hook_command("record"), recorded_tools(resolved)),
         "end": hook_command("end"),
     })
@@ -294,4 +304,11 @@ def on_end(paths, cfg, event):
     return 0, ""
 
 
-HOOKS = {"stop": on_stop, "record": on_record, "end": on_end}
+def on_wake(paths, cfg, event):
+    """In the background after each turn: watch the sources and wake the session on news."""
+    from alfred.watcher import watch
+
+    return watch(paths, cfg, event)
+
+
+HOOKS = {"stop": on_stop, "record": on_record, "end": on_end, "wake": on_wake}

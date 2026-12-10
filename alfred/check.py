@@ -12,7 +12,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from alfred import harness as harness_mod
-from alfred import merge, remind, schedule
+from alfred import merge, remind
 from alfred import sources as sources_mod
 from alfred.jsonschema import load_schema, validate
 from alfred.paths import REPO_DIR
@@ -269,7 +269,6 @@ def record_failure(store, error):
     status["consecutive_failures"] = int(status.get("consecutive_failures") or 0) + 1
     status["last_error"] = error[:300]
     status["last_result"] = {"ok": False, "at": iso(now_utc())}
-    status["retry_at"] = iso(schedule.retry_time(now_utc())) if status["consecutive_failures"] == 1 else None
     store.save_status(status)
     store.event("check_failed", error=error[:300])
 
@@ -283,20 +282,11 @@ def run_check(paths, cfg, dry_run=False, cancel=None) -> CheckReport:
     if problem:
         report.error = problem
         if not dry_run:
-            status = store.load_status()
-            status["last_attempt_at"] = iso(now_utc())
-            store.save_status(status)
             record_failure(store, problem)
         return report
     lock = DirLock(paths.check_lock, stale_after=cfg.timeout_minutes * 60 + 300)
     with lock.acquire():
         started = now_utc()
-        started_iso = iso(started)
-        if not dry_run:
-            status = store.load_status()
-            status["last_attempt_at"] = started_iso
-            status["retry_at"] = None
-            store.save_status(status)
         run_dir = new_run_dir(paths, "dry-run" if dry_run else "check")
         report.run_dir = run_dir
         try:

@@ -7,7 +7,9 @@ send (only a send session after the person's yes), send_read (a send session may
 redraft_read and redraft_write (only the two sessions of a fresh draft the person asked for:
 the first reads, the second makes one write that Alfred's code chose). The redraft roles are
 optional: a connection without those tools still checks and sends, and only a fresh draft is
-refused. A check never gets a tool from any role but read and draft.
+refused. A check never gets a tool from any role but read and draft. probe names the read tools
+the watcher's quick "anything new?" look may call; each must also be a read tool.
+"interval_minutes" is how often the watcher looks, unless config.ini says otherwise.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from alfred.paths import REPO_DIR
 
 ROLES = ("read", "draft", "send", "send_read")
 OPTIONAL_ROLES = ("redraft_read", "redraft_write")
+DEFAULT_INTERVAL_MINUTES = 60
 
 
 class SourceError(Exception):
@@ -34,11 +37,15 @@ class Source:
         self.name = spec["name"]
         self.title = spec.get("title", self.name)
         self.drafts_to = spec.get("drafts_to", "none")
+        self.interval_minutes = int(spec.get("interval_minutes") or DEFAULT_INTERVAL_MINUTES)
         self.servers = spec.get("servers") or []
         if self.name != directory.name:
             raise SourceError("%s: name %r must match its folder" % (directory, self.name))
         if not self.servers:
             raise SourceError("%s: no servers listed" % directory)
+        for server in self.servers:
+            if not set(server.get("probe", [])) <= set(server.get("read", [])):
+                raise SourceError("%s: every probe tool must also be a read tool" % directory)
 
     @property
     def instructions(self) -> Path:

@@ -144,6 +144,19 @@ class DoctorTest(unittest.TestCase):
             run_dir = [d for d in paths.runs_dir.iterdir() if d.name.endswith("-doctor")][0]
             self.assertEqual(stat.S_IMODE(run_dir.stat().st_mode), 0o700)
 
+    def test_doctor_names_a_setting_that_is_no_longer_used(self):
+        with TempHome() as home:
+            paths = home.paths()
+            paths.ensure()
+            paths.config_file.write_text("[schedule]\ntimes = 08:30, 11:30\n")
+            lines = []
+            code = run_doctor(paths, config_mod.load(paths.config_file), out=lines.append)
+            self.assertEqual(code, 0, "\n".join(lines))
+            todo = [line for line in lines if line.startswith("todo")]
+            self.assertEqual(len(todo), 1)
+            self.assertIn("[schedule] times", todo[0])
+            self.assertIn("interval_minutes", todo[0])
+
     def test_doctor_without_config(self):
         with TempHome() as home:
             out = io.StringIO()

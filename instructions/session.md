@@ -36,9 +36,12 @@ in a few lines what needs them, most urgent first.
 
 ## When Alfred wakes you
 
-A message that starts with "Alfred watcher:" names the sources with something new. Read only
-those sources, since their `since`, and re-check the open items from them. Write the result,
-then tell the person in a few lines what is new. If nothing needs them, say so in one line.
+Between your turns, a watcher asks each source "anything new?" at its own interval. A message
+that starts with "Alfred watcher: new in" names the sources with something new. Read only those
+sources, since their `since`, and re-check the open items from them. Write the result, then tell
+the person in a few lines what is new. If nothing needs them, say so in one line.
+
+"Alfred watcher: nothing new" only keeps the watcher going. Reply with only: ok
 
 ## Writing the result
 

@@ -30,6 +30,10 @@ class Report:
             self.failed += 1
         self.out("%-5s %-8s %s" % ("ok" if ok else "FAIL", label, detail))
 
+    def todo(self, label, detail):
+        """Something to change that does not stop Alfred working."""
+        self.out("%-5s %-8s %s" % ("todo", label, detail))
+
 
 def save_tools(paths, harness_name, outcome) -> None:
     write_json(paths.tools_cache, {
@@ -86,6 +90,8 @@ def run_doctor(paths, cfg, probe=False, out=print, source_checks=None) -> int:
         report.line(False, "config", "%s is missing; run `alfred init`" % short(paths.config_file))
         return 1
     report.line(True, "config", short(paths.config_file))
+    for obsolete in cfg.obsolete:
+        report.todo("config", "%s; delete that line" % obsolete)
     try:
         adapter = harness_mod.get(cfg.harness)
     except harness_mod.HarnessError as exc:

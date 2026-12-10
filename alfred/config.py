@@ -9,6 +9,12 @@ from alfred.harness import HARNESSES
 
 DAY_NAMES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 DEFAULT_SOURCES = ("slack", "gmail")
+DEFAULT_HOURS = "08:00-18:00"
+# The shortest interval between two "anything new?" looks at one source.
+MIN_INTERVAL_MINUTES = 5
+# Keys an earlier version read, and what replaced each; `alfred doctor` names them.
+OBSOLETE = {("schedule", "times"): "the watcher now looks at each source every interval_minutes "
+                                   "(under [source.<name>]), within days and hours under [schedule]"}
 # Reminders, at check times only: an item still waiting is reminded this many days after the
 # person first saw it, then after each next gap, and the last gap repeats.
 REMIND_AFTER_DAYS = (1, 2, 4, 7)
@@ -21,21 +27,26 @@ class ConfigError(Exception):
     pass
 
 
-def _parse_times(text):
-    times = []
-    for part in text.replace(";", ",").split(","):
-        part = part.strip()
-        if not part:
-            continue
-        try:
-            hour_text, minute_text = part.split(":")
-            hour, minute = int(hour_text), int(minute_text)
-        except ValueError:
-            raise ConfigError("schedule time %r is not HH:MM" % part)
-        if not (0 <= hour < 24 and 0 <= minute < 60):
-            raise ConfigError("schedule time %r is out of range" % part)
-        times.append((hour, minute))
-    return sorted(set(times))
+def _minute_of_day(text):
+    try:
+        hour_text, minute_text = text.strip().split(":")
+        hour, minute = int(hour_text), int(minute_text)
+    except ValueError:
+        raise ConfigError("hours %r is not HH:MM-HH:MM" % text.strip())
+    if not (0 <= hour <= 24 and 0 <= minute < 60) or (hour == 24 and minute):
+        raise ConfigError("hours %r is out of range" % text.strip())
+    return hour * 60 + minute
+
+
+def _parse_hours(text):
+    """"08:00-18:00" -> (480, 1080): the working hours as minutes of the day, end excluded."""
+    parts = text.split("-")
+    if len(parts) != 2:
+        raise ConfigError("hours %r is not HH:MM-HH:MM" % text)
+    start, end = _minute_of_day(parts[0]), _minute_of_day(parts[1])
+    if start >= end:
+        raise ConfigError("hours %r must end after they start" % text)
+    return start, end
 
 
 def _parse_gaps(text):
@@ -65,16 +76,18 @@ def _parse_days(text):
 
 
 class SourceConfig:
-    def __init__(self, name, enabled, tools):
+    def __init__(self, name, enabled, tools, interval_minutes=None):
         self.name = name
         self.enabled = enabled
         self.tools = tools  # bare tool name -> the harness's name for it, when he pins one
+        self.interval_minutes = interval_minutes  # None: the source's own default
 
 
 class Config:
     def __init__(self, parser: configparser.ConfigParser):
         main = parser["alfred"] if parser.has_section("alfred") else {}
         schedule = parser["schedule"] if parser.has_section("schedule") else {}
+        watch = parser["watch"] if parser.has_section("watch") else {}
         notify = parser["notify"] if parser.has_section("notify") else {}
         self.harness = (main.get("harness") or "claude").strip()
         if self.harness not in HARNESSES:
@@ -82,8 +95,9 @@ class Config:
                               % (self.harness, ", ".join(HARNESSES)))
         self.model = (main.get("model") or "").strip() or None
         self.timeout_minutes = _int(main, "check_timeout_minutes", 20)
-        self.times = _parse_times(schedule.get("times") or "08:30, 11:30, 14:30, 17:30")
         self.days = _parse_days(schedule.get("days") or "mon, tue, wed, thu, fri")
+        self.hours = _parse_hours(schedule.get("hours") or DEFAULT_HOURS)
+        self.watch_model = (watch.get("model") or "").strip() or None
         self.first_lookback_days = _int(schedule, "first_lookback_days", 3)
         self.max_lookback_days = _int(schedule, "max_lookback_days", 7)
         self.remind_after_days = _parse_gaps(schedule.get("remind_after_days"))
@@ -101,10 +115,16 @@ class Config:
             for key, value in body.items():
                 if key.startswith("tool."):
                     tools[key[len("tool."):]] = value.strip()
-            self.sources[name] = SourceConfig(name, _bool(body.get("enabled"), True), tools)
+            interval = _int(body, "interval_minutes", None)
+            if interval is not None and interval < MIN_INTERVAL_MINUTES:
+                raise ConfigError("[%s] interval_minutes must be %d or more"
+                                  % (section, MIN_INTERVAL_MINUTES))
+            self.sources[name] = SourceConfig(name, _bool(body.get("enabled"), True), tools, interval)
         if not self.sources:
             for name in DEFAULT_SOURCES:
                 self.sources[name] = SourceConfig(name, True, {})
+        self.obsolete = ["[%s] %s: %s" % (section, key, why) for (section, key), why in OBSOLETE.items()
+                         if parser.has_option(section, key)]
 
     def enabled_sources(self):
         return [name for name, source in sorted(self.sources.items()) if source.enabled]
