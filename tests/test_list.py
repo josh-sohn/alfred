@@ -1,5 +1,6 @@
 """The list: merging check results, the person's actions, rendering, notifications."""
 
+import re
 import unittest
 from datetime import datetime, timedelta, timezone
 
@@ -151,7 +152,7 @@ class SourcesTest(unittest.TestCase):
     def test_bundled_sources_resolve_against_claude_names(self):
         tools = fixture("claude-tools.json")["tools"]
         loaded = sources.load_all()
-        self.assertEqual(set(loaded), {"slack", "gmail"})
+        self.assertTrue({"slack", "gmail"} <= set(loaded))
         slack, problems = sources.resolve(loaded["slack"], tools, claude)
         self.assertEqual(problems, [])
         self.assertEqual(slack.tools("send"), ["mcp__claude_ai_Slack__slack_send_message"])
@@ -160,6 +161,23 @@ class SourcesTest(unittest.TestCase):
         self.assertEqual(problems, [])
         rules = gmail.guard_rules("draft")
         self.assertEqual(rules["mcp__claude_ai_Gmail__create_draft"]["nonempty"], ["replyToMessageId"])
+
+    def test_only_gmail_drafts_only_slack_sends_and_every_other_source_only_reads(self):
+        tools = fixture("claude-tools.json")["tools"]
+        writes = re.compile(r"save|create|update|delete|send|upsert|merge|add|trash|share|resolve")
+        for name, source in sources.load_all().items():
+            with self.subTest(source=name):
+                found, problems = sources.resolve(source, tools, claude)
+                self.assertEqual(problems, [])
+                self.assertTrue(found.tools("probe"))
+                self.assertLessEqual(set(found.tools("probe")), set(found.tools("read")))
+                for tool in found.tools("read"):
+                    self.assertIsNone(writes.search(tool.split("__")[-1]), tool)
+                if name in ("slack", "gmail"):
+                    continue
+                for role in ("draft", "send", "send_read", "redraft_read", "redraft_write"):
+                    self.assertEqual(found.server.get(role, []), [], role)
+                self.assertEqual(source.drafts_to, "none")
 
     def test_ambiguous_missing_and_pinned(self):
         tools = fixture("claude-tools.json")["tools"] + ["mcp__other_slack__slack_read_thread"]

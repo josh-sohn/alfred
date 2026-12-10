@@ -1,9 +1,10 @@
 {
   "synthetic": true,
-  "comment": "Tool names as a Claude Code session with the claude.ai Slack and Gmail connectors shows them, plus one unrelated connection. No account data.",
+  "comment": "Tool names as a Claude Code session with claude.ai connectors shows them, including some tools no source may use, plus one unrelated connection. No account data.",
   "servers": [
     {"name": "claude.ai Slack", "status": "connected"},
     {"name": "claude.ai Gmail", "status": "connected"},
+    {"name": "claude.ai Linear", "status": "connected"},
     {"name": "claude.ai Notes", "status": "connected"}
   ],
   "tools": [
@@ -25,6 +26,13 @@
     "mcp__claude_ai_Gmail__update_draft",
     "mcp__claude_ai_Gmail__delete_draft",
     "mcp__claude_ai_Gmail__send_message",
+    "mcp__claude_ai_Linear__get_notifications",
+    "mcp__claude_ai_Linear__list_issues",
+    "mcp__claude_ai_Linear__get_issue",
+    "mcp__claude_ai_Linear__list_comments",
+    "mcp__claude_ai_Linear__whoami",
+    "mcp__claude_ai_Linear__save_issue",
+    "mcp__claude_ai_Linear__save_comment",
     "mcp__claude_ai_Notes__search"
   ]
 }

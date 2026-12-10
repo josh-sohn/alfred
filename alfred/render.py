@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
+import functools
 import textwrap
 
-from alfred import merge
+from alfred import merge, sources
 from alfred.state import parse_iso
 from alfred.text import clean, clean_block
 
-SOURCE_LABEL = {"slack": "Slack", "gmail": "Gmail"}
+
+@functools.lru_cache(maxsize=1)
+def _titles():
+    return {name: source.title for name, source in sources.load_all().items()}
+
+
+def source_label(name) -> str:
+    """A source's short name, as its source.json titles it."""
+    return _titles().get(name) or clean(name or "other", 12)
 
 
 def age(stamp, now) -> str:
@@ -75,7 +84,7 @@ def _middle(title, where, waited, room) -> str:
 
 
 def row(item, now, width) -> str:
-    label = SOURCE_LABEL.get(item.get("source"), clean(item.get("source"), 6))
+    label = source_label(item.get("source"))
     waited = age(item.get("asked_at") or item.get("first_seen_at"), now)
     if merge.reminded(item):
         waited = ", ".join(p for p in (waited, "reminded %dx" % merge.reminded(item)) if p)
@@ -134,7 +143,7 @@ def destination(item) -> str:
 
 def render_detail(item, width=100) -> str:
     draft = item.get("draft") or {}
-    label = SOURCE_LABEL.get(item.get("source"), clean(item.get("source")))
+    label = source_label(item.get("source"))
     lines = [
         "%s  %s  %s" % (item["id"], label, clean(item.get("title"), width - 20)),
         "From:  %s" % clean(item.get("from"), width - 7),
@@ -162,7 +171,7 @@ def render_dry_run(items, closes, width=100) -> str:
         return "Nothing would be added or closed."
     lines = []
     for item in items:
-        label = SOURCE_LABEL.get(item.get("source"), clean(item.get("source")))
+        label = source_label(item.get("source"))
         lines.append("would add  %-6s %-7s %-5s %s" % (label, item.get("kind"), item.get("urgency"),
                                                      clean(item.get("title"), width - 32)))
         draft = item.get("draft") or {}
