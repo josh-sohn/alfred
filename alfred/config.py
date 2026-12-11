@@ -16,8 +16,8 @@ MIN_INTERVAL_MINUTES = 5
 # Keys an earlier version read, and what replaced each; `alfred doctor` names them.
 OBSOLETE = {("schedule", "times"): "the watcher now looks at each source every interval_minutes "
                                    "(under [source.<name>]), within days and hours under [schedule]"}
-# Reminders, at check times only: an item still waiting is reminded this many days after the
-# person first saw it, then after each next gap, and the last gap repeats.
+# Reminders, only when Alfred reads the sources: an item still waiting is reminded this many
+# days after the person first saw it, then after each next gap, and the last gap repeats.
 REMIND_AFTER_DAYS = (1, 2, 4, 7)
 # After the person chooses to send a reply themselves, how long before Alfred reminds them that
 # their reply has not shown up; after that, the gaps above.

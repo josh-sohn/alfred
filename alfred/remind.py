@@ -1,10 +1,10 @@
 """Reminders: what Alfred remembers asking the person, and when to remind them again.
 
-Reminders happen only at a check, never between checks, and only for items whose source that
-check read without trouble, so a reminder never says "no reply yet" about something it could not
-look at. Each item is reminded at most once per check. The next reminder counts from the last
-time the person was told about the item, so after a long break an item is reminded once, at its
-current step, never once per missed step.
+Reminders happen only when Alfred reads the sources (a check, or a session turn), never in
+between, and only for items whose source that read covered without trouble, so a reminder never
+says "no reply yet" about something it could not look at. Each item is reminded at most once per
+read. The next reminder counts from the last time the person was told about the item, so after a
+long break an item is reminded once, at its current step, never once per missed step.
 """
 
 from __future__ import annotations
