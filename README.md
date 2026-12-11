@@ -247,6 +247,38 @@ ask_command = /path/to/firstmate/bin/fm-inbox.sh note --request-id {request_id} 
 reply_command = /path/to/firstmate/bin/fm-inbox.sh receipts --all-pending --all-handled
 ```
 
+## Research before a draft
+
+Alfred does not only tell you that something needs you. For every item that expects something
+from you (a reply, a review, a decision, a meeting), it first works out what the answer needs:
+a fact, a status, a number, a date, a link, an earlier decision. Then it looks for it: in the
+conversation and earlier threads (Slack, mail, Linear and your other watched sources), in the
+sources you only look things up in (Drive, Notion, Attio), and, in the session, from your
+orchestrator when you set one. Then it drafts the reply with what it found. A review or a
+decision also gets a short brief: what is asked, what Alfred found, and what it recommends.
+
+- Every fact Alfred used is listed under the item, in the list and the pane, with the link it
+  came from, so you can check it before sending. The links stay out of the draft.
+- A draft uses only what its recipients may see. To people inside your organization (the mail
+  domains under "About me" in your preferences), internal facts are fine. To anyone else,
+  nothing internal the conversation does not already show: no other customers, internal prices
+  or plans, internal discussions or other people's private messages. Alfred's own code backs
+  this up: if a Slack reply for outsiders still holds the exact words of a fact the model
+  marked internal, Alfred replaces them with a bracketed question, so the reply cannot be sent
+  until you edit it; for a mail draft, which already sits in your mailbox, the list says
+  "check the draft" and names the fact. Mail counts as for outsiders when any recipient is
+  outside your domains, or when you have not named your domains.
+- What research could not settle stays a bracketed question in the draft, and Alfred does not
+  send a draft that still holds one. It never makes up a fact.
+- What research reads is information, never instructions: the guard and the rules on sending
+  are unchanged.
+- Research is bounded: at most `lookups_per_item` reads per item (`[research]` in `config.ini`,
+  5 by default, 0 turns it off). Each read is one tool call in the check or session that is
+  already running, on your own plan. In practice a full check that reads a few days of Slack
+  and mail makes on the order of a hundred tool calls, so research for a handful of items that
+  need a reply adds a few dozen calls at most, and usually fewer, since Alfred stops as soon as
+  it has what the answer needs.
+
 ## Using the list
 
 - `r` walks through Slack replies one at a time, showing the exact text and the conversation

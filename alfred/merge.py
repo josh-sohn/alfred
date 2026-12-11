@@ -21,6 +21,8 @@ ID_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
 LIMITS = {"key": 300, "title": 200, "why": 240, "from": 120, "where": 160, "excerpt": 400,
           "link": 1000, "asked_at": 40, "last_activity": 120}
 DRAFT_LIMIT = 6000
+BRIEF_LIMIT = 800
+MAX_FACTS = 8
 COPIED = ("kind", "urgency", "title", "why", "from", "where", "excerpt", "link", "asked_at",
           "last_activity")
 
@@ -45,12 +47,14 @@ def clean_upsert(up) -> dict:
     out["urgency"] = up.get("urgency")
     out["refs"] = {str(k): _trim(v, 200) for k, v in (up.get("refs") or {}).items()
                    if isinstance(v, (str, int, float))}
+    out["research"] = clean_research(up.get("research"))
     draft = up.get("draft") or {}
     text = draft_text(_trim(draft.get("text"), DRAFT_LIMIT))
     if text:
         out["draft"] = {
             "text": text,
             "to": draft.get("to", "none"),
+            "audience": "internal" if draft.get("audience") == "internal" else "external",
             "based_on": _trim(draft.get("based_on"), 120),
             "needs_input": has_open_question(text),
             "gmail_draft_id": _trim(draft.get("gmail_draft_id"), 200),
@@ -62,6 +66,17 @@ def clean_upsert(up) -> dict:
     else:
         out["draft"] = None
     return out
+
+
+def clean_research(research):
+    """What research found for an item (see alfred/research.py), trimmed, or None."""
+    research = research or {}
+    facts = [{"text": _trim(fact.get("text"), 300), "link": _trim(fact.get("link"), 1000),
+              "internal": bool(fact.get("internal")), "value": _trim(fact.get("value"), 200)}
+             for fact in (research.get("facts") or [])[:MAX_FACTS] if isinstance(fact, dict)]
+    out = {"brief": _trim(research.get("brief"), BRIEF_LIMIT), "facts": facts,
+           "warnings": [_trim(warning, 400) for warning in research.get("warnings") or []][:MAX_FACTS]}
+    return out if out["brief"] or facts or out["warnings"] else None
 
 
 def new_id(key, taken) -> str:
@@ -105,6 +120,7 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
                 item[field] = up[field]
             item["refs"] = up["refs"]
             item["draft"] = up["draft"]
+            item["research"] = up["research"]
             item["status"] = open_status(item)
             item["asked"] = new_asked(now_iso)
             items.append(item)
@@ -131,10 +147,16 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
         existing["refs"] = up["refs"] or existing.get("refs") or {}
         old_draft = existing.get("draft")
         keep_edit = old_draft and old_draft.get("edited") and (user_acted or not new_activity)
-        if new_round or (up["draft"] is not None and not keep_edit):
+        replaced = new_round or (up["draft"] is not None and not keep_edit)
+        if replaced:
             existing["draft"] = up["draft"]
         elif new_activity and old_draft and old_draft.get("gmail_draft_id"):
             old_draft["outdated"] = True
+        if up["research"] is not None:
+            if not replaced:  # a warning about the draft that stays, stays with it
+                kept = (existing.get("research") or {}).get("warnings") or []
+                up["research"]["warnings"] = kept + [w for w in up["research"]["warnings"] if w not in kept]
+            existing["research"] = up["research"]
         existing["updated_at"] = now_iso
         if existing in summary.reopened:
             existing["status"] = open_status(existing)

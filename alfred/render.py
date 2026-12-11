@@ -36,6 +36,8 @@ def note(item) -> str:
     draft = item.get("draft") or {}
     if merge.maybe_sent(item):
         return "may have been sent"
+    if (item.get("research") or {}).get("warnings"):
+        return "check the draft"
     if item.get("status") == "awaiting_choice":
         return "needs your choice"
     if item.get("status") == "waiting_on_you":
@@ -93,8 +95,21 @@ def row(item, now, width) -> str:
     middle = _middle(clean(item.get("title")), clean(item.get("where"), 30), waited, room)
     line = ("%s%-*s  %s" % (left, room, middle[:room], note(item))).rstrip()
     indent = " " * len(left)
-    return "\n".join([line] + [indent + part for part in
-                                textwrap.wrap(clean(mail_draft(item)), max(20, width - len(left)))])
+    room = max(20, width - len(left))
+    return "\n".join([line] + [indent + part for part in textwrap.wrap(clean(mail_draft(item)), room)]
+                     + [indent + clean(part, room) for part in research_lines(item)])
+
+
+def research_lines(item) -> list:
+    """What research found for the item, for the person to check before sending: the brief, each
+    fact with the link it came from, and any warning about the draft. One line each, uncut."""
+    research = item.get("research") or {}
+    lines = ["Brief: %s" % research["brief"]] if research.get("brief") else []
+    for fact in research.get("facts") or []:
+        lines.append("- %s%s%s" % (fact.get("text"), " (internal)" if fact.get("internal") else "",
+                                   " %s" % fact["link"] if fact.get("link") else ""))
+    lines += ["Check: %s" % warning for warning in research.get("warnings") or []]
+    return lines
 
 
 def mail_draft(item) -> str:
@@ -156,6 +171,12 @@ def render_detail(item, width=100) -> str:
         lines += textwrap.wrap('"%s"' % excerpt, width) + [""]
     if merge.maybe_sent(item):
         lines += ["This reply may have been sent, check first.", ""]
+    found = research_lines(item)
+    if found:
+        lines += ["What Alfred found:"]
+        for part in found:
+            lines += textwrap.wrap(clean(part), width - 2, initial_indent="  ", subsequent_indent="    ")
+        lines.append("")
     if draft.get("text"):
         lines.append("Draft, %s%s:" % (destination(item),
                                        ", needs your input" if draft.get("needs_input") else ""))

@@ -12,7 +12,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from alfred import harness as harness_mod
-from alfred import merge, remind
+from alfred import merge, remind, research
 from alfred import sources as sources_mod
 from alfred.jsonschema import load_schema, validate
 from alfred.paths import REPO_DIR
@@ -160,6 +160,7 @@ def write_context(paths, cfg, resolved, lookups, store, now, dry_run, run_dir, e
     instructions = REPO_DIR / "instructions"
     _private_write(run_dir / "TRIAGE.md", (instructions / "triage.md").read_text(encoding="utf-8"))
     _private_write(run_dir / "DRAFTING.md", (instructions / "drafting.md").read_text(encoding="utf-8"))
+    _private_write(run_dir / "RESEARCH.md", (instructions / "research.md").read_text(encoding="utf-8"))
     prefs = paths.preferences_file.read_text(encoding="utf-8") if paths.preferences_file.exists() \
         else "The person has not written any preferences yet."
     _private_write(run_dir / "PREFERENCES.md", prefs)
@@ -187,7 +188,7 @@ def write_context(paths, cfg, resolved, lookups, store, now, dry_run, run_dir, e
     context = {
         "now": iso(now), "local_time": local.strftime("%Y-%m-%d %H:%M %Z"),
         "dry_run": dry_run, "sources": context_sources, "lookups": context_lookups,
-        "result_schema": "alfred.result.v1",
+        "lookups_per_item": cfg.lookups_per_item, "result_schema": "alfred.result.v1",
     }
     context.update(extra or {})
     write_json(run_dir / "context.json", context)
@@ -418,9 +419,13 @@ def apply_checked(store, cfg, resolved, result, started, writes, report, event="
     now = now_utc()
     now_iso = iso(now)
     read_ok = {entry["name"] for entry in result["sources"] if entry.get("ok")} & set(resolved)
+    held_back = []
+    org = research.org_domains(store.paths.preferences_file.read_text(encoding="utf-8")
+                               if store.paths.preferences_file.exists() else "")
 
     def apply(doc):
         keep_own_drafts(doc, result, writes)
+        held_back.append(research.hold_back(result["upsert"], org))
         summary = merge.apply_result(doc, result, iso(started), now_iso)
         for item in summary.new:
             item["asked"]["last_told_at"] = now_iso
@@ -438,7 +443,7 @@ def apply_checked(store, cfg, resolved, result, started, writes, report, event="
     store.save_status(status)
     store.event(event, new=len(report.summary.new), updated=len(report.summary.updated),
                 reopened=len(report.summary.reopened), closed=len(report.summary.closed),
-                reminded=len(report.reminded), **fields)
+                reminded=len(report.reminded), held_back=held_back[-1], **fields)
     report.ok = True
     return unshown
 

@@ -23,6 +23,8 @@ MIN_INTERVAL_MINUTES = 5
 # Keys an earlier version read, and what replaced each; `alfred doctor` names them.
 OBSOLETE = {("schedule", "times"): "the watcher now looks at each source every interval_minutes "
                                    "(under [source.<name>]), within days and hours under [schedule]"}
+# How many reads a model may make to research one item before drafting its reply.
+LOOKUPS_PER_ITEM = 5
 # Reminders, only when Alfred reads the sources: an item still waiting is reminded this many
 # days after the person first saw it, then after each next gap, and the last gap repeats.
 REMIND_AFTER_DAYS = (1, 2, 4, 7)
@@ -148,6 +150,10 @@ class Config:
         self.ask_command = _command(orchestrator, "ask_command")
         self.reply_command = _command(orchestrator, "reply_command")
         self.ask_include_text = _bool(orchestrator.get("include_text"), False)
+        research = parser["research"] if parser.has_section("research") else {}
+        self.lookups_per_item = _int(research, "lookups_per_item", LOOKUPS_PER_ITEM)
+        if self.lookups_per_item < 0:
+            raise ConfigError("lookups_per_item must be 0 or more")
         self.setup_done = _bool((parser["setup"] if parser.has_section("setup") else {}).get("done"), False)
         self.sources = {}
         self.listed = set()  # the sources config.ini has a section for

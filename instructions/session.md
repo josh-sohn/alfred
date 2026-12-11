@@ -11,9 +11,9 @@ You work in a private folder that Alfred refreshes after each of your turns.
 
 - `CHECK.md` describes one unattended check. Its "Rules that never bend" and "The result" hold
   for you too; where it says "the check", read "this turn".
-- `context.json`, `TRIAGE.md`, `DRAFTING.md`, `STYLE.md`, `PREFERENCES.md`, `source-<name>.md`,
-  `lookup-<name>.md`, `open-items.json`, `drafts.json` and `seen.json` are as `CHECK.md`
-  describes them.
+- `context.json`, `TRIAGE.md`, `RESEARCH.md`, `DRAFTING.md`, `STYLE.md`, `PREFERENCES.md`,
+  `source-<name>.md`, `lookup-<name>.md`, `open-items.json`, `drafts.json` and `seen.json` are
+  as `CHECK.md` describes them.
   `context.json` gives each source's `since`: the time from which its activity is new to you.
 - `setup.json`: Alfred's setup as it stands, and what is missing from it.
 - `out/` is the only place you can write.

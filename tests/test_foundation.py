@@ -61,6 +61,7 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual((cfg.sources["slack"].interval_minutes, cfg.sources["gmail"].interval_minutes),
                          (15, 60))
         self.assertFalse(cfg.notify_titles)
+        self.assertEqual(cfg.lookups_per_item, 5)
         self.assertEqual(cfg.obsolete, [])
 
     def test_pins_and_errors(self):
@@ -135,6 +136,7 @@ class ConfigTest(unittest.TestCase):
             ("[alfred]\ncheck_timeout_minutes = soon\n", "check_timeout_minutes", "soon"),
             ("[schedule]\nfirst_lookback_days = three\n", "first_lookback_days", "three"),
             ("[schedule]\nmax_lookback_days = 1.5\n", "max_lookback_days", "1.5"),
+            ("[research]\nlookups_per_item = many\n", "lookups_per_item", "many"),
             ("[alfred]\nharness = other\n", "harness", "other"),
         ]
         for text, key, value in cases:

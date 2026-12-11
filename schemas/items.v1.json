@@ -39,11 +39,31 @@
           "closed_at": {"type": ["string", "null"]},
           "close_reason": {"type": ["string", "null"]},
           "refs": {"type": "object"},
+          "research": {
+            "type": ["object", "null"],
+            "properties": {
+              "brief": {"type": "string"},
+              "facts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "text": {"type": "string"},
+                    "link": {"type": "string"},
+                    "internal": {"type": "boolean"},
+                    "value": {"type": "string"}
+                  }
+                }
+              },
+              "warnings": {"type": "array", "items": {"type": "string"}}
+            }
+          },
           "draft": {
             "type": ["object", "null"],
             "properties": {
               "text": {"type": "string"},
               "to": {"type": "string", "enum": ["slack", "gmail", "none"]},
+              "audience": {"type": "string", "enum": ["internal", "external"]},
               "based_on": {"type": "string"},
               "needs_input": {"type": "boolean"},
               "gmail_draft_id": {"type": "string"},

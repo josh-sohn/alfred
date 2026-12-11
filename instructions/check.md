@@ -13,6 +13,7 @@ the tools you were given.
 - `source-<name>.md`: how to read each source. Follow it.
 - `lookup-<name>.md`: how to look something up in each source under `lookups`.
 - `TRIAGE.md`: what needs the person, and how urgent it is.
+- `RESEARCH.md`: how to find what a reply needs before drafting it.
 - `DRAFTING.md`: how to write a draft.
 - `STYLE.md`: the person's own style guides. Apply them last, after `DRAFTING.md`.
 - `PREFERENCES.md`: the person's own rules. Where they disagree with `TRIAGE.md`, they win.
@@ -46,7 +47,7 @@ the tools you were given.
 
 ## Steps
 
-1. Read `context.json`, `PREFERENCES.md`, `TRIAGE.md`, `DRAFTING.md`, `STYLE.md`,
+1. Read `context.json`, `PREFERENCES.md`, `TRIAGE.md`, `RESEARCH.md`, `DRAFTING.md`, `STYLE.md`,
    `open-items.json`, `seen.json`, every `source-*.md` and every `lookup-*.md`.
 2. For each source in `context.json`, find activity since `since` as its source file says. If a
    source fails (a tool error, signed out, no access), mark it not ok with a short note and go
@@ -59,7 +60,8 @@ the tools you were given.
    needs the person, return it in `upsert`. If it does not, return it in `skip` with its key and
    `last_activity`.
 5. For items of kind reply, meeting or decide, and for reviews where an answer is expected,
-   write a draft by `DRAFTING.md` and then `STYLE.md`. Deliver it as the source file says.
+   research what the answer needs as `RESEARCH.md` says, then write a draft by `DRAFTING.md`
+   and then `STYLE.md`. Deliver it as the source file says.
    When `dry_run` is true, call no draft tool; return the draft text only.
 6. Return the result.
 
@@ -72,8 +74,9 @@ Return one JSON object matching `alfred.result.v1`; the schema is enforced.
 - `upsert`: one entry per item. `key`, `source`, `kind`, `urgency`, `title` (what the person
   needs to do, under 12 words), `why` (which rule applied, and how long it has waited, one
   line), `from` (display name), `where` (short), `excerpt` (the ask in the sender's own words,
-  at most 300 characters), `link`, `asked_at` (ISO 8601 UTC), `last_activity`, `refs`, and
-  `draft` (`text`, `to`, `based_on`, and for mail `gmail_draft_id` and `url`).
+  at most 300 characters), `link`, `asked_at` (ISO 8601 UTC), `last_activity`, `refs`,
+  `research` (`facts` and `brief`, as `RESEARCH.md` says), and `draft` (`text`, `to`,
+  `audience`, `based_on`, and for mail `gmail_draft_id` and `url`).
 - `close`: `key` and `reason` (`answered`, `answered_by_other` or `gone`).
 - `skip`: `key` and `last_activity`.
 
