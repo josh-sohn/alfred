@@ -179,6 +179,7 @@ def plan_start(paths, out=print):
     for name, issues in sorted(problems.items()):
         out("%s is not ready: %s" % (name, "; ".join(issues)))
     reachable = setup.connected(cfg, tools, adapter)
+    name_left_drafts(paths, store, reachable)  # a session that ended without its end hook
     now = now_utc()
     state = _begin(paths, now)
     refresh(paths, cfg, resolved, store, now)
@@ -332,15 +333,21 @@ def on_end(paths, cfg, event):
     """When the session closes: name any draft it created that no result put on the list."""
     if not ours(paths, event):
         return 0, ""
-    _, _, resolved = resolve_cached(paths, cfg)
+    adapter = harness_mod.get(cfg.harness)
+    tools = (read_json(paths.tools_cache, None) or {}).get("tools") or []
     store = Store(paths)
-    state = load_state(paths)
-    calls, count = recorded_calls(paths, int(state.get("calls_seen") or 0))
-    writes = check.draft_writes(resolved, calls)
-    check.name_unshown(store, check.unshown_drafts(store.load_items(), writes))
-    update_state(paths, lambda s: s.update(calls_seen=count, ended_at=iso(now_utc())))
+    name_left_drafts(paths, store, setup.connected(cfg, tools, adapter))
+    update_state(paths, lambda state: state.update(ended_at=iso(now_utc())))
     store.event("session_end", reason=str(event.get("reason") or "")[:40])
     return 0, ""
+
+
+def name_left_drafts(paths, store, reachable) -> None:
+    """Name each mail draft the session created since its last merged result that no item
+    shows, in events.jsonl, and count those calls as seen."""
+    calls, count = recorded_calls(paths, int(load_state(paths).get("calls_seen") or 0))
+    check.name_unshown(store, check.unshown_drafts(store.load_items(), check.draft_writes(reachable, calls)))
+    update_state(paths, lambda state: state.update(calls_seen=count))
 
 
 def on_wake(paths, cfg, event):

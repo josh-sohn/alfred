@@ -240,6 +240,17 @@ class HookTest(unittest.TestCase):
                           [(e["event"], e.get("draft"), e.get("key")) for e in logged])
             self.assertIsNotNone(session.load_state(paths)["ended_at"])
 
+    def test_a_new_start_names_a_draft_a_crashed_session_left(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            started(paths)
+            record_create(paths, "r0000006", "t0000006")
+            session.update_state(paths, lambda state: state.update(day="2000-01-01"))
+            started(paths)
+            logged = [json.loads(line) for line in paths.events_file.read_text().splitlines()]
+            self.assertIn(("unshown_draft", "r0000006"), [(e["event"], e.get("draft")) for e in logged])
+            self.assertFalse(paths.session_calls.exists())
+
     def test_the_cli_hook_never_fails_with_exit_2(self):
         with TempHome() as home:
             paths, cfg = setup(home)
