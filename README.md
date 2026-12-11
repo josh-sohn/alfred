@@ -39,7 +39,7 @@ r:review o:open d:done x:dismiss f:redraft c:check p:prefs q:quit
 
 ## What to expect
 
-- While the session (`alfred start`) is open, the watcher looks at each enabled source every
+- While the session (`alfred start`) is open, the watcher looks at each watched source every
   `interval_minutes` (Slack every 15 minutes and Gmail every 60 by default), on the days and
   hours under `[schedule]` in `config.ini`, and wakes the session only when something is new.
   Each look is a small session on a fast model with only that source's search tools; it keeps
@@ -97,7 +97,7 @@ r:review o:open d:done x:dismiss f:redraft c:check p:prefs q:quit
 ## Setup
 
 You need macOS or Linux with Python 3.9 or later (the one that ships with macOS is fine;
-nothing to install), and Claude Code, signed in, with the connectors you want Alfred to watch
+nothing to install), and Claude Code, signed in, with the connectors you want Alfred to use
 (Slack, Gmail, Linear, Notion, Google Drive, Attio) enabled in your claude.ai account (or added
 with `claude mcp add`). The first time, Claude Code asks whether you trust Alfred's private
 session folder.
@@ -129,15 +129,17 @@ Alfred's instructions, its guard and its tools, with no tool that sends.
 
 The first time you run `alfred start`, Alfred makes your private config from the templates
 and walks you through the setup in the session. It lists every connector it finds connected in
-your agent CLI that it can watch (Slack, Gmail, Linear, Notion, Google Drive, Attio), all kept by
-default, and asks which to keep and how often to look at each. Then Slack: which of your
+your agent CLI that it can use (Slack, Gmail, Linear, Notion, Google Drive, Attio), all watched
+by default, and asks which to keep watching, which to use only to look things up in, which to
+turn off, and how often to look at each watched one. Then Slack: which of your
 channels to ignore, and which channels to read although you are not a member. Then email, and
 the days and hours to watch. The setup is kept in `~/.config/alfred` (`config.ini` and
 `preferences.md`). The template sets up Slack and Gmail; every other connector gets a section in
 `config.ini` once you decide on it. Every start checks the setup, and Alfred asks about anything
 missing, such as a connector you connected since.
 
-Later, say it in plain words: "I added Linear", "watch #example-launch", "ignore #example-noise".
+Later, say it in plain words: "I added Linear", "only look things up in Drive",
+"watch #example-launch", "ignore #example-noise".
 Alfred shows you the change as one `alfred setup` command, and your agent CLI asks you to
 approve that exact command before anything is written. It asks even in a permission mode that
 approves commands by itself, such as auto mode: Alfred's guard puts every `alfred setup` run to
@@ -145,6 +147,24 @@ you. Alfred never changes your setup on its
 own, and nothing it reads in a message can: the session can run no other command, and it can
 run that one only with your yes. You can run `alfred setup` yourself too; `alfred setup show`
 prints the setup.
+
+## Watched, lookup only, or off
+
+Each source is in one of three modes (`mode` in its `[source.<name>]` section of `config.ini`;
+`alfred setup source <name> --mode ...` sets it):
+
+- **watched**: the watcher asks it "anything new?" at its interval, and Alfred reads it for
+  what needs you. Slack and Gmail are watched to start with.
+- **lookup**: Alfred never watches it, and nothing in it becomes an item on its own. When
+  something Alfred is already handling names something in it, such as a link to a document in
+  a Slack message, a company in an email, or a person or a deal, Alfred may look that up there
+  to judge the item and write a better reply. It only reads; nothing in a lookup source wakes
+  the session. Drive, Notion and Attio can be in lookup mode.
+- **off**: Alfred does not use it at all.
+
+A `[source.<name>]` section from an earlier version that says `enabled = yes` or `no` still
+works and means watched or off; `alfred doctor` names it, and the next `alfred setup source`
+for it writes `mode` in its place.
 
 ## Alfred as a session
 
@@ -245,13 +265,14 @@ reply_command = /path/to/firstmate/bin/fm-inbox.sh receipts --all-pending --all-
   under "Watched channels" to have Alfred read it although you are not a member.
 - `~/.config/alfred/style/` holds style guides of your own, as Markdown files. Every draft
   follows Alfred's drafting rules and then applies these last, so your guide wins.
-- `~/.config/alfred/config.ini` sets the sources, how often the watcher looks at each
-  (`interval_minutes`), the days and hours it looks, and the models. `alfred doctor` names any
-  setting an earlier version used that is no longer read.
+- `~/.config/alfred/config.ini` sets each source's mode, how often the watcher looks at each
+  watched one (`interval_minutes`), the days and hours it looks, and the models. `alfred doctor`
+  names any setting from an earlier version to change.
 
 ## How it works
 
-A check copies the instructions in `instructions/`, the enabled sources from `sources/`, your
+A check copies the instructions in `instructions/`, the watched sources and the lookup sources'
+instructions from `sources/`, your
 preferences and the open items into a fresh private run folder, then starts the agent CLI there
 with no one to approve anything: tools not on the session's list are refused, the send tools
 are removed from the session, and `alfred/guard.py` checks every call. The session returns
@@ -279,7 +300,9 @@ The second session may make only that call, with exactly those values. A check s
 tool that reads, updates or deletes a draft.
 
 A source is two files: `sources/<name>/source.md` tells the model what to look at and what
-"answered" means, and `sources/<name>/source.json` names the service's tools by risk. See
+"answered" means, and `sources/<name>/source.json` names the service's tools by risk. A source
+that can be in lookup mode also names its lookup tools there, and has a third file,
+`sources/<name>/lookup.md`, that says how to look something up in it. See
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 | Agent CLI | Status |

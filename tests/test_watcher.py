@@ -58,8 +58,8 @@ class FakeLook:
 def setup(home, config=ALWAYS, started=T0):
     paths = home.paths()
     paths.ensure()
-    paths.config_file.write_text(config + "[source.slack]\nenabled = yes\n[source.gmail]\nenabled = yes\n"
-                                 "interval_minutes = 60\n")
+    paths.config_file.write_text(config + "[source.slack]\nmode = watched\n[source.gmail]\nmode = watched\n"
+                                 "interval_minutes = 60\n[source.drive]\nmode = lookup\ninterval_minutes = 5\n")
     paths.preferences_file.write_text("# My preferences\n")
     tools = json.loads((FIXTURES / "claude-tools.json").read_text())["tools"]
     paths.tools_cache.write_text(json.dumps({"harness": "claude", "at": iso(started), "tools": tools}))
@@ -99,6 +99,8 @@ class WatchTest(unittest.TestCase):
             code, message = watch(paths, cfg, clock, look)
             self.assertEqual(code, 2)
             self.assertTrue(message.startswith("Alfred watcher: new in Gmail (1) and Slack (3)"), message)
+            # Drive is connected but only looked up in: never watched
+            self.assertEqual(sorted(name for name, _, _ in look.asked), ["gmail", "slack"])
             probes = read_json(paths.probes_file, {})["sources"]
             self.assertEqual(probes["slack"]["new"], 3)
             self.assertEqual(probes["slack"]["newest"], iso(T0 + timedelta(minutes=70)))

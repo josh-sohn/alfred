@@ -3,12 +3,13 @@ import json
 import os
 import stat
 import subprocess
+import sys
 import time
 import unittest
 from unittest import mock
 
 import helpers  # noqa: F401
-from helpers import FIXTURES, TempHome
+from helpers import FIXTURES, REPO, TempHome
 
 from alfred import config as config_mod
 from alfred.doctor import run_doctor
@@ -156,6 +157,26 @@ class DoctorTest(unittest.TestCase):
             self.assertEqual(len(todo), 1)
             self.assertIn("[schedule] times", todo[0])
             self.assertIn("interval_minutes", todo[0])
+
+    def test_doctor_names_each_sources_mode(self):
+        with TempHome() as home:
+            paths = home.paths()
+            paths.ensure()
+            paths.config_file.write_text("[setup]\ndone = yes\n[source.slack]\nmode = watched\n"
+                                         "[source.gmail]\nenabled = no\n[source.drive]\nmode = lookup\n"
+                                         "[source.linear]\nmode = lookup\n[source.notion]\nmode = off\n"
+                                         "[source.attio]\nmode = off\n")
+            proc = subprocess.run([sys.executable, str(REPO / "bin" / "alfred"), "doctor"],
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=home.env(),
+                                  universal_newlines=True)
+            lines = proc.stdout.splitlines()
+            self.assertEqual(proc.returncode, 1, proc.stdout)  # Linear cannot be looked up only
+            self.assertIn("ok    slack    watched: 7 read, 0 draft, 1 send tool(s) found", lines)
+            self.assertIn("ok    drive    lookup only: 3 lookup tool(s) found", lines)
+            self.assertIn("FAIL  linear   Linear cannot be looked up only; set it to watched or off", lines)
+            self.assertIn("todo  config   [source.gmail] enabled: replaced by mode (watched, lookup, off); "
+                          "`alfred setup source gmail --mode off` writes it in its place", lines)
+            self.assertFalse([line for line in lines if "notion" in line or "attio" in line])
 
     def test_doctor_without_config(self):
         with TempHome() as home:

@@ -457,6 +457,38 @@ class CheckTest(unittest.TestCase):
                 with self.assertRaises(Busy):
                     run_check(paths, cfg)
 
+    def test_a_lookup_source_is_only_looked_up_in(self):
+        with TempHome() as home:
+            script = fixture("check-script.json")
+            search = "mcp__claude_ai_Google_Drive__search_files"
+            recent = "mcp__claude_ai_Google_Drive__list_recent_files"
+            script["steps"] = [{"tool": search, "input": {"query": "name contains 'checklist'"},
+                                "response": "synthetic file list"},
+                               {"tool": recent, "input": {}}]
+            slack = script["structured"]["upsert"][0]
+            script["structured"]["upsert"] = [slack, dict(slack, key="drive:f0000001", source="drive")]
+            script["structured"]["sources"].append({"name": "drive", "ok": True})
+            paths, _ = setup(home, script)
+            with open(paths.config_file, "a") as handle:
+                handle.write("\n[source.drive]\nmode = lookup\n")
+            report = run_check(paths, config_mod.load(paths.config_file))
+            self.assertTrue(report.ok, report.error)
+
+            run_dir = last_run(paths)
+            context = json.loads((run_dir / "context.json").read_text())
+            self.assertEqual({s["name"] for s in context["sources"]}, {"slack", "gmail"})
+            self.assertEqual([lookup["name"] for lookup in context["lookups"]], ["drive"])
+            self.assertTrue((run_dir / "lookup-drive.md").exists())
+            self.assertFalse((run_dir / "source-drive.md").exists())
+            guard_log = [json.loads(line) for line in (run_dir / "guard.log").read_text().splitlines()]
+            self.assertEqual([(entry["tool"], entry["allowed"]) for entry in guard_log],
+                             [(search, True), ("StructuredOutput", True)])
+            argv = json.loads((run_dir / "fake-argv.json").read_text())
+            self.assertIn(recent, argv[argv.index("--disallowedTools") + 1].split(","))  # not for lookups
+            # an item under a lookup source's key is dropped: a lookup source never makes an item
+            self.assertEqual([item["key"] for item in Store(paths).load_items()["items"]], [slack["key"]])
+            self.assertNotIn("drive", Store(paths).load_seen().get("sources", {}))
+
     def test_missing_connection_is_reported(self):
         with TempHome() as home:
             tools = home.root / "tools.json"

@@ -1,6 +1,6 @@
-"""Alfred's setup: which sources it reads and how often the watcher looks at each, the working
-days and hours, and the Slack channels to ignore or to watch. It lives in config.ini and
-preferences.md in the private config folder.
+"""Alfred's setup: which sources it watches, which it only looks things up in, and how often
+the watcher looks at each watched one, the working days and hours, and the Slack channels to
+ignore or to watch. It lives in config.ini and preferences.md in the private config folder.
 
 The session walks the person through it on first use and changes it later when they ask, but
 the session never writes either file. `alfred setup` does, one change per command, and the
@@ -33,7 +33,7 @@ def command_prefix() -> str:
 
 
 def connected(cfg, tools, adapter) -> dict:
-    """Every source whose tools the agent CLI shows, enabled or not."""
+    """Every source whose tools the agent CLI shows, whatever its mode."""
     found = {}
     for name, source in sources_mod.load_all().items():
         pins = cfg.sources[name].tools if name in cfg.sources else {}
@@ -60,7 +60,8 @@ def status(paths, cfg) -> dict:
             missing.append("%s is connected but not in the setup" % source.title)
         chosen = cfg.sources.get(name)
         rows.append({"name": name, "title": source.title, "connected": name in found,
-                     "in_setup": name in cfg.listed, "enabled": name in cfg.enabled_sources(),
+                     "in_setup": name in cfg.listed, "mode": chosen.mode if chosen else config_mod.OFF,
+                     "modes": modes(source),
                      "interval_minutes": (chosen.interval_minutes if chosen else None) or source.interval_minutes})
     hints = [_letters(server.get("match")) for source in known.values() for server in source.servers]
     others = sorted(server.get("name") or "" for server in cache.get("servers") or []
@@ -69,6 +70,11 @@ def status(paths, cfg) -> dict:
     return {"complete": not missing, "missing": missing, "sources": rows,
             "connected_without_source": others, "days": config_mod.format_days(cfg.days),
             "hours": config_mod.format_hours(cfg.hours), "command": command_prefix().strip()}
+
+
+def modes(source) -> list:
+    """The modes this source can be in: lookup only if it names tools to look something up with."""
+    return [mode for mode in config_mod.MODES if mode != config_mod.LOOKUP or source.can_look_up]
 
 
 # Editing the two files, keeping everything else in them as the person wrote it.
@@ -93,6 +99,19 @@ def set_option(text, section, key, value) -> str:
             last = i
     lines.insert(last + 1, line)
     return "\n".join(lines) + "\n"
+
+
+def remove_option(text, section, key) -> str:
+    """config.ini text without `key = ...` in [section]."""
+    lines = text.splitlines()
+    start = next((i for i, row in enumerate(lines)
+                  if SECTION.match(row) and SECTION.match(row).group(1).strip() == section), None)
+    if start is None:
+        return text
+    end = next((i for i in range(start + 1, len(lines)) if SECTION.match(lines[i])), len(lines))
+    option = re.compile(r"^%s\s*[=:]" % re.escape(key))
+    return "\n".join(row for i, row in enumerate(lines)
+                     if not (start < i < end and option.match(row))) + "\n"
 
 
 def _section_bounds(lines, heading):
@@ -149,8 +168,10 @@ def _current(path, template) -> str:
         (REPO_DIR / "templates" / template).read_text(encoding="utf-8")
 
 
-def _write_config(paths, section, values, out) -> int:
+def _write_config(paths, section, values, out, drop=()) -> int:
     text = _current(paths.config_file, "config.ini")
+    for key in drop:
+        text = remove_option(text, section, key)
     for key, value in values:
         text = set_option(text, section, key, value)
     try:
@@ -192,12 +213,19 @@ def run(paths, args, out=print) -> int:
         if args.name not in known:
             out("Not changed: Alfred has no source called %s. It has: %s." % (args.name, ", ".join(sorted(known))))
             return 1
-        values = [(key, value) for key, value in (("enabled", args.enabled), ("interval_minutes", args.interval))
+        source = known[args.name]
+        if args.mode and args.mode not in modes(source):
+            out("Not changed: %s cannot be looked up only; it can be %s." % (
+                source.title, " or ".join(modes(source))))
+            return 1
+        values = [(key, value) for key, value in (("mode", args.mode), ("interval_minutes", args.interval))
                   if value is not None]
         if not values:
-            out("Not changed: say --enabled yes or no, or --interval MINUTES.")
+            out("Not changed: say --mode %s, or --interval MINUTES." % " or ".join(modes(source)))
             return 1
-        code = _write_config(paths, "source.%s" % args.name, values, out)
+        # mode replaces an earlier version's enabled, which would only confuse a reader
+        code = _write_config(paths, "source.%s" % args.name, values, out,
+                             drop=("enabled",) if args.mode else ())
     elif args.action == "hours":
         values = [(key, value) for key, value in (("days", args.days), ("hours", args.hours)) if value]
         if not values:
@@ -216,15 +244,19 @@ def run(paths, args, out=print) -> int:
 
 def add_parser(sub, func) -> None:
     """The `alfred setup` command and its actions."""
-    text = "show or change the setup: sources, intervals, hours, Slack channels to ignore or watch"
+    text = ("show or change the setup: which sources are watched or looked up in, intervals, hours, "
+            "Slack channels to ignore or watch")
     p = sub.add_parser("setup", help=text, description=text)
     p.set_defaults(func=func)
     actions = p.add_subparsers(dest="action", metavar="action")
     actions.required = True
     actions.add_parser("show", help="print the setup and what is missing, as JSON")
-    p = actions.add_parser("source", help="turn a source on or off, or change its interval")
+    p = actions.add_parser("source", help="watch a source, only look things up in it, or turn it off; "
+                                          "or change how often it is watched")
     p.add_argument("name")
-    p.add_argument("--enabled", choices=["yes", "no"])
+    p.add_argument("--mode", choices=config_mod.MODES,
+                   help="watched: read for what needs you; lookup: never watched, only used to look "
+                        "up what an item names; off: not used")
     p.add_argument("--interval", type=int, metavar="MINUTES")
     p = actions.add_parser("hours", help="the days and hours the watcher looks")
     p.add_argument("--days", help="for example mon,tue,wed,thu,fri")

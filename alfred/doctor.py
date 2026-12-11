@@ -91,7 +91,7 @@ def run_doctor(paths, cfg, probe=False, out=print, source_checks=None) -> int:
         return 1
     report.line(True, "config", short(paths.config_file))
     for obsolete in cfg.obsolete:
-        report.todo("config", "%s; delete that line" % obsolete)
+        report.todo("config", obsolete)
     try:
         adapter = harness_mod.get(cfg.harness)
     except harness_mod.HarnessError as exc:

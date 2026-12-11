@@ -35,18 +35,22 @@ def cmd_init(args, paths):
 def cmd_doctor(args, paths):
     from alfred import harness as harness_mod
     from alfred import setup
-    from alfred.check import resolve_enabled
+    from alfred.check import resolve_lookups, resolve_watched
     from alfred.doctor import run_doctor
 
     cfg = _load(paths)
 
     def source_checks(tools, report):
         adapter = harness_mod.get(cfg.harness)
-        resolved, problems = resolve_enabled(cfg, tools, adapter)
+        resolved, problems = resolve_watched(cfg, tools, adapter)
+        lookups, lookup_problems = resolve_lookups(cfg, tools, adapter)
+        problems.update(lookup_problems)
         for name in sorted(resolved):
             found = resolved[name]
-            report.line(True, name, "%d read, %d draft, %d send tool(s) found" % (
+            report.line(True, name, "watched: %d read, %d draft, %d send tool(s) found" % (
                 len(found.tools("read")), len(found.tools("draft")), len(found.tools("send"))))
+        for name in sorted(lookups):
+            report.line(True, name, "lookup only: %d lookup tool(s) found" % len(lookups[name].tools("lookup")))
         for name, issues in sorted(problems.items()):
             report.line(False, name, "; ".join(issues))
         for missing in setup.status(paths, cfg)["missing"]:

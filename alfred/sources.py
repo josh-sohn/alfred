@@ -1,4 +1,5 @@
-"""Sources: sources/<name>/source.md (instructions) + source.json (the service's tools by risk).
+"""Sources: sources/<name>/source.md (instructions) + source.json (the service's tools by risk),
+and lookup.md for a source that can be looked up only.
 
 A source names tools by the bare names the service's own MCP server publishes. The harness
 adapter maps each bare name to the name it actually exposes, using the server hint in "match".
@@ -10,6 +11,12 @@ optional: a connection without those tools still checks and sends, and only a fr
 refused. A check never gets a tool from any role but read and draft. probe names the read tools
 the watcher's quick "anything new?" look may call; each must also be a read tool.
 "interval_minutes" is how often the watcher looks, unless config.ini says otherwise.
+
+A source is watched, looked up only, or off (config.ini's mode). A watched source is read for
+new activity. A source in lookup mode is never watched and never read for new activity: a
+session or a check may call its lookup tools, read tools named in "lookup", only to look up
+something an item names, as its lookup.md says. A source without lookup tools cannot be in
+lookup mode.
 """
 
 from __future__ import annotations
@@ -44,12 +51,24 @@ class Source:
         if not self.servers:
             raise SourceError("%s: no servers listed" % directory)
         for server in self.servers:
-            if not set(server.get("probe", [])) <= set(server.get("read", [])):
-                raise SourceError("%s: every probe tool must also be a read tool" % directory)
+            for role in ("probe", "lookup"):
+                if not set(server.get(role, [])) <= set(server.get("read", [])):
+                    raise SourceError("%s: every %s tool must also be a read tool" % (directory, role))
+        if self.can_look_up and not self.lookup_instructions.exists():
+            raise SourceError("%s: lookup tools are listed but lookup.md is missing" % directory)
 
     @property
     def instructions(self) -> Path:
         return self.dir / "source.md"
+
+    @property
+    def lookup_instructions(self) -> Path:
+        return self.dir / "lookup.md"
+
+    @property
+    def can_look_up(self) -> bool:
+        """Can this source be in lookup mode: does it name tools to look something up with?"""
+        return any(server.get("lookup") for server in self.servers)
 
 
 def load_all(repo_dir=REPO_DIR) -> dict:

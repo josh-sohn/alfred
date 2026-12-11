@@ -48,7 +48,8 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(cfg.harness, "claude")
         self.assertEqual(cfg.hours, (8 * 60, 18 * 60))
         self.assertEqual(cfg.days, {0, 1, 2, 3, 4})
-        self.assertEqual(cfg.enabled_sources(), ["gmail", "slack"])
+        self.assertEqual(cfg.watched_sources(), ["gmail", "slack"])
+        self.assertEqual(cfg.lookup_sources(), [])
         self.assertIsNone(cfg.sources["slack"].interval_minutes)
         self.assertIsNone(cfg.watch_model)
         self.assertEqual(cfg.obsolete, [])
@@ -56,7 +57,7 @@ class ConfigTest(unittest.TestCase):
     def test_template_parses(self):
         cfg = config_mod.load(REPO / "templates" / "config.ini")
         self.assertIsNone(cfg.model)
-        self.assertEqual(cfg.enabled_sources(), ["gmail", "slack"])
+        self.assertEqual(cfg.watched_sources(), ["gmail", "slack"])
         self.assertEqual((cfg.sources["slack"].interval_minutes, cfg.sources["gmail"].interval_minutes),
                          (15, 60))
         self.assertFalse(cfg.notify_titles)
@@ -75,9 +76,12 @@ class ConfigTest(unittest.TestCase):
             self.assertEqual(cfg.days, {5})
             self.assertEqual(cfg.sources["slack"].interval_minutes, 10)
             self.assertEqual(cfg.watch_model, "fast-model")
-            self.assertEqual(len(cfg.obsolete), 1)
+            self.assertEqual(len(cfg.obsolete), 3)
             self.assertIn("[schedule] times", cfg.obsolete[0])
-            self.assertEqual(cfg.enabled_sources(), ["slack"])
+            # an earlier version's enabled still means watched or off, and doctor names it
+            self.assertIn("[source.slack] enabled: replaced by mode", cfg.obsolete[1])
+            self.assertIn("alfred setup source gmail --mode off", cfg.obsolete[2])
+            self.assertEqual(cfg.watched_sources(), ["slack"])
             self.assertEqual(cfg.sources["slack"].tools["slack_read_thread"], "mcp__x__slack_read_thread")
         finally:
             os.unlink(handle.name)
@@ -91,6 +95,17 @@ class ConfigTest(unittest.TestCase):
                         config_mod.load(handle.name)
                 finally:
                     os.unlink(handle.name)
+
+    def test_a_source_is_watched_looked_up_in_or_off(self):
+        cfg = config_mod.loads("[source.slack]\nmode = watched\n[source.drive]\nmode = Lookup\n"
+                               "[source.notion]\nmode = off\n[source.linear]\n"
+                               "[source.attio]\nmode = lookup\nenabled = no\n")
+        self.assertEqual(cfg.watched_sources(), ["linear", "slack"])  # a section alone is watched
+        self.assertEqual(cfg.lookup_sources(), ["attio", "drive"])  # mode wins over enabled
+        self.assertEqual(cfg.sources["notion"].mode, "off")
+        with self.assertRaises(config_mod.ConfigError) as caught:
+            config_mod.loads("[source.drive]\nmode = sometimes\n")
+        self.assertIn("watched, lookup, off", str(caught.exception))
 
     def test_bad_values_are_config_errors(self):
         cases = [

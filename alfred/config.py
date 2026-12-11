@@ -10,6 +10,10 @@ from alfred.harness import HARNESSES
 
 DAY_NAMES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 DEFAULT_SOURCES = ("slack", "gmail")
+# What Alfred does with a source: watch it for what needs the person, look things up in it only
+# when an item names them, or nothing.
+WATCHED, LOOKUP, OFF = "watched", "lookup", "off"
+MODES = (WATCHED, LOOKUP, OFF)
 DEFAULT_HOURS = "08:00-18:00"
 # The shortest interval between two "anything new?" looks at one source.
 MIN_INTERVAL_MINUTES = 5
@@ -76,10 +80,20 @@ def _parse_days(text):
     return days
 
 
+def _mode(section, body):
+    """A source's mode: `mode`, else what an earlier version's `enabled` meant, else watched."""
+    mode = (body.get("mode") or "").strip().lower()
+    if mode:
+        if mode not in MODES:
+            raise ConfigError("[%s] mode %r is not one of %s" % (section, mode, ", ".join(MODES)))
+        return mode
+    return WATCHED if _bool(body.get("enabled"), True) else OFF
+
+
 class SourceConfig:
-    def __init__(self, name, enabled, tools, interval_minutes=None):
+    def __init__(self, name, mode, tools, interval_minutes=None):
         self.name = name
-        self.enabled = enabled
+        self.mode = mode  # one of MODES
         self.tools = tools  # bare tool name -> the harness's name for it, when he pins one
         self.interval_minutes = interval_minutes  # None: the source's own default
 
@@ -113,6 +127,8 @@ class Config:
         self.setup_done = _bool((parser["setup"] if parser.has_section("setup") else {}).get("done"), False)
         self.sources = {}
         self.listed = set()  # the sources config.ini has a section for
+        self.obsolete = ["[%s] %s: %s; delete that line" % (section, key, why)
+                         for (section, key), why in OBSOLETE.items() if parser.has_option(section, key)]
         for section in parser.sections():
             if not section.startswith("source."):
                 continue
@@ -126,16 +142,26 @@ class Config:
             if interval is not None and interval < MIN_INTERVAL_MINUTES:
                 raise ConfigError("[%s] interval_minutes must be %d or more"
                                   % (section, MIN_INTERVAL_MINUTES))
-            self.sources[name] = SourceConfig(name, _bool(body.get("enabled"), True), tools, interval)
+            self.sources[name] = SourceConfig(name, _mode(section, body), tools, interval)
             self.listed.add(name)
+            if "enabled" in body:
+                self.obsolete.append("[%s] enabled: replaced by mode (%s); `alfred setup source %s "
+                                     "--mode %s` writes it in its place" % (
+                                         section, ", ".join(MODES), name, self.sources[name].mode))
         if not self.sources:
             for name in DEFAULT_SOURCES:
-                self.sources[name] = SourceConfig(name, True, {})
-        self.obsolete = ["[%s] %s: %s" % (section, key, why) for (section, key), why in OBSOLETE.items()
-                         if parser.has_option(section, key)]
+                self.sources[name] = SourceConfig(name, WATCHED, {})
 
-    def enabled_sources(self):
-        return [name for name, source in sorted(self.sources.items()) if source.enabled]
+    def _in_mode(self, mode):
+        return [name for name, source in sorted(self.sources.items()) if source.mode == mode]
+
+    def watched_sources(self):
+        """The sources read for new activity."""
+        return self._in_mode(WATCHED)
+
+    def lookup_sources(self):
+        """The sources only looked up in, when an item names something in them."""
+        return self._in_mode(LOOKUP)
 
 
 def _int(section, key, default):
