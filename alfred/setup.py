@@ -62,7 +62,8 @@ def status(paths, cfg) -> dict:
         rows.append({"name": name, "title": source.title,
                      "connected": name in found or bool(chosen and chosen.command),
                      "in_setup": name in cfg.listed, "mode": chosen.mode if chosen else config_mod.OFF,
-                     "modes": modes(source, chosen), "through_command": bool(chosen and chosen.command),
+                     "modes": modes(source, chosen), "default_mode": source.default_mode,
+                     "through_command": bool(chosen and chosen.command),
                      "interval_minutes": (chosen.interval_minutes if chosen else None) or source.interval_minutes})
     hints = [_letters(server.get("match")) for source in known.values() for server in source.servers]
     others = sorted(server.get("name") or "" for server in cache.get("servers") or []

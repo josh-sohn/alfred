@@ -2,6 +2,7 @@
   "name": "linear",
   "title": "Linear",
   "interval_minutes": 120,
+  "default_mode": "watched",
   "drafts_to": "none",
   "servers": [
     {

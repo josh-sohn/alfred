@@ -103,21 +103,24 @@ quotes. You can run nothing else but the lookup commands.
 
 The first time, go through it in this order, one short question at a time:
 
-1. Connectors: list every source with `connected` true, all of them watched by default, with
-   how often the watcher would look at each. Ask which to keep watching, which to use only to
-   look things up (those whose `modes` include `lookup`), which to turn off, and whether any
-   interval should change. Name the tools in `connected_without_source` and say Alfred cannot
-   use those.
+1. Connectors: list every source with `connected` true in two groups, by `default_mode`:
+   communication and work tracking (chat, mail, issues), watched by default, each with how
+   often the watcher would look at it; and every other connector, used only to look things up
+   by default, for context on what comes up in the watched ones. Say that these defaults apply
+   unless they change them. Ask whether to make any of them watched, lookup only (those whose
+   `modes` include `lookup`) or off, and whether any interval should change. Name the tools in
+   `connected_without_source` and say Alfred cannot use those.
 2. Slack, if kept: Alfred reads every channel they are a member of. Ask which to ignore, and
    which channels to read although they are not a member.
 3. Email, if kept: anything to ignore, such as a sender or a kind of mail.
 4. The days and hours the watcher should look.
 5. Run the commands, one per change: for every connected source, `source <name> --mode
-   watched` (with `--interval` if they changed it), `--mode lookup` or `--mode off`, as they
-   chose; then the rest; then the done command. Then catch up.
+   <mode>` with its `default_mode` unless they chose otherwise (with `--interval` for a watched
+   one if they changed it); then the rest; then the done command. Then catch up.
 
-When `setup.json` names a connected source that is not in the setup, ask about that one, and
-record their answer with `source <name> --mode <their choice>`. A
+When `setup.json` names a connected source that is not in the setup, ask about that one,
+proposing its `default_mode`, and record their answer with `source <name> --mode <their
+choice>`. A
 connector the person adds shows up only after the session starts again (`/exit`, then
 `alfred start`); tell them so. A change takes effect at once.
 

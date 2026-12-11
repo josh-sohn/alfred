@@ -2,6 +2,7 @@
   "name": "slack",
   "title": "Slack",
   "interval_minutes": 15,
+  "default_mode": "watched",
   "drafts_to": "ask-then-send",
   "servers": [
     {

@@ -2,6 +2,7 @@
   "name": "attio",
   "title": "Attio",
   "interval_minutes": 240,
+  "default_mode": "lookup",
   "drafts_to": "none",
   "servers": [
     {

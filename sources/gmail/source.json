@@ -2,6 +2,7 @@
   "name": "gmail",
   "title": "Gmail",
   "interval_minutes": 60,
+  "default_mode": "watched",
   "drafts_to": "mailbox-draft",
   "servers": [
     {

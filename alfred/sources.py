@@ -11,6 +11,8 @@ optional: a connection without those tools still checks and sends, and only a fr
 refused. A check never gets a tool from any role but read and draft. probe names the read tools
 the watcher's quick "anything new?" look may call; each must also be a read tool.
 "interval_minutes" is how often the watcher looks, unless config.ini says otherwise.
+"default_mode" is the mode the setup proposes: watched for communication and work tracking
+(chat, mail, issues), lookup for every other connector, which is there for context.
 
 A source is watched, looked up only, or off (config.ini's mode). A watched source is read for
 new activity. A source in lookup mode is never watched and never read for new activity: a
@@ -47,6 +49,7 @@ class Source:
         self.title = spec.get("title", self.name)
         self.drafts_to = spec.get("drafts_to", "none")
         self.interval_minutes = int(spec.get("interval_minutes") or DEFAULT_INTERVAL_MINUTES)
+        self.default_mode = spec.get("default_mode") or "watched"
         self.servers = spec.get("servers") or []
         if self.name != directory.name:
             raise SourceError("%s: name %r must match its folder" % (directory, self.name))
@@ -58,6 +61,9 @@ class Source:
                     raise SourceError("%s: every %s tool must also be a read tool" % (directory, role))
         if any(server.get("lookup") for server in self.servers) and not self.can_look_up:
             raise SourceError("%s: lookup tools are listed but lookup.md is missing" % directory)
+        if self.default_mode not in ("watched", "lookup") or \
+                (self.default_mode == "lookup" and not self.can_look_up):
+            raise SourceError("%s: default_mode must be watched, or lookup with a lookup.md" % directory)
 
     @property
     def instructions(self) -> Path:

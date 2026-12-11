@@ -129,9 +129,11 @@ Alfred's instructions, its guard and its tools, with no tool that sends.
 
 The first time you run `alfred start`, Alfred makes your private config from the templates
 and walks you through the setup in the session. It lists every connector it finds connected in
-your agent CLI that it can use (Slack, Gmail, Linear, Notion, Google Drive, Attio), all watched
-by default, and asks which to keep watching, which to use only to look things up in, which to
-turn off, and how often to look at each watched one. Then Slack: which of your
+your agent CLI that it can use, in two groups. Communication and work tracking (Slack, Gmail,
+Linear) are watched by default. Every other connector (Google Drive, Notion, Attio) is used
+only to look things up by default, for context on what comes up in the watched ones. Alfred
+asks whether to change any of that, making a connector watched, lookup only or off, and how
+often to look at each watched one. Then Slack: which of your
 channels to ignore, and which channels to read although you are not a member. Then email, and
 the days and hours to watch. The setup is kept in `~/.config/alfred` (`config.ini` and
 `preferences.md`). The template sets up Slack and Gmail; every other connector gets a section in
@@ -154,12 +156,13 @@ Each source is in one of three modes (`mode` in its `[source.<name>]` section of
 `alfred setup source <name> --mode ...` sets it):
 
 - **watched**: the watcher asks it "anything new?" at its interval, and Alfred reads it for
-  what needs you. Slack and Gmail are watched to start with.
+  what needs you. Communication and work tracking (Slack, Gmail, Linear) are watched by
+  default.
 - **lookup**: Alfred never watches it, and nothing in it becomes an item on its own. When
   something Alfred is already handling names something in it, such as a link to a document in
   a Slack message, a company in an email, or a person or a deal, Alfred may look that up there
   to judge the item and write a better reply. It only reads; nothing in a lookup source wakes
-  the session. Drive, Notion and Attio can be in lookup mode.
+  the session. Drive, Notion and Attio can be in lookup mode, and are by default.
 - **off**: Alfred does not use it at all.
 
 ### Looking up through a local command

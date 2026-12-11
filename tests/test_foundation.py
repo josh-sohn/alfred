@@ -154,6 +154,32 @@ class ConfigTest(unittest.TestCase):
 
 
 
+class SourceTest(unittest.TestCase):
+    def test_a_source_proposes_watched_or_a_lookup_it_can_do(self):
+        from alfred import sources
+
+        self.assertEqual({name: source.default_mode for name, source in sources.load_all().items()},
+                         {"slack": "watched", "gmail": "watched", "linear": "watched",
+                          "drive": "lookup", "notion": "lookup", "attio": "lookup"})
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder) / "example"
+            directory.mkdir()
+            spec = {"name": "example", "servers": [{"match": "example", "read": ["a"]}]}
+            for default, lookup_md, ok in (("watched", False, True), ("lookup", True, True),
+                                           ("lookup", False, False), ("off", True, False)):
+                with self.subTest(default=default, lookup_md=lookup_md):
+                    (directory / "source.json").write_text(json.dumps(dict(spec, default_mode=default)))
+                    if lookup_md:
+                        (directory / "lookup.md").write_text("# Synthetic\n")
+                    elif (directory / "lookup.md").exists():
+                        (directory / "lookup.md").unlink()
+                    if ok:
+                        sources.Source(directory)
+                    else:
+                        with self.assertRaises(sources.SourceError):
+                            sources.Source(directory)
+
+
 class SchemaTest(unittest.TestCase):
     def test_result_schema(self):
         schema = load_schema("result.v1.json")

@@ -134,6 +134,9 @@ class StatusTest(unittest.TestCase):
             self.assertEqual(rows["linear"]["mode"], "off")
             self.assertEqual(rows["linear"]["modes"], ["watched", "off"])
             self.assertEqual(rows["drive"]["modes"], ["watched", "lookup", "off"])
+            self.assertEqual({name: row["default_mode"] for name, row in rows.items()},
+                             {"slack": "watched", "gmail": "watched", "linear": "watched",
+                              "drive": "lookup", "notion": "lookup", "attio": "lookup"})
             self.assertEqual(rows["slack"]["mode"], "watched")
             self.assertEqual(rows["linear"]["interval_minutes"], 120)
             self.assertEqual(rows["slack"]["interval_minutes"], 15)
