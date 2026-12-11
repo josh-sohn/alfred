@@ -2,12 +2,14 @@
   "name": "notion",
   "title": "Notion",
   "interval_minutes": 240,
+  "default_mode": "lookup",
   "drafts_to": "none",
   "servers": [
     {
       "about": "Notion's MCP server, as the claude.ai Notion connector exposes it. Read tools only: Alfred never writes in Notion.",
       "match": "notion",
       "probe": ["notion-search"],
+      "lookup": ["notion-search", "notion-fetch", "notion-get-users"],
       "read": ["notion-search", "notion-fetch", "notion-get-comments", "notion-get-self", "notion-get-users"],
       "draft": [],
       "send": []

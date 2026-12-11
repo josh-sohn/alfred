@@ -457,6 +457,82 @@ class CheckTest(unittest.TestCase):
                 with self.assertRaises(Busy):
                     run_check(paths, cfg)
 
+    def test_a_lookup_source_is_only_looked_up_in(self):
+        with TempHome() as home:
+            script = fixture("check-script.json")
+            search = "mcp__claude_ai_Google_Drive__search_files"
+            recent = "mcp__claude_ai_Google_Drive__list_recent_files"
+            script["steps"] = [{"tool": search, "input": {"query": "name contains 'checklist'"},
+                                "response": "synthetic file list"},
+                               {"tool": recent, "input": {}}]
+            slack = script["structured"]["upsert"][0]
+            script["structured"]["upsert"] = [slack, dict(slack, key="drive:f0000001", source="drive")]
+            script["structured"]["sources"].append({"name": "drive", "ok": True})
+            paths, _ = setup(home, script)
+            with open(paths.config_file, "a") as handle:
+                handle.write("\n[source.drive]\nmode = lookup\n")
+            report = run_check(paths, config_mod.load(paths.config_file))
+            self.assertTrue(report.ok, report.error)
+
+            run_dir = last_run(paths)
+            context = json.loads((run_dir / "context.json").read_text())
+            self.assertEqual({s["name"] for s in context["sources"]}, {"slack", "gmail"})
+            self.assertEqual([lookup["name"] for lookup in context["lookups"]], ["drive"])
+            self.assertTrue((run_dir / "lookup-drive.md").exists())
+            self.assertFalse((run_dir / "source-drive.md").exists())
+            guard_log = [json.loads(line) for line in (run_dir / "guard.log").read_text().splitlines()]
+            self.assertEqual([(entry["tool"], entry["allowed"]) for entry in guard_log],
+                             [(search, True), ("StructuredOutput", True)])
+            argv = json.loads((run_dir / "fake-argv.json").read_text())
+            self.assertIn(recent, argv[argv.index("--disallowedTools") + 1].split(","))  # not for lookups
+            # an item under a lookup source's key is dropped: a lookup source never makes an item
+            self.assertEqual([item["key"] for item in Store(paths).load_items()["items"]], [slack["key"]])
+            self.assertNotIn("drive", Store(paths).load_seen().get("sources", {}))
+
+    def test_a_lookup_command_runs_in_a_check_and_its_output_reaches_the_model(self):
+        with TempHome() as home:
+            reader = "%s -I %s" % (sys.executable, REPO_DIR / "tests" / "fakes" / "fake_reader.py")
+            script = fixture("check-script.json")
+            script["steps"] = [{"tool": "Bash", "input": {"command": reader + " search 'Example Co'"}},
+                               {"tool": "Bash", "input": {"command": reader + " notes deals 0000-0001"}},
+                               {"tool": "mcp__claude_ai_Attio__search-records", "input": {}},
+                               {"tool": "Bash", "input": {"command": reader + " search --profile other"}},
+                               {"tool": "Bash", "input": {"command": reader + " search ''--output=/tmp/x"}}]
+            paths, _ = setup(home, script)
+            with open(paths.config_file, "a") as handle:
+                handle.write("\n[source.attio]\nmode = lookup\ncommand = %s\nsubcommands = search, record\n"
+                             % reader)
+            report = run_check(paths, config_mod.load(paths.config_file))
+            self.assertTrue(report.ok, report.error)
+            run_dir = last_run(paths)
+            argv = json.loads((run_dir / "fake-argv.json").read_text())
+            self.assertEqual(argv[argv.index("--tools") + 1], "Read,Bash")
+            self.assertNotIn("Bash", argv[argv.index("--allowedTools") + 1].split(","))  # the guard allows it
+            answers = [json.loads(line) for line in (run_dir / "stream.jsonl").read_text().splitlines()
+                       if '"tool_result"' in line]
+            results = [event["message"]["content"][0] for event in answers][:5]
+            self.assertEqual(results[0]["content"].strip(), "synthetic reader: search | Example Co")
+            self.assertFalse(results[0]["is_error"])
+            self.assertTrue(results[1]["is_error"])  # notes is not one of its subcommands
+            self.assertTrue(results[2]["is_error"])  # nor is its connector used
+            self.assertTrue(results[3]["is_error"])  # an option could change what the reader does
+            self.assertTrue(results[4]["is_error"])  # however it is quoted
+            self.assertNotIn("synthetic reader", results[3]["content"] + results[4]["content"])
+
+    def test_an_unattended_check_acts_for_nobody(self):
+        with TempHome() as home:
+            script = fixture("check-script.json")
+            script["structured"]["actions"] = [{"key": script["structured"]["upsert"][0]["key"],
+                                                "action": "acknowledge"}]
+            paths, cfg = setup(home, script)
+            report = run_check(paths, cfg)
+            self.assertTrue(report.ok, report.error)
+            item = Store(paths).load_items()["items"][0]
+            self.assertEqual(item["status"], "awaiting_choice")  # only the person acts, in the session
+            # and a check still writes its mail draft without a prompt, as before
+            rules = json.loads((last_run(paths) / "guard-rules.json").read_text())["allow"]
+            self.assertNotIn("decision", rules[CREATE])
+
     def test_missing_connection_is_reported(self):
         with TempHome() as home:
             tools = home.root / "tools.json"

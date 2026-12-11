@@ -40,13 +40,35 @@
           "asked_at": {"type": "string"},
           "last_activity": {"type": "string"},
           "refs": {"type": "object"},
+          "research": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "brief": {"type": "string"},
+              "facts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["text", "link"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "text": {"type": "string"},
+                    "link": {"type": "string"},
+                    "internal": {"type": "boolean"},
+                    "value": {"type": "string"}
+                  }
+                }
+              }
+            }
+          },
           "draft": {
             "type": "object",
             "required": ["text", "to"],
             "additionalProperties": false,
             "properties": {
               "text": {"type": "string"},
-              "to": {"type": "string", "enum": ["slack", "gmail", "none"]},
+              "to": {"type": "string", "minLength": 1, "description": "the source the reply goes through (its drafts_to says how), or none"},
+              "audience": {"type": "string", "enum": ["internal", "external"]},
               "based_on": {"type": "string"},
               "gmail_draft_id": {"type": "string"},
               "url": {"type": "string"}
@@ -64,6 +86,18 @@
         "properties": {
           "key": {"type": "string"},
           "reason": {"type": "string", "enum": ["answered", "answered_by_other", "gone"]}
+        }
+      }
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["key", "action"],
+        "additionalProperties": false,
+        "properties": {
+          "key": {"type": "string"},
+          "action": {"type": "string", "enum": ["acknowledge", "respond", "myself"]}
         }
       }
     },

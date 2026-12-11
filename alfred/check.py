@@ -12,7 +12,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from alfred import harness as harness_mod
-from alfred import merge, remind
+from alfred import merge, remind, research
 from alfred import sources as sources_mod
 from alfred.jsonschema import load_schema, validate
 from alfred.paths import REPO_DIR
@@ -24,6 +24,8 @@ KEEP_RUNS = 20
 OVERLAP_MINUTES = 15
 SEEN_DAYS = 30
 TOOLS_MAX_AGE_DAYS = 7
+# The arguments a session may give the shell tool: the command, and what the CLI shows about it.
+SHELL_KEYS = ["command", "description", "timeout"]
 
 
 class CheckReport:
@@ -35,6 +37,7 @@ class CheckReport:
         self.waiting = None
         self.dry_items = []
         self.dry_closes = []
+        self.actions = []  # (item, what Alfred did) for each action the person chose in the session
         self.sources = []
         self.run_dir = None
 
@@ -81,10 +84,10 @@ def tool_list(paths, cfg, adapter, run_dir, refresh=False):
     return listed.init_tools, None
 
 
-def resolve_enabled(cfg, tools, adapter, repo_dir=REPO_DIR):
+def _resolve(names, cfg, tools, adapter, repo_dir):
     known = sources_mod.load_all(repo_dir)
     resolved, problems = {}, {}
-    for name in cfg.enabled_sources():
+    for name in names:
         if name not in known:
             problems[name] = ["no source called %r in sources/" % name]
             continue
@@ -94,6 +97,38 @@ def resolve_enabled(cfg, tools, adapter, repo_dir=REPO_DIR):
         else:
             problems[name] = issues
     return resolved, problems
+
+
+def resolve_watched(cfg, tools, adapter, repo_dir=REPO_DIR):
+    """The watched sources as these tools resolve them, and the problems of those that do not."""
+    return _resolve(cfg.watched_sources(), cfg, tools, adapter, repo_dir)
+
+
+def resolve_lookups(cfg, tools, adapter, repo_dir=REPO_DIR):
+    """The sources in lookup mode, each read through its command (a sources.CommandReader) or
+    its connector as these tools resolve it, and the problems of the others."""
+    known = sources_mod.load_all(repo_dir)
+    readers, problems, connector = {}, {}, []
+    for name in cfg.lookup_sources():
+        chosen = cfg.sources[name]
+        if name in known and not known[name].can_look_up:
+            problems[name] = ["%s cannot be looked up only; set it to watched or off" % known[name].title]
+        elif name in known and chosen.command:
+            readers[name] = sources_mod.CommandReader(known[name], chosen.command, chosen.subcommands)
+        else:
+            connector.append(name)
+    lookups, more = _resolve(connector, cfg, tools, adapter, repo_dir)
+    lookups.update(readers)
+    problems.update(more)
+    return lookups, problems
+
+
+def lookup_commands(lookups) -> dict:
+    """The lookup commands the shell tool may run, each with the guard's decision for it."""
+    commands = {}
+    for found in lookups.values():
+        commands.update(found.lookup_commands())
+    return commands
 
 
 def since_for(seen, name, now, cfg):
@@ -112,24 +147,28 @@ def style_text(paths) -> str:
     return "\n\n".join(parts) or "The person has added no style guides."
 
 
-def prepare(paths, cfg, resolved, store, now, dry_run, run_dir, extra=None):
+def prepare(paths, cfg, resolved, lookups, store, now, dry_run, run_dir, extra=None):
     _private_write(run_dir / "CHECK.md", (REPO_DIR / "instructions" / "check.md").read_text(encoding="utf-8"))
-    return write_context(paths, cfg, resolved, store, now, dry_run, run_dir, extra)
+    return write_context(paths, cfg, resolved, lookups, store, now, dry_run, run_dir, extra)
 
 
-def write_context(paths, cfg, resolved, store, now, dry_run, run_dir, extra=None):
+def write_context(paths, cfg, resolved, lookups, store, now, dry_run, run_dir, extra=None):
     """Copy into run_dir what a model needs to judge new activity: the triage and drafting rules,
-    the person's preferences and style, each source's instructions, and context.json (the time,
-    and for each source where to look from and its tool names, plus any extra fields), with the
-    open items, the standing mail drafts and what was already judged."""
+    the person's preferences and style, each watched source's instructions and each lookup
+    source's lookup instructions, and context.json (the time, for each watched source where to
+    look from and its tool names, and for each lookup source its lookup tools, plus any extra
+    fields), with the open items, the standing mail drafts and what was already judged."""
     instructions = REPO_DIR / "instructions"
     _private_write(run_dir / "TRIAGE.md", (instructions / "triage.md").read_text(encoding="utf-8"))
     _private_write(run_dir / "DRAFTING.md", (instructions / "drafting.md").read_text(encoding="utf-8"))
+    _private_write(run_dir / "RESEARCH.md", (instructions / "research.md").read_text(encoding="utf-8"))
     prefs = paths.preferences_file.read_text(encoding="utf-8") if paths.preferences_file.exists() \
         else "The person has not written any preferences yet."
     _private_write(run_dir / "PREFERENCES.md", prefs)
     _private_write(run_dir / "STYLE.md", style_text(paths))
     seen = store.load_seen()
+    for stale in list(run_dir.glob("source-*.md")) + list(run_dir.glob("lookup-*.md")):
+        stale.unlink()  # a session folder is reused, and a source may have changed its mode
     context_sources = []
     for name, found in sorted(resolved.items()):
         _private_write(run_dir / ("source-%s.md" % name),
@@ -138,13 +177,19 @@ def write_context(paths, cfg, resolved, store, now, dry_run, run_dir, extra=None
         tools = {bare: actual for bare, actual in found.names.items()
                  if bare in found.server.get("read", []) or
                  (not dry_run and bare in found.server.get("draft", []))}
-        context_sources.append({"name": name, "since": iso(since),
+        context_sources.append({"name": name, "title": found.source.title, "since": iso(since),
                                 "since_epoch": int(since.timestamp()),
                                 "drafts_to": found.source.drafts_to, "tools": tools})
+    context_lookups = []
+    for name, found in sorted(lookups.items()):
+        _private_write(run_dir / ("lookup-%s.md" % name),
+                       found.source.lookup_instructions.read_text(encoding="utf-8"))
+        context_lookups.append(dict({"name": name}, **found.lookup_context()))
     local = now.astimezone()
     context = {
         "now": iso(now), "local_time": local.strftime("%Y-%m-%d %H:%M %Z"),
-        "dry_run": dry_run, "sources": context_sources, "result_schema": "alfred.result.v1",
+        "dry_run": dry_run, "sources": context_sources, "lookups": context_lookups,
+        "lookups_per_item": cfg.lookups_per_item, "result_schema": "alfred.result.v1",
     }
     context.update(extra or {})
     write_json(run_dir / "context.json", context)
@@ -230,11 +275,16 @@ def unshown_drafts(doc, writes) -> dict:
     return {draft_id: written for draft_id, written in writes.items() if draft_id not in shown}
 
 
-def guard_rules(adapter, run_dir, resolved, dry_run):
+def guard_rules(adapter, run_dir, resolved, lookups, dry_run):
     allow = {adapter.READ_TOOL: {"path_prefix": str(run_dir)}}
     structured = getattr(adapter, "STRUCTURED_TOOL", None)
     if structured:
         allow[structured] = {}
+    for found in lookups.values():
+        allow.update(found.lookup_rules())
+    commands = lookup_commands(lookups)
+    if commands:
+        allow[adapter.SHELL_TOOL] = {"commands": commands, "allowed_keys": SHELL_KEYS}
     for found in resolved.values():
         allow.update(found.guard_rules("read"))
         if not dry_run:
@@ -310,20 +360,23 @@ def _run(paths, cfg, adapter, store, run_dir, started, dry_run, cancel, report):
     tools, error = tool_list(paths, cfg, adapter, run_dir)
     if error:
         return error
-    resolved, problems = resolve_enabled(cfg, tools, adapter)
-    for name, issues in problems.items():
+    resolved, problems = resolve_watched(cfg, tools, adapter)
+    lookups, lookup_problems = resolve_lookups(cfg, tools, adapter)
+    for name, issues in sorted(list(problems.items()) + list(lookup_problems.items())):
         report.sources.append({"name": name, "ok": False, "note": "; ".join(issues)[:300]})
     if not resolved:
         return "no source is ready: run `alfred doctor`"
-    doc = prepare(paths, cfg, resolved, store, started, dry_run, run_dir)
-    rules = guard_rules(adapter, run_dir, resolved, dry_run)
+    doc = prepare(paths, cfg, resolved, lookups, store, started, dry_run, run_dir)
+    rules = guard_rules(adapter, run_dir, resolved, lookups, dry_run)
     write_json(run_dir / "guard-rules.json", rules)
     structured = getattr(adapter, "STRUCTURED_TOOL", None)
     allow = [tool for tool in sorted(rules["allow"]) if tool != structured]
     deny = sorted(t for t in tools if adapter.is_connection_tool(t) and t not in rules["allow"])
-    outcome = adapter.run(run_dir, CHECK_PROMPT, allow=allow, deny=deny,
-                          guard_rules=run_dir / "guard-rules.json", schema=result_schema(),
-                          model=cfg.model, timeout=cfg.timeout_minutes * 60, cancel=cancel)
+    builtin = [adapter.READ_TOOL] + ([adapter.SHELL_TOOL] if adapter.SHELL_TOOL in rules["allow"] else [])
+    outcome = adapter.run(run_dir, CHECK_PROMPT, allow=[tool for tool in allow if tool != adapter.SHELL_TOOL],
+                          deny=deny, guard_rules=run_dir / "guard-rules.json", schema=result_schema(),
+                          model=cfg.model, timeout=cfg.timeout_minutes * 60, tools=",".join(builtin),
+                          cancel=cancel)
     writes = draft_writes(resolved, outcome.tool_calls)
     unshown = writes
     try:
@@ -332,9 +385,10 @@ def _run(paths, cfg, adapter, store, run_dir, started, dry_run, cancel, report):
         result, error = parse_result(outcome)
         if error:
             return error
+        result.pop("actions", None)  # only the person chooses an action, in the session
         write_json(run_dir / "result.json", result)
         if dry_run:
-            keep_enabled(result, resolved)
+            keep_watched(result, resolved)
             report.sources.extend(result["sources"])
             report.dry_items = [merge.clean_upsert(up) for up in result["upsert"]]
             report.dry_closes = result["close"]
@@ -347,13 +401,14 @@ def _run(paths, cfg, adapter, store, run_dir, started, dry_run, cancel, report):
         name_unshown(store, unshown)
 
 
-def keep_enabled(result, resolved) -> None:
-    """Drop whatever a result says about a source that was not read, or under another's key."""
-    enabled = set(resolved)
-    result["upsert"] = [up for up in result["upsert"] if up.get("source") in enabled
+def keep_watched(result, resolved) -> None:
+    """Drop whatever a result says about a source that was not read for new activity (one not
+    watched, or only looked up in), or under another's key."""
+    watched = set(resolved)
+    result["upsert"] = [up for up in result["upsert"] if up.get("source") in watched
                         and up.get("key", "").split(":", 1)[0] == up.get("source")]
-    result["close"] = [c for c in result["close"] if c.get("key", "").split(":", 1)[0] in enabled]
-    result["skip"] = [s for s in result["skip"] if s.get("key", "").split(":", 1)[0] in enabled]
+    result["close"] = [c for c in result["close"] if c.get("key", "").split(":", 1)[0] in watched]
+    result["skip"] = [s for s in result["skip"] if s.get("key", "").split(":", 1)[0] in watched]
 
 
 def apply_checked(store, cfg, resolved, result, started, writes, report, event="check", **fields):
@@ -361,17 +416,22 @@ def apply_checked(store, cfg, resolved, result, started, writes, report, event="
     markers, the status and one event. started is when the reading began: the person's own
     actions after it win. Returns the drafts the result's session created that the list does
     not show, for name_unshown."""
-    keep_enabled(result, resolved)
+    keep_watched(result, resolved)
     report.sources.extend(result["sources"])
     now = now_utc()
     now_iso = iso(now)
     read_ok = {entry["name"] for entry in result["sources"] if entry.get("ok")} & set(resolved)
+    held_back = []
+    org = research.org_domains(store.paths.preferences_file.read_text(encoding="utf-8")
+                               if store.paths.preferences_file.exists() else "")
 
     def apply(doc):
         keep_own_drafts(doc, result, writes)
+        held_back.append(research.hold_back(result["upsert"], org, doc.get("items", [])))
         summary = merge.apply_result(doc, result, iso(started), now_iso)
         for item in summary.new:
             item["asked"]["last_told_at"] = now_iso
+        report.actions = merge.apply_actions(doc, result.get("actions") or [], now_iso)
         reminded = remind.remind(doc, now, cfg, read_ok)
         return summary, unshown_drafts(doc, writes), reminded, remind.waiting(doc)
     report.summary, unshown, report.reminded, report.waiting = store.update_items(apply)
@@ -386,7 +446,7 @@ def apply_checked(store, cfg, resolved, result, started, writes, report, event="
     store.save_status(status)
     store.event(event, new=len(report.summary.new), updated=len(report.summary.updated),
                 reopened=len(report.summary.reopened), closed=len(report.summary.closed),
-                reminded=len(report.reminded), **fields)
+                reminded=len(report.reminded), held_back=held_back[-1], **fields)
     report.ok = True
     return unshown
 

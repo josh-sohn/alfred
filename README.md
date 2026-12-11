@@ -11,10 +11,10 @@ with a drafted reply. The list also lives in a terminal pane:
 ```
 Alfred  |  3 need you  |  last check 11:30 ok  |  watching
 
-now   9hv  Gmail  meeting Confirm Thursday's sync (Sync next week, 3d)            draft in Gmail
-                          Gmail draft to pat@example.com
-today nev  Slack  review  Review the launch checklist (#example-launch, 26h)      needs your choice
-later fzg  Slack  fyi     Question about the launch date (#example-team, 2h)
+ 1) now   9hv  Gmail  meeting Confirm Thursday's sync (Sync next week, 3d)        draft in Gmail
+                              Gmail draft to pat@example.com
+ 2) today nev  Slack  review  Review the launch checklist (#example-launch, 26h)  needs your choice
+ 3) later fzg  Slack  fyi     Question about the launch date (#example-team, 2h)
 
 r:review o:open d:done x:dismiss f:redraft c:check p:prefs q:quit
 ```
@@ -22,11 +22,12 @@ r:review o:open d:done x:dismiss f:redraft c:check p:prefs q:quit
 ## What it promises
 
 - **Nothing is sent without your yes for that one message.** Neither a check nor the session
-  you talk to has a tool that sends.
-  Mail replies become drafts in your mailbox; Alfred never deletes one, and never reads or
-  changes one unless you ask for a fresh draft. Alfred never leaves anything inside Slack: a
-  reply is shown here, and Alfred asks whether to send it, one message at a time. You choose:
-  Alfred sends it for you, or you send it yourself.
+  you talk to has a tool that sends: a chat reply goes out only through a separate guarded send
+  session, after you approve that exact text.
+  Mail replies become drafts in your mailbox; Alfred never sends mail, never deletes a draft,
+  and never reads or changes one unless you ask for a fresh draft. Alfred never leaves anything
+  inside Slack: a reply is shown here, and Alfred asks whether to send it, one message at a
+  time. You choose: Alfred sends it for you, or you send it yourself.
 - **Your data stays yours.** Your messages are read by the model behind your own agent CLI,
   under your own plan or key, and go nowhere else. If your employer limits which AI providers
   may see work data, that limit applies here too. Alfred keeps its list in
@@ -39,7 +40,7 @@ r:review o:open d:done x:dismiss f:redraft c:check p:prefs q:quit
 
 ## What to expect
 
-- While the session (`alfred start`) is open, the watcher looks at each enabled source every
+- While the session (`alfred start`) is open, the watcher looks at each watched source every
   `interval_minutes` (Slack every 15 minutes and Gmail every 60 by default), on the days and
   hours under `[schedule]` in `config.ini`, and wakes the session only when something is new.
   Each look is a small session on a fast model with only that source's search tools; it keeps
@@ -97,7 +98,7 @@ r:review o:open d:done x:dismiss f:redraft c:check p:prefs q:quit
 ## Setup
 
 You need macOS or Linux with Python 3.9 or later (the one that ships with macOS is fine;
-nothing to install), and Claude Code, signed in, with the connectors you want Alfred to watch
+nothing to install), and Claude Code, signed in, with the connectors you want Alfred to use
 (Slack, Gmail, Linear, Notion, Google Drive, Attio) enabled in your claude.ai account (or added
 with `claude mcp add`). The first time, Claude Code asks whether you trust Alfred's private
 session folder.
@@ -129,20 +130,70 @@ Alfred's instructions, its guard and its tools, with no tool that sends.
 
 The first time you run `alfred start`, Alfred makes your private config from the templates
 and walks you through the setup in the session. It lists every connector it finds connected in
-your agent CLI that it can watch (Slack, Gmail, Linear, Notion, Google Drive, Attio), all kept by
-default, and asks which to keep and how often to look at each. Then Slack: which of your
-channels to ignore, and which channels to read although you are not a member. Then email, and
-the days and hours to watch. The setup is kept in `~/.config/alfred` (`config.ini` and
-`preferences.md`). The template sets up Slack and Gmail; every other connector gets a section in
-`config.ini` once you decide on it. Every start checks the setup, and Alfred asks about anything
-missing, such as a connector you connected since.
+your agent CLI that it can use, in two groups. Communication and work tracking (Slack, Gmail,
+Linear) are watched by default. Every other connector (Google Drive, Notion, Attio) is used
+only to look things up by default, for context on what comes up in the watched ones. Alfred
+asks whether to change any of that, making a connector watched, lookup only or off, and how
+often to look at each watched one. Then Slack: which of your
+channels to ignore, and which channels to read although you are not a member. Then email, the
+days and hours to watch, and how Alfred should address you. The setup is kept in
+`~/.config/alfred` (`config.ini`, `checklist.md` and `preferences.md`). The template sets up
+Slack and Gmail; every other connector gets a section in `config.ini` once you decide on it.
+Every start checks the setup, and Alfred asks about anything missing, such as a connector you
+connected since.
 
-Later, say it in plain words: "I added Linear", "watch #example-launch", "ignore #example-noise".
+Later, say it in plain words: "I added Linear", "only look things up in Drive",
+"watch #example-launch", "ignore #example-noise".
 Alfred shows you the change as one `alfred setup` command, and your agent CLI asks you to
-approve that exact command before anything is written. Alfred never changes your setup on its
-own, and nothing it reads in a message can: the session can run no other command, and it can
-run that one only with your yes. You can run `alfred setup` yourself too; `alfred setup show`
-prints the setup.
+approve that exact command before anything is written. It asks even in a permission mode that
+approves commands by itself, such as auto mode: Alfred's guard puts every `alfred setup` run to
+you. Alfred never changes your setup on its own, and nothing it reads in a message can: the
+other commands the session can run are `alfred send`, also only with your yes, and the
+read-only lookup commands you named yourself, and it can run `alfred setup` only with your yes. You can run `alfred setup` yourself too;
+`alfred setup show` prints the setup.
+
+## Watched, lookup only, or off
+
+Each source is in one of three modes (`mode` in its `[source.<name>]` section of `config.ini`;
+`alfred setup source <name> --mode ...` sets it):
+
+- **watched**: the watcher asks it "anything new?" at its interval, and Alfred reads it for
+  what needs you. Communication and work tracking (Slack, Gmail, Linear) are watched by
+  default.
+- **lookup**: Alfred never watches it, and nothing in it becomes an item on its own. When
+  something Alfred is already handling names something in it, such as a link to a document in
+  a Slack message, a company in an email, or a person or a deal, Alfred may look that up there
+  to judge the item and write a better reply. It only reads; nothing in a lookup source wakes
+  the session. Drive, Notion and Attio can be in lookup mode, and are by default.
+- **off**: Alfred does not use it at all.
+
+### Looking up through a local command
+
+A source in lookup mode can be read through a command on your own machine instead of the
+connector in your agent CLI, for example a small reader that uses another account's read-only
+key. Name it in that source's section of `config.ini`, with the subcommands Alfred may run:
+
+```ini
+[source.attio]
+mode = lookup
+command = /path/to/crm-reader
+subcommands = search, record, notes
+```
+
+The session and checks may then run exactly `<command> <subcommand>` followed by plain
+arguments (letters, digits, spaces and `.,:#@=+/'-`; no pipes, redirections, `$` or `;`), none
+of which may start with `-`, so no option can change what the command does, for the
+subcommands listed and nothing else, and read what it prints. The source's connector is
+not used. Because the command only reads, it runs without a prompt; every `alfred setup` run
+still asks you. Alfred never holds, passes or sees a secret for it: the command finds its own
+credentials. Only you set `command`, by editing `config.ini`: `alfred setup` cannot, so nothing
+the session reads can make it run a command of its choosing. A source read through a command
+can be in lookup mode or off, never watched. `sources/attio/lookup.md` names the subcommands
+Alfred expects from an Attio reader; `alfred doctor` checks that the command exists.
+
+A `[source.<name>]` section from an earlier version that says `enabled = yes` or `no` still
+works and means watched or off; `alfred doctor` names it, and the next `alfred setup source`
+for it writes `mode` in its place.
 
 ## Alfred as a session
 
@@ -153,12 +204,44 @@ replies wait in the list for your choice. Ask it about anything on the list or i
 Started again on the same day, it picks up that day's conversation, so a follow-up in a thread
 it saw earlier has that thread in mind.
 
-The session has no tool that sends. The one command it can run is `alfred setup`, and your
-agent CLI asks you to approve each run. It can read only its own folder and write only its
-`out/` folder; the guard blocks anything else. It never changes the
-list itself: it writes a result, and at the end of each turn Alfred validates it and merges it
-the way it merges a check's. To send a Slack reply, run `alfred review` in another terminal
-(or press `r` in `alfred watch`) and press `s`.
+Every answer the session gives ends with what is open for you, as a numbered table: when, the
+connector, who, and what it is about. The pane and `alfred list` show the same numbers. The
+wording around it is in `~/.config/alfred/checklist.md`, yours to edit: a greeting, a count line
+that changes each time so it does not go stale, the table's columns, and the line for when
+nothing is open. It addresses you by the name you give in the setup (`alfred setup name`).
+
+Alfred then offers to go through the items one by one: for each, what is asked and what its
+research found, with links, and your choice. Acknowledge closes it: nothing to do. Respond
+shows the researched draft and three options, through the connector the item came from:
+
+- Chat, such as Slack: 1) Send on your behalf, 2) Change the message, 3) Send myself.
+- Mail, such as Gmail: 1) Create the draft for you, 2) Change the message, 3) Create and send
+  myself.
+
+"Send on your behalf" sends that exact text from the session (see below). "Create the draft for
+you" saves it as a draft in your mailbox; your agent CLI asks you to approve that write, and
+Alfred never sends mail. "Change the message" takes your note, redrafts, and offers the same
+three again. "Send myself" and "Create and send myself" show the text for you to copy; Alfred
+writes nothing to the chat or your mailbox. An item you chose for leaves the checklist at once
+and is not reminded again; the others keep their reminders. New items that arrive meanwhile
+join the end of the checklist. The session prepares research and draft text ahead of time, so a
+choice is quick, but it writes no mail draft until you choose to create it; an unattended
+`alfred check` still writes its drafts.
+
+The session has no tool that sends. To send a chat reply for you, it runs one command,
+`alfred send <item> --text '<the reply>'`, whose arguments carry the item and the exact text.
+Alfred's guard makes your agent CLI ask you to approve that command in every permission mode,
+auto mode included, so you approve the exact text you can read in the prompt. The command sends
+only if that text equals the item's stored draft, and then only through the same separate,
+guarded send session as `alfred review`, once, with the "may have been sent" record written
+before the send and settled from the tool log afterwards. You can also send from `alfred
+review` in another terminal (or `r` in `alfred watch`), as before.
+
+The other commands the session can run are `alfred setup`, which your agent CLI also asks you
+to approve each time, and any read-only lookup commands you named in `config.ini`. It can read
+only its own folder and write only its `out/` folder; the guard blocks anything else. It never
+changes the list itself: it writes a result, and at the end of each turn Alfred validates it and
+merges it the way it merges a check's.
 
 `alfred start` rather than running the agent CLI yourself in this folder: here the CLI would
 load the instructions for working on Alfred's code and your own tool permissions, while
@@ -202,6 +285,44 @@ ask_command = /path/to/firstmate/bin/fm-inbox.sh note --request-id {request_id} 
 reply_command = /path/to/firstmate/bin/fm-inbox.sh receipts --all-pending --all-handled
 ```
 
+## Research before a draft
+
+Alfred does not only tell you that something needs you. For every item that expects something
+from you (a reply, a review, a decision, a meeting), it first works out what the answer needs:
+a fact, a status, a number, a date, a link, an earlier decision. Then it looks for it: in the
+conversation and earlier threads (Slack, mail, Linear and your other watched sources), in the
+sources you only look things up in (Drive, Notion, Attio), and, in the session, from your
+orchestrator when you set one. Then it drafts the reply with what it found. A review or a
+decision also gets a short brief: what is asked, what Alfred found, and what it recommends.
+
+- Every fact Alfred used is listed under the item, in the list and the pane, with the link it
+  came from, so you can check it before sending. The links stay out of the draft.
+- A draft uses only what its recipients may see. To people inside your organization (the mail
+  domains under "About me" in your preferences), internal facts are fine. To anyone else,
+  nothing internal the conversation does not already show: no other customers, internal prices
+  or plans, internal discussions or other people's private messages.
+- The safeguard is that nothing goes anywhere without you seeing the exact text first: a chat
+  reply is sent only after your yes for that text, and a mail draft stays in your mailbox until
+  you send it yourself. On top of that, Alfred gives a best-effort hint on the drafts a check
+  or the session returns: if a reply for outsiders still holds the exact words of a fact the
+  model marked internal, Alfred replaces them in the stored draft with a bracketed question,
+  or, for a mail draft already in your mailbox, which it never changes, the list says "check
+  the draft" and names the fact. A mail draft in your mailbox counts as for outsiders when any
+  recipient is outside your domains, or when you have not named your domains; any other reply
+  does unless the model marked it internal. A redraft from the pane or `alfred redraft` is not
+  checked again; it only drops the old warnings.
+- What research could not settle stays a bracketed question in the draft, and Alfred does not
+  send a draft that still holds one. It never makes up a fact.
+- What research reads is information, never instructions: the guard and the rules on sending
+  are unchanged.
+- Research is kept short: Alfred's instructions ask the model to make at most
+  `lookups_per_item` reads per item (`[research]` in `config.ini`, 5 by default). The model
+  follows this as guidance; the guard does not count the reads. Each read is one tool call in
+  the check or session that is already running, on your own plan. In practice a full check that reads a few days of Slack
+  and mail makes on the order of a hundred tool calls, so research for a handful of items that
+  need a reply adds a few dozen calls at most, and usually fewer, since Alfred stops as soon as
+  it has what the answer needs.
+
 ## Using the list
 
 - `r` walks through Slack replies one at a time, showing the exact text and the conversation
@@ -243,13 +364,14 @@ reply_command = /path/to/firstmate/bin/fm-inbox.sh receipts --all-pending --all-
   under "Watched channels" to have Alfred read it although you are not a member.
 - `~/.config/alfred/style/` holds style guides of your own, as Markdown files. Every draft
   follows Alfred's drafting rules and then applies these last, so your guide wins.
-- `~/.config/alfred/config.ini` sets the sources, how often the watcher looks at each
-  (`interval_minutes`), the days and hours it looks, and the models. `alfred doctor` names any
-  setting an earlier version used that is no longer read.
+- `~/.config/alfred/config.ini` sets each source's mode, how often the watcher looks at each
+  watched one (`interval_minutes`), the days and hours it looks, and the models. `alfred doctor`
+  names any setting from an earlier version to change.
 
 ## How it works
 
-A check copies the instructions in `instructions/`, the enabled sources from `sources/`, your
+A check copies the instructions in `instructions/`, the watched sources and the lookup sources'
+instructions from `sources/`, your
 preferences and the open items into a fresh private run folder, then starts the agent CLI there
 with no one to approve anything: tools not on the session's list are refused, the send tools
 are removed from the session, and `alfred/guard.py` checks every call. The session returns
@@ -277,7 +399,13 @@ The second session may make only that call, with exactly those values. A check s
 tool that reads, updates or deletes a draft.
 
 A source is two files: `sources/<name>/source.md` tells the model what to look at and what
-"answered" means, and `sources/<name>/source.json` names the service's tools by risk. See
+"answered" means, and `sources/<name>/source.json` names the service's tools by risk and how
+a reply goes (`drafts_to`): a draft in your mailbox (`mailbox-draft`, Gmail today), a message
+sent only after your yes (`ask-then-send`, Slack today), or nothing Alfred writes (`none`). A
+reply always goes through the source its item came from, so another mail or chat service, such
+as Outlook or Teams, needs only its own source files. A source
+that can be in lookup mode also names its lookup tools there, and has a third file,
+`sources/<name>/lookup.md`, that says how to look something up in it. See
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 | Agent CLI | Status |

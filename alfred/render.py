@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import functools
 import textwrap
 
 from alfred import merge, sources
@@ -10,14 +9,9 @@ from alfred.state import parse_iso
 from alfred.text import clean, clean_block
 
 
-@functools.lru_cache(maxsize=1)
-def _titles():
-    return {name: source.title for name, source in sources.load_all().items()}
-
-
 def source_label(name) -> str:
     """A source's short name, as its source.json titles it."""
-    return _titles().get(name) or clean(name or "other", 12)
+    return clean(sources.title(name) or "other", 12)
 
 
 def age(stamp, now) -> str:
@@ -36,14 +30,16 @@ def note(item) -> str:
     draft = item.get("draft") or {}
     if merge.maybe_sent(item):
         return "may have been sent"
+    if (item.get("research") or {}).get("warnings"):
+        return "check the draft"
     if item.get("status") == "awaiting_choice":
         return "needs your choice"
     if item.get("status") == "waiting_on_you":
         return "you're sending it"
     if draft.get("needs_input"):
         return "draft needs input"
-    if draft.get("to") == "gmail" and draft.get("gmail_draft_id"):
-        return "draft out of date" if draft.get("outdated") else "draft in Gmail"
+    if merge.in_mailbox(draft) and draft.get("gmail_draft_id"):
+        return "draft out of date" if draft.get("outdated") else "draft in %s" % source_label(draft["to"])
     if draft.get("text"):
         return "draft ready"
     return ""
@@ -55,7 +51,7 @@ def local_hhmm(stamp) -> str:
 
 
 def header(doc, status, watching, checking) -> str:
-    count = len(merge.visible(doc))
+    count = len(merge.checklist(doc))
     parts = ["Alfred", "%d %s you" % (count, "needs" if count == 1 else "need")]
     last = status.get("last_result") or {}
     if checking:
@@ -83,27 +79,44 @@ def _middle(title, where, waited, room) -> str:
     return clean(title, max(8, room - len(suffix))) + suffix
 
 
-def row(item, now, width) -> str:
+def row(item, now, width, number) -> str:
     label = source_label(item.get("source"))
     waited = age(item.get("asked_at") or item.get("first_seen_at"), now)
     if merge.reminded(item):
         waited = ", ".join(p for p in (waited, "reminded %dx" % merge.reminded(item)) if p)
-    left = "%-5s %-4s %-6s %-7s " % (item.get("urgency", ""), item["id"], label, item.get("kind", ""))
+    left = "%2d) %-5s %-4s %-6s %-7s " % (number, item.get("urgency", ""), item["id"], label,
+                                          item.get("kind", ""))
     room = max(20, width - len(left) - NOTE_WIDTH - 2)
     middle = _middle(clean(item.get("title")), clean(item.get("where"), 30), waited, room)
     line = ("%s%-*s  %s" % (left, room, middle[:room], note(item))).rstrip()
     indent = " " * len(left)
-    return "\n".join([line] + [indent + part for part in
-                                textwrap.wrap(clean(mail_draft(item)), max(20, width - len(left)))])
+    room = max(20, width - len(left))
+    found = [indent + piece for part in research_lines(item)  # wrapped, a link kept whole
+             for piece in textwrap.wrap(clean(part), room, subsequent_indent="  ",
+                                        break_long_words=False, break_on_hyphens=False)]
+    return "\n".join([line] + [indent + part for part in textwrap.wrap(clean(mail_draft(item)), room)]
+                     + found)
+
+
+def research_lines(item) -> list:
+    """What research found for the item, for the person to check before sending: the brief, each
+    fact with the link it came from, and any warning about the draft. One line each, uncut."""
+    research = item.get("research") or {}
+    lines = ["Brief: %s" % research["brief"]] if research.get("brief") else []
+    for fact in research.get("facts") or []:
+        lines.append("- %s%s%s" % (fact.get("text"), " (internal)" if fact.get("internal") else "",
+                                   " %s" % fact["link"] if fact.get("link") else ""))
+    lines += ["Check: %s" % warning for warning in research.get("warnings") or []]
+    return lines
 
 
 def mail_draft(item) -> str:
     """Where a mail draft in the mailbox goes, and whether newer mail came after it."""
     draft = item.get("draft") or {}
-    if draft.get("to") != "gmail" or not draft.get("gmail_draft_id"):
+    if not merge.in_mailbox(draft) or not draft.get("gmail_draft_id"):
         return ""
     recipients = ", ".join(draft.get("recipients") or []) or "no recipients"
-    return "Gmail draft to %s%s" % (recipients, ", written before the latest mail"
+    return "%s draft to %s%s" % (source_label(draft["to"]), recipients, ", written before the latest mail"
                                      if draft.get("outdated") else "")
 
 
@@ -112,11 +125,11 @@ KEYS = "r:review o:open d:done x:dismiss f:redraft c:check p:prefs q:quit"
 
 def render_list(doc, status, now, width=100, watching=None, checking=None, message="") -> str:
     lines = [header(doc, status, watching, checking), ""]
-    items = merge.visible(doc)
+    items = merge.checklist(doc)
     if not items:
         lines.append("Nothing needs you right now.")
-    for item in items:
-        lines.append(row(item, now, width))
+    for number, item in enumerate(items, 1):
+        lines.append(row(item, now, width, number))
     error = status.get("last_error")
     if error and not (status.get("last_result") or {}).get("ok", True):
         lines += ["", "Last check failed: %s" % clean(error, width - 20)]
@@ -129,15 +142,16 @@ def render_list(doc, status, now, width=100, watching=None, checking=None, messa
 def destination(item) -> str:
     draft = item.get("draft") or {}
     refs = item.get("refs") or {}
-    if draft.get("to") == "slack":
+    if merge.sends(draft):
         channel = clean(refs.get("channel_id"), 40)
         if not channel:
-            return "for Slack, with no conversation to reply in"
+            return "for %s, with no conversation to reply in" % source_label(draft["to"])
         if refs.get("thread_ts"):
             return "replying in %s, thread %s" % (channel, clean(refs["thread_ts"], 40))
         return "replying in %s, not in a thread" % channel
-    if draft.get("to") == "gmail":
-        return "saved in Gmail" if draft.get("gmail_draft_id") else "for Gmail"
+    if merge.in_mailbox(draft):
+        where = source_label(draft["to"])
+        return "saved in %s" % where if draft.get("gmail_draft_id") else "for %s" % where
     return "not sent anywhere"
 
 
@@ -156,6 +170,12 @@ def render_detail(item, width=100) -> str:
         lines += textwrap.wrap('"%s"' % excerpt, width) + [""]
     if merge.maybe_sent(item):
         lines += ["This reply may have been sent, check first.", ""]
+    found = research_lines(item)
+    if found:
+        lines += ["What Alfred found:"]
+        for part in found:
+            lines += textwrap.wrap(clean(part), width - 2, initial_indent="  ", subsequent_indent="    ")
+        lines.append("")
     if draft.get("text"):
         lines.append("Draft, %s%s:" % (destination(item),
                                        ", needs your input" if draft.get("needs_input") else ""))

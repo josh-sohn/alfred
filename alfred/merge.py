@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 from datetime import timedelta
 
+from alfred import sources
 from alfred.state import iso, parse_iso
 from alfred.text import draft_text, has_open_question
 
@@ -21,6 +22,8 @@ ID_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
 LIMITS = {"key": 300, "title": 200, "why": 240, "from": 120, "where": 160, "excerpt": 400,
           "link": 1000, "asked_at": 40, "last_activity": 120}
 DRAFT_LIMIT = 6000
+BRIEF_LIMIT = 800
+MAX_FACTS = 8
 COPIED = ("kind", "urgency", "title", "why", "from", "where", "excerpt", "link", "asked_at",
           "last_activity")
 
@@ -45,12 +48,14 @@ def clean_upsert(up) -> dict:
     out["urgency"] = up.get("urgency")
     out["refs"] = {str(k): _trim(v, 200) for k, v in (up.get("refs") or {}).items()
                    if isinstance(v, (str, int, float))}
+    out["research"] = clean_research(up.get("research"))
     draft = up.get("draft") or {}
     text = draft_text(_trim(draft.get("text"), DRAFT_LIMIT))
     if text:
         out["draft"] = {
             "text": text,
-            "to": draft.get("to", "none"),
+            "to": reply_to(up),
+            "audience": "internal" if draft.get("audience") == "internal" else "external",
             "based_on": _trim(draft.get("based_on"), 120),
             "needs_input": has_open_question(text),
             "gmail_draft_id": _trim(draft.get("gmail_draft_id"), 200),
@@ -64,6 +69,28 @@ def clean_upsert(up) -> dict:
     return out
 
 
+def reply_to(up) -> str:
+    """Where an upsert's draft goes: through the source its item came from, or "none"."""
+    return "none" if (up.get("draft") or {}).get("to", "none") == "none" else str(up.get("source", ""))
+
+
+def clean_research(research):
+    """What research found for an item (see alfred/research.py), trimmed, or None."""
+    research = research or {}
+    facts = [{"text": _trim(fact.get("text"), 300), "link": _trim(fact.get("link"), 1000),
+              "internal": bool(fact.get("internal")), "value": _trim(fact.get("value"), 200)}
+             for fact in (research.get("facts") or [])[:MAX_FACTS] if isinstance(fact, dict)]
+    out = {"brief": _trim(research.get("brief"), BRIEF_LIMIT), "facts": facts,
+           "warnings": [_trim(warning, 400) for warning in research.get("warnings") or []][:MAX_FACTS]}
+    return out if out["brief"] or facts or out["warnings"] else None
+
+
+def without_warnings(research):
+    """What research found for an item whose draft was replaced: its warnings described the old
+    draft, so they go."""
+    return clean_research(dict(research or {}, warnings=[]))
+
+
 def new_id(key, taken) -> str:
     digest = hashlib.sha1(key.encode("utf-8")).digest()
     chars = "".join(ID_ALPHABET[b % len(ID_ALPHABET)] for b in digest)
@@ -74,9 +101,19 @@ def new_id(key, taken) -> str:
     raise ValueError("cannot make a unique id")
 
 
+def sends(draft) -> bool:
+    """Is this a reply Alfred sends after the person's yes, through the chat source it is for?"""
+    return sources.delivery((draft or {}).get("to")) == sources.SENDS
+
+
+def in_mailbox(draft) -> bool:
+    """Is this a reply drafted in the person's mailbox, through the mail source it is for?"""
+    return sources.delivery((draft or {}).get("to")) == sources.MAILBOX
+
+
 def open_status(item) -> str:
     draft = item.get("draft") or {}
-    if draft.get("to") == "slack" and draft.get("text"):
+    if sends(draft) and draft.get("text"):
         return "awaiting_choice"
     return "open"
 
@@ -105,6 +142,7 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
                 item[field] = up[field]
             item["refs"] = up["refs"]
             item["draft"] = up["draft"]
+            item["research"] = up["research"]
             item["status"] = open_status(item)
             item["asked"] = new_asked(now_iso)
             items.append(item)
@@ -123,6 +161,8 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
             existing["close_reason"] = None
             existing["sent"] = None
             existing["asked"] = new_asked(now_iso)
+            items.remove(existing)
+            items.append(existing)
             summary.reopened.append(existing)
         else:
             summary.updated.append(existing)
@@ -131,10 +171,18 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
         existing["refs"] = up["refs"] or existing.get("refs") or {}
         old_draft = existing.get("draft")
         keep_edit = old_draft and old_draft.get("edited") and (user_acted or not new_activity)
-        if new_round or (up["draft"] is not None and not keep_edit):
+        replaced = new_round or (up["draft"] is not None and not keep_edit)
+        if replaced:
             existing["draft"] = up["draft"]
         elif new_activity and old_draft and old_draft.get("gmail_draft_id"):
             old_draft["outdated"] = True
+        if replaced and up["research"] is None:
+            existing["research"] = without_warnings(existing.get("research"))
+        elif up["research"] is not None:
+            if not replaced:  # a warning about the draft that stays, stays with it
+                kept = (existing.get("research") or {}).get("warnings") or []
+                up["research"]["warnings"] = kept + [w for w in up["research"]["warnings"] if w not in kept]
+            existing["research"] = up["research"]
         existing["updated_at"] = now_iso
         if existing in summary.reopened:
             existing["status"] = open_status(existing)
@@ -190,9 +238,9 @@ def maybe_sent(item) -> bool:
 
 
 def waiting_on(item):
-    """What an open item waits on, for reminders. "choice": a Slack reply waits for the person to
+    """What an open item waits on, for reminders. "choice": a chat reply waits for the person to
     choose who sends it. "your_reply": they said they would send it themselves. "gmail_draft": a
-    mail draft of Alfred's is in their mailbox; a check never reads it, so all it can know is that
+    mail draft of Alfred's is in their mailbox (in whichever mail source; the name stays); a check never reads it, so all it can know is that
     no reply from them has shown up in the thread. "you": anything else they need to act on,
     including a reply that may have been sent. None when it waits on nothing: closed, or kept
     only for their information."""
@@ -208,7 +256,7 @@ def waiting_on(item):
     if item.get("kind") == "fyi":
         return None
     draft = item.get("draft") or {}
-    if draft.get("to") == "gmail" and draft.get("gmail_draft_id"):
+    if in_mailbox(draft) and draft.get("gmail_draft_id"):
         return "gmail_draft"
     return "you"
 
@@ -281,6 +329,42 @@ def visible(doc, include_closed=False):
         item.get("asked_at") or item.get("first_seen_at") or ""))
 
 
+def checklist(doc):
+    """What is open for the person, in the order the session and the pane number it: the open
+    items in the order they were first shown, so a new or reopened one joins at the end, and
+    items shown together in the order the result listed them."""
+    return sorted((item for item in doc.get("items", []) if item.get("status") in OPEN),
+                  key=lambda item: (item.get("asked") or {}).get("first_shown_at")
+                  or item.get("first_seen_at") or "")
+
+
+def apply_actions(doc, actions, now_iso) -> list:
+    """Apply the actions the person chose in the session; each closes its item, which leaves the
+    checklist and is not reminded again. acknowledge: nothing to do, dismissed. respond: done;
+    a mail reply only once its draft is in the mailbox, a Slack reply only once sent (else it
+    stays). myself: they write and send it themselves, done. Returns (item, what Alfred did)."""
+    done = []
+    for action in actions:
+        item = find(doc, action.get("key"))
+        if item is None or item.get("status") not in OPEN:
+            continue
+        draft = item.get("draft") or {}
+        if action.get("action") == "acknowledge":
+            set_status(doc, item["key"], "dismissed", now_iso, reason="acknowledged")
+            done.append((item, "acknowledged"))
+        elif action.get("action") == "myself":
+            set_status(doc, item["key"], "done", now_iso, reason="you send it yourself")
+            done.append((item, "yours to send"))
+        elif in_mailbox(draft) and not draft.get("gmail_draft_id"):
+            done.append((item, "kept: no mail draft was written"))
+        elif sends(draft):
+            done.append((item, "kept: not sent"))
+        else:
+            set_status(doc, item["key"], "done", now_iso, reason="responded")
+            done.append((item, "responded"))
+    return done
+
+
 def kept_drafts(doc):
     """Threads whose Alfred mail draft still stands: key -> draft id. A thread gets a new draft
     only when its item was closed as answered, done or sent, which ends that round of the
@@ -290,7 +374,9 @@ def kept_drafts(doc):
 
 
 def open_snapshot(doc):
-    """What a check needs to know about items already on the list."""
+    """What a check needs to know about items already on the list, with each one's number on
+    the person's checklist (None once they chose an action for it)."""
+    numbers = {item["key"]: number for number, item in enumerate(checklist(doc), 1)}
     snapshot = []
     for item in doc.get("items", []):
         if item.get("status") in CLOSED:
@@ -298,6 +384,8 @@ def open_snapshot(doc):
         draft = item.get("draft") or {}
         snapshot.append({
             "id": item["id"], "key": item["key"], "source": item["source"], "kind": item["kind"],
+            "number": numbers.get(item["key"]), "urgency": item.get("urgency"),
+            "from": item.get("from", ""), "where": item.get("where", ""),
             "status": item["status"], "title": item.get("title", ""),
             "last_activity": item.get("last_activity", ""), "refs": item.get("refs") or {},
             "draft": {"to": draft.get("to"), "text": draft.get("text", ""),

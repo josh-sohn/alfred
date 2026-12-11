@@ -1,8 +1,10 @@
-"""Send one approved Slack reply on the person's behalf.
+"""Send one approved chat reply on the person's behalf.
 
 Called only from `alfred review` after the person presses `s` for that one message, with the
-item exactly as it was on screen. If the stored draft or its destination changed since, nothing
-is sent. The session gets the send tool and nothing else that writes, and the guard blocks any
+item exactly as it was on screen, or from `alfred send <id> --text '...'`, which the session
+runs only after the person approved that exact command, text included, in the agent CLI's
+prompt; that command sends only if the text equals the item's stored draft. If the stored draft
+or its destination changed since, nothing is sent. The session gets the send tool and nothing else that writes, and the guard blocks any
 call whose destination or text differs from what was approved, and any second send. Before
 sending, the session re-reads the conversation and refuses if it moved on since the draft.
 Afterwards Alfred trusts the tool log, not the model's account of it, and a send the guard let
@@ -97,7 +99,7 @@ def send_item(paths, cfg, shown, cancel=None) -> SendResult:
     if merge.maybe_sent(item):
         return SendResult("unknown", "Not sent: an earlier send of this reply may already have gone. "
                                      "Check the conversation, then send it yourself if it is not there.")
-    if item.get("status") != "awaiting_choice" or draft.get("to") != "slack" or not draft.get("text"):
+    if item.get("status") != "awaiting_choice" or not merge.sends(draft) or not draft.get("text"):
         return SendResult("error", "This item has no Slack reply waiting for your choice.")
     if approval(item) != approval(shown):
         return SendResult("changed", "Not sent: the draft or where it goes changed since it was "
@@ -158,6 +160,18 @@ def send_item(paths, cfg, shown, cancel=None) -> SendResult:
     if isinstance(interrupted, Hangup):
         raise interrupted
     return result
+
+
+def send_approved(paths, cfg, ref, text) -> SendResult:
+    """`alfred send`: send item ref's reply if text is exactly its stored draft. The session runs
+    this only after the person approved the command, which shows the text, in the CLI's prompt."""
+    item = merge.find(Store(paths).load_items(), ref)
+    if item is None:
+        return SendResult("error", "No item %s." % ref)
+    if text != (item.get("draft") or {}).get("text"):
+        return SendResult("changed", "Not sent: that text is not the reply Alfred holds for %s. Show "
+                                     "the person the stored draft and ask again." % item["id"])
+    return send_item(paths, cfg, item)
 
 
 def let_through(run_dir, tool) -> bool:

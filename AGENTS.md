@@ -15,7 +15,8 @@ The instructions a *check* follows live in `instructions/` and `sources/`, not h
   with nothing installed.
 - **Nothing is sent without the person's yes for that one message.** A check never has a send
   tool. A send session has exactly one, behind `alfred/guard.py`, and starts only from a
-  keypress in `alfred review`.
+  keypress in `alfred review`, or from `alfred send`, which the session runs only after the
+  person approves that exact command, text included, in the agent CLI's prompt.
 - Tests run with no account and no network: `python3 -m unittest discover -s tests`.
   Never point a test at a real Slack, mail or Linear account.
 

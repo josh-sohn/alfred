@@ -1,4 +1,5 @@
-"""`alfred init`: create the private config, preferences and style folder from templates."""
+"""`alfred init`: create the private config, preferences, checklist wording and style folder
+from templates."""
 
 from __future__ import annotations
 
@@ -9,12 +10,13 @@ from alfred.paths import REPO_DIR, UnsafeLocation
 
 
 def create_missing(paths, out=lambda line: None) -> None:
-    """Make the private folders, and config.ini and preferences.md from the templates where they
-    do not exist yet. A file that exists is kept as it is."""
+    """Make the private folders, and config.ini, preferences.md and checklist.md from the
+    templates where they do not exist yet. A file that exists is kept as it is."""
     paths.ensure()
     templates = REPO_DIR / "templates"
     for name, target in (("config.ini", paths.config_file),
-                         ("preferences.md", paths.preferences_file)):
+                         ("preferences.md", paths.preferences_file),
+                         ("checklist.md", paths.checklist_file)):
         if target.exists():
             out("kept     %s" % target)
             continue

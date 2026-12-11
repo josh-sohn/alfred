@@ -1,9 +1,10 @@
 """`alfred start`: Alfred as a session the person starts and talks to.
 
 The session is the person's agent CLI, interactive, in a private folder (work/ in the session
-directory of the state folder). It reads new activity through the read tools of the enabled
-sources, decides what needs the person, writes mail drafts the way a check does, and keeps
-Slack replies in the list. It has no tool that sends, and the guard blocks anything not listed
+directory of the state folder). It reads new activity through the read tools of the watched
+sources, looks up what an item names through the lookup tools of the sources in lookup mode,
+decides what needs the person, writes mail drafts the way a check does, and keeps Slack
+replies in the list. It has no tool that sends, and the guard blocks anything not listed
 for it: it reads only its own folder and writes only work/out/.
 
 The model never writes Alfred's files. It writes a result to out/result.json, and at the end of
@@ -75,39 +76,59 @@ def ours(paths, event) -> bool:
     return bool(session_id) and event.get("session_id") == session_id
 
 
+def send_command() -> str:
+    """How the session sends a chat reply the person chose to have sent: `<this> <item id> --text
+    '<the exact draft>'`. The guard puts every run to the person in the CLI's prompt."""
+    return "%s send" % shlex.quote(str(REPO_DIR / "bin" / "alfred"))
+
+
 def hook_command(event) -> str:
     """The shell command the harness runs for one of Alfred's hooks."""
     return "%s -I %s hook %s" % (shlex.quote(sys.executable),
                                  shlex.quote(str(REPO_DIR / "bin" / "alfred")), event)
 
 
+def _cached_tools(paths) -> list:
+    return (read_json(paths.tools_cache, None) or {}).get("tools") or []
+
+
 def resolve_cached(paths, cfg):
-    """The enabled sources as the cached tool list resolves them, for a hook (no listing run)."""
+    """The watched sources as the cached tool list resolves them, for a hook (no listing run)."""
     adapter = harness_mod.get(cfg.harness)
-    tools = (read_json(paths.tools_cache, None) or {}).get("tools") or []
-    resolved, _ = check.resolve_enabled(cfg, tools, adapter)
+    tools = _cached_tools(paths)
+    resolved, _ = check.resolve_watched(cfg, tools, adapter)
     return adapter, tools, resolved
 
 
-def guard_rules(adapter, paths, resolved) -> dict:
+def guard_rules(adapter, paths, resolved, lookups) -> dict:
     """The session reads its own folder, writes only out/, calls the read and draft tools of the
-    enabled sources with each draft tool's own argument rules, and runs only `alfred setup`."""
+    watched sources with each draft tool's own argument rules and the lookup tools of the
+    sources in lookup mode, and runs only `alfred setup` and `alfred send`, each run put to the
+    person in the permission prompt whatever the CLI's permission mode, and the lookup commands
+    of sources read through a command, without a prompt since they only read."""
     work = paths.session_work
     allow = {adapter.READ_TOOL: {"path_prefix": str(work)},
              adapter.WRITE_TOOL: {"path_prefix": str(work / "out")},
-             adapter.SHELL_TOOL: {"command_prefix": setup.command_prefix(),
-                                  "allowed_keys": ["command", "description", "timeout"]}}
+             adapter.SHELL_TOOL: {"commands": dict(check.lookup_commands(lookups),
+                                                   **{setup.command_prefix().strip(): "ask"}),
+                                  "text_commands": {send_command(): "ask"},
+                                  "allowed_keys": check.SHELL_KEYS}}
+    for found in lookups.values():
+        allow.update(found.lookup_rules())
     for found in resolved.values():
         allow.update(found.guard_rules("read"))
-        allow.update(found.guard_rules("draft"))
+        for tool, rule in found.guard_rules("draft").items():
+            # a draft in the mailbox only once the person chose to respond, with their yes
+            allow[tool] = dict(rule, decision="ask")
     return {"allow": allow, "counter_file": str(paths.session_dir / "guard-counts.json"),
             "log_file": str(paths.session_dir / "guard.log")}
 
 
 def write_guard_rules(paths, cfg, adapter, tools) -> dict:
     """The rules file the guard reads before each call, so a setup change applies at once."""
-    resolved, _ = check.resolve_enabled(cfg, tools, adapter)
-    rules = guard_rules(adapter, paths, resolved)
+    resolved, _ = check.resolve_watched(cfg, tools, adapter)
+    lookups, _ = check.resolve_lookups(cfg, tools, adapter)
+    rules = guard_rules(adapter, paths, resolved, lookups)
     write_json(paths.session_dir / "guard-rules.json", rules)
     return rules
 
@@ -129,9 +150,14 @@ def refresh(paths, cfg, resolved, store, now) -> None:
     (work / "out").mkdir(parents=True, exist_ok=True)
     for directory in (work, work / "out"):
         directory.chmod(0o700)
-    check.prepare(paths, cfg, resolved, store, now, False, work, extra={
-        "orchestrator": bool(cfg.ask_command), "orchestrator_gets_text": cfg.ask_include_text})
+    lookups, _ = check.resolve_lookups(cfg, _cached_tools(paths), harness_mod.get(cfg.harness))
+    check.prepare(paths, cfg, resolved, lookups, store, now, False, work, extra={
+        "orchestrator": bool(cfg.ask_command), "orchestrator_gets_text": cfg.ask_include_text,
+        "send_command": send_command()})
     write_json(work / "setup.json", setup.status(paths, cfg))
+    checklist = paths.checklist_file if paths.checklist_file.exists() else REPO_DIR / "templates" / "checklist.md"
+    (work / "CHECKLIST.md").write_text(checklist.read_text(encoding="utf-8"), encoding="utf-8")
+    (work / "CHECKLIST.md").chmod(0o600)
 
 
 def reconfigure(paths) -> None:
@@ -167,8 +193,10 @@ def plan_start(paths, out=print):
     that starts the CLI keeps its pid, which is how the hooks know the session is still open.
 
     The session may call the read and draft tools of every connected source, so turning one on
-    in the setup works at once; the guard allows only the enabled ones. It may run a command
-    only through the permission prompt, because the shell tool is never on its allowed list."""
+    in the setup works at once; the guard allows only those of the watched sources and the
+    lookup tools of the sources in lookup mode. It may run `alfred setup` only through the
+    permission prompt: the shell tool is never on its allowed list, and the guard asks the
+    person for each run, also in a permission mode that would not."""
     initcmd.create_missing(paths)
     if is_open(paths):
         raise Unready("Alfred is already running in another terminal. Talk to it there, or close it "
@@ -184,7 +212,8 @@ def plan_start(paths, out=print):
     check.prune_runs(paths)
     if error:
         raise Unready("Cannot start Alfred: %s." % error)
-    resolved, problems = check.resolve_enabled(cfg, tools, adapter)
+    resolved, problems = check.resolve_watched(cfg, tools, adapter)
+    problems.update(check.resolve_lookups(cfg, tools, adapter)[1])
     for name, issues in sorted(problems.items()):
         out("%s is not ready: %s" % (name, "; ".join(issues)))
     reachable = setup.connected(cfg, tools, adapter)
@@ -206,10 +235,14 @@ def plan_start(paths, out=print):
         "record": (hook_command("record"), recorded_tools(reachable)),
         "end": (hook_command("end"), END_TIMEOUT_SECONDS),
     })
-    allow = set(rules["allow"]) - {adapter.SHELL_TOOL}
-    for found in reachable.values():
-        allow.update(found.tools("read") + found.tools("draft"))
-    deny = sorted(t for t in tools if adapter.is_connection_tool(t) and t not in allow)
+    allow = {tool for tool, rule in rules["allow"].items() if tool != adapter.SHELL_TOOL
+             and (rule or {}).get("decision") != "ask"}
+    drafts = set()  # neither allowed nor removed: each call asks the person
+    for name, found in reachable.items():
+        if name not in cfg.sources or not cfg.sources[name].command:  # else read through its command
+            allow.update(found.tools("read"))
+            drafts.update(found.tools("draft"))
+    deny = sorted(t for t in tools if adapter.is_connection_tool(t) and t not in allow | drafts)
     hhmm = now.astimezone().strftime("%H:%M")
     command = adapter.session_command(
         (RESUME_PROMPT if state["resumed"] else START_PROMPT) % hhmm,
@@ -465,9 +498,8 @@ def on_end(paths, cfg, event, notifier=None):
         return 0, ""
     merge_held(paths, cfg, END_LOCK_WAIT_SECONDS, notifier)
     adapter = harness_mod.get(cfg.harness)
-    tools = (read_json(paths.tools_cache, None) or {}).get("tools") or []
     store = Store(paths)
-    name_left_drafts(paths, store, setup.connected(cfg, tools, adapter))
+    name_left_drafts(paths, store, setup.connected(cfg, _cached_tools(paths), adapter))
     update_state(paths, lambda state: state.update(ended_at=iso(now_utc())))
     store.event("session_end", reason=str(event.get("reason") or "")[:40])
     return 0, ""

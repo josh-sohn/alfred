@@ -357,5 +357,76 @@ class ReviewSendTest(unittest.TestCase):
             self.assertEqual(store.load_items()["items"][0]["status"], "sent")
 
 
+class SessionSendTest(unittest.TestCase):
+    """Sending a chat reply from the session: one `alfred send` command carrying the item and the
+    exact text, which the guard always puts to the person, and which sends only that stored
+    draft, through the same guarded send session, once."""
+
+    def alfred_send(self, home, item_id, text):
+        return subprocess.run([sys.executable, str(REPO / "bin" / "alfred"), "send", item_id, "--text", text],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=dict(os.environ, **home.env(
+                                  FAKE_CLAUDE_SCRIPT=os.environ.get("FAKE_CLAUDE_SCRIPT", ""))),
+                              universal_newlines=True)
+
+    def session_command(self, item_id, text):
+        from alfred import session
+
+        return "%s %s --text '%s'" % (session.send_command(), item_id, text.replace("'", "'\\''"))
+
+    def test_the_guard_always_asks_and_allows_only_one_quoted_text(self):
+        from test_session import guard_answer, started
+
+        with TempHome() as home:
+            paths, cfg, store, item = seed(home)
+            started(paths)
+            command = self.session_command(item["id"], TEXT)
+            self.assertIn("I'\\''ll", command)
+            self.assertEqual(guard_answer(paths, "Bash", {"command": command, "timeout": 600000}), (0, "ask"))
+            prefix = command.split(" --text ")[0]
+            for bad in (command + "; true", command + " && true", prefix + ' --text "x"',
+                        prefix + " --text 'x' 'y'", prefix + " --text 'x", prefix + " --text $(id)",
+                        prefix + " $(id) --text 'x'", prefix):
+                with self.subTest(bad=bad):
+                    self.assertEqual(guard_answer(paths, "Bash", {"command": bad})[0], 2)
+
+    def test_a_send_is_refused_unprompted(self):
+        from alfred.harness import claude
+        from test_session import started
+
+        with TempHome() as home:
+            paths, cfg, store, item = seed(home)
+            started(paths)
+            script(home, [{"tool": "Bash", "input": {"command": self.session_command(item["id"], TEXT)}}])
+            outcome = claude.run(paths.session_work, "synthetic", allow=[], deny=[],
+                                 guard_rules=paths.session_dir / "guard-rules.json", tools="Bash")
+            self.assertEqual(outcome.denials, ["Bash"])  # "ask", and nobody here to say yes
+            self.assertEqual(send_runs(paths), [])
+            self.assertEqual(store.load_items()["items"][0]["status"], "awaiting_choice")
+
+    def test_a_text_that_differs_from_the_stored_draft_is_not_sent(self):
+        with TempHome() as home:
+            paths, cfg, store, item = seed(home)
+            script(home, [READ, send_step("Something else.")], "sent")
+            proc = self.alfred_send(home, item["id"], "Something else.")
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("Not sent: that text is not the reply Alfred holds", proc.stdout)
+            self.assertEqual(send_runs(paths), [])
+            self.assertEqual(store.load_items()["items"][0]["status"], "awaiting_choice")
+
+    def test_an_approved_send_happens_once(self):
+        with TempHome() as home:
+            paths, cfg, store, item = seed(home)
+            script(home, [READ, send_step()], "sent",
+                   permalink="https://example.com/slack/archives/C0000000001/p1")
+            proc = self.alfred_send(home, item["id"], TEXT)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertTrue(proc.stdout.startswith("Sent."), proc.stdout)
+            self.assertEqual(store.load_items()["items"][0]["status"], "sent")
+            again = self.alfred_send(home, item["id"], TEXT)
+            self.assertEqual(again.returncode, 1)
+            self.assertEqual(len(send_runs(paths)), 1)
+            self.assertEqual(len(events(paths, "sent")), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

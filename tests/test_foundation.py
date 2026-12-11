@@ -48,7 +48,8 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(cfg.harness, "claude")
         self.assertEqual(cfg.hours, (8 * 60, 18 * 60))
         self.assertEqual(cfg.days, {0, 1, 2, 3, 4})
-        self.assertEqual(cfg.enabled_sources(), ["gmail", "slack"])
+        self.assertEqual(cfg.watched_sources(), ["gmail", "slack"])
+        self.assertEqual(cfg.lookup_sources(), [])
         self.assertIsNone(cfg.sources["slack"].interval_minutes)
         self.assertIsNone(cfg.watch_model)
         self.assertEqual(cfg.obsolete, [])
@@ -56,10 +57,11 @@ class ConfigTest(unittest.TestCase):
     def test_template_parses(self):
         cfg = config_mod.load(REPO / "templates" / "config.ini")
         self.assertIsNone(cfg.model)
-        self.assertEqual(cfg.enabled_sources(), ["gmail", "slack"])
+        self.assertEqual(cfg.watched_sources(), ["gmail", "slack"])
         self.assertEqual((cfg.sources["slack"].interval_minutes, cfg.sources["gmail"].interval_minutes),
                          (15, 60))
         self.assertFalse(cfg.notify_titles)
+        self.assertEqual(cfg.lookups_per_item, 5)
         self.assertEqual(cfg.obsolete, [])
 
     def test_pins_and_errors(self):
@@ -75,9 +77,12 @@ class ConfigTest(unittest.TestCase):
             self.assertEqual(cfg.days, {5})
             self.assertEqual(cfg.sources["slack"].interval_minutes, 10)
             self.assertEqual(cfg.watch_model, "fast-model")
-            self.assertEqual(len(cfg.obsolete), 1)
+            self.assertEqual(len(cfg.obsolete), 3)
             self.assertIn("[schedule] times", cfg.obsolete[0])
-            self.assertEqual(cfg.enabled_sources(), ["slack"])
+            # an earlier version's enabled still means watched or off, and doctor names it
+            self.assertIn("[source.slack] enabled: replaced by mode", cfg.obsolete[1])
+            self.assertIn("alfred setup source gmail --mode off", cfg.obsolete[2])
+            self.assertEqual(cfg.watched_sources(), ["slack"])
             self.assertEqual(cfg.sources["slack"].tools["slack_read_thread"], "mcp__x__slack_read_thread")
         finally:
             os.unlink(handle.name)
@@ -92,11 +97,46 @@ class ConfigTest(unittest.TestCase):
                 finally:
                     os.unlink(handle.name)
 
+    def test_a_source_is_watched_looked_up_in_or_off(self):
+        cfg = config_mod.loads("[source.slack]\nmode = watched\n[source.drive]\nmode = Lookup\n"
+                               "[source.notion]\nmode = off\n[source.linear]\n"
+                               "[source.attio]\nmode = lookup\nenabled = no\n")
+        self.assertEqual(cfg.watched_sources(), ["linear", "slack"])  # a section alone is watched
+        self.assertEqual(cfg.lookup_sources(), ["attio", "drive"])  # mode wins over enabled
+        self.assertEqual(cfg.sources["notion"].mode, "off")
+        with self.assertRaises(config_mod.ConfigError) as caught:
+            config_mod.loads("[source.drive]\nmode = sometimes\n")
+        self.assertIn("watched, lookup, off", str(caught.exception))
+
+    def test_a_source_read_through_a_command(self):
+        cfg = config_mod.loads("[source.attio]\nmode = lookup\n"
+                               "command = /opt/example/reader --profile 'two words'\n"
+                               "subcommands = search, record; notes\n")
+        attio = cfg.sources["attio"]
+        self.assertEqual(attio.command, ["/opt/example/reader", "--profile", "two words"])
+        self.assertEqual(attio.subcommands, ("search", "record", "notes"))
+        self.assertIsNone(config_mod.loads("[source.drive]\nmode = lookup\n").sources["drive"].command)
+        for text, said in (
+                ("[source.attio]\ncommand = /opt/example/reader\nsubcommands = search\n", "only be looked up"),
+                ("[source.attio]\nmode = lookup\ncommand = /opt/example/reader\n", "needs subcommands"),
+                ("[source.attio]\nmode = lookup\nsubcommands = search\n", "needs a command"),
+                ("[source.attio]\nmode = lookup\ncommand = /opt/example/reader\nsubcommands = search|rm\n",
+                 "not one plain word"),
+                ("[source.attio]\nmode = lookup\ncommand = /opt/example/reader\nsubcommands = a b\n",
+                 "not one plain word"),
+                ("[source.attio]\nmode = lookup\ncommand = 'unclosed\nsubcommands = search\n",
+                 "not a command line")):
+            with self.subTest(text=text):
+                with self.assertRaises(config_mod.ConfigError) as caught:
+                    config_mod.loads(text)
+                self.assertIn(said, str(caught.exception))
+
     def test_bad_values_are_config_errors(self):
         cases = [
             ("[alfred]\ncheck_timeout_minutes = soon\n", "check_timeout_minutes", "soon"),
             ("[schedule]\nfirst_lookback_days = three\n", "first_lookback_days", "three"),
             ("[schedule]\nmax_lookback_days = 1.5\n", "max_lookback_days", "1.5"),
+            ("[research]\nlookups_per_item = many\n", "lookups_per_item", "many"),
             ("[alfred]\nharness = other\n", "harness", "other"),
         ]
         for text, key, value in cases:
@@ -112,6 +152,69 @@ class ConfigTest(unittest.TestCase):
                 self.assertIn(value, str(caught.exception))
         self.assertIn("claude", str(caught.exception))
 
+
+
+class SourceTest(unittest.TestCase):
+    def test_a_source_proposes_watched_or_a_lookup_it_can_do(self):
+        from alfred import sources
+
+        self.assertEqual({name: source.default_mode for name, source in sources.load_all().items()},
+                         {"slack": "watched", "gmail": "watched", "linear": "watched",
+                          "drive": "lookup", "notion": "lookup", "attio": "lookup"})
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder) / "example"
+            directory.mkdir()
+            spec = {"name": "example", "servers": [{"match": "example", "read": ["a"]}]}
+            for default, lookup_md, ok in (("watched", False, True), ("lookup", True, True),
+                                           ("lookup", False, False), ("off", True, False)):
+                with self.subTest(default=default, lookup_md=lookup_md):
+                    (directory / "source.json").write_text(json.dumps(dict(spec, default_mode=default)))
+                    if lookup_md:
+                        (directory / "lookup.md").write_text("# Synthetic\n")
+                    elif (directory / "lookup.md").exists():
+                        (directory / "lookup.md").unlink()
+                    if ok:
+                        sources.Source(directory)
+                    else:
+                        with self.assertRaises(sources.SourceError):
+                            sources.Source(directory)
+
+
+class DeliveryTest(unittest.TestCase):
+    def test_a_new_mail_or_chat_source_needs_only_its_source_files(self):
+        """A synthetic mail service and chat service, added as source files alone, draft and
+        send the way Gmail and Slack do."""
+        from unittest import mock
+
+        from alfred import merge, render, research, sources
+
+        with tempfile.TemporaryDirectory() as folder:
+            for name, title, delivery in (("examplemail", "ExampleMail", "mailbox-draft"),
+                                          ("examplechat", "ExampleChat", "ask-then-send")):
+                directory = Path(folder) / "sources" / name
+                directory.mkdir(parents=True)
+                (directory / "source.json").write_text(json.dumps({
+                    "name": name, "title": title, "drafts_to": delivery,
+                    "servers": [{"match": name, "read": ["search"]}]}))
+                (directory / "source.md").write_text("# Synthetic\n")
+            with mock.patch.object(sources, "_known", lambda: sources.load_all(folder)):
+                chat = {"key": "examplechat:c0000:1", "source": "examplechat", "status": "open",
+                        "draft": {"to": "examplechat", "text": "Synthetic reply."}}
+                mail = {"key": "examplemail:t0000", "source": "examplemail", "status": "open", "kind": "reply",
+                        "draft": {"to": "examplemail", "text": "Synthetic.", "gmail_draft_id": "d0000",
+                                  "recipients": ["pat@example.com"]}}
+                self.assertEqual((merge.open_status(chat), merge.open_status(mail)), ("awaiting_choice", "open"))
+                self.assertEqual(merge.waiting_on(mail), "gmail_draft")
+                self.assertEqual(render.note(mail), "draft in ExampleMail")
+                self.assertEqual(render.mail_draft(mail), "ExampleMail draft to pat@example.com")
+                self.assertTrue(research.for_outsiders(mail["draft"], {"example.org"}))
+                self.assertFalse(research.for_outsiders(mail["draft"], {"example.com"}))
+        with self.assertRaises(sources.SourceError):
+            with tempfile.TemporaryDirectory() as folder:
+                (Path(folder) / "x").mkdir()
+                (Path(folder) / "x" / "source.json").write_text(json.dumps({
+                    "name": "x", "drafts_to": "sometimes", "servers": [{"match": "x"}]}))
+                sources.Source(Path(folder) / "x")
 
 
 class SchemaTest(unittest.TestCase):

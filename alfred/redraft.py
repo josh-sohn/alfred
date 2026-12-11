@@ -41,7 +41,7 @@ EMAIL = re.compile(r"[^\s<>@,]+@[^\s<>@,]+")
 
 
 class RedraftResult:
-    """outcome: updated, beside, new or slack when the list changed; unchanged, error or
+    """outcome: updated, beside, new or chat when the list changed; unchanged, error or
     unknown when it did not. offer_new: the draft could not be read, so a new one may be
     written beside it if the person says so."""
 
@@ -52,7 +52,7 @@ class RedraftResult:
 
     @property
     def ok(self):
-        return self.outcome in ("updated", "beside", "new", "slack")
+        return self.outcome in ("updated", "beside", "new", "chat")
 
 
 def _schema():
@@ -283,9 +283,9 @@ def _settle_mail(store, item, found, mode, args, text, call, through, note):
         url = url or answer.get("viewUrl") or ""
         thread = thread or answer.get("threadId") or ""
     key = item["key"]
-    if mode != "updated" and (not new_id or "gmail:%s" % thread != key):
+    if mode != "updated" and (not new_id or "%s:%s" % (item["source"], thread) != key):
         if new_id:
-            store.event("unshown_draft", draft=new_id, key="gmail:%s" % thread)
+            store.event("unshown_draft", draft=new_id, key="%s:%s" % (item["source"], thread))
         store.event("redraft", item=item["id"], source=item["source"], outcome="not_shown")
         return RedraftResult("unknown", "A new draft was written, but Alfred cannot tell that it is "
                                         "on this thread, so the list is unchanged. Check your mailbox.")
@@ -296,26 +296,28 @@ def _settle_mail(store, item, found, mode, args, text, call, through, note):
         if target is None:
             return
         target["draft"] = {
-            "text": text, "to": "gmail", "based_on": args.get(params["create"]["reply_to"]) or
+            "text": text, "to": item["source"], "based_on": args.get(params["create"]["reply_to"]) or
             (target.get("draft") or {}).get("based_on", ""), "needs_input": has_open_question(text),
             "gmail_draft_id": str(new_id)[:200], "recipients": list(args[spec["to"]]),
             "subject": args[spec["subject"]], "url": str(url or (target.get("draft") or {}).get("url") or "")[:1000],
             "edited": False}
+        target["research"] = merge.without_warnings(target.get("research"))
         target["redraft"] = {"at": now_iso, "note": note}
         target["updated_at"] = now_iso
     store.update_items(change)
     if mode == "beside" and old_id:
         store.event("unshown_draft", draft=old_id, key=key)
     store.event("redraft", item=item["id"], source=item["source"], outcome=mode)
+    where = sources_mod.title(item["source"])
     if mode == "updated":
-        return RedraftResult("updated", "Updated your draft in Gmail with a fresh one.")
+        return RedraftResult("updated", "Updated your draft in %s with a fresh one." % where)
     if mode == "beside":
         return RedraftResult("beside", "Left your draft alone: it changed since Alfred wrote it, or "
-                                       "Alfred could not tell. A new draft is beside it in Gmail.")
-    return RedraftResult("new", "Wrote a new draft in Gmail.")
+                                       "Alfred could not tell. A new draft is beside it in %s." % where)
+    return RedraftResult("new", "Wrote a new draft in %s." % where)
 
 
-def _slack(paths, cfg, store, adapter, all_tools, item, found, note, cancel):
+def _chat(paths, cfg, store, adapter, all_tools, item, found, note, cancel):
     params = found.server.get("redraft_params") or {}
     refs = item.get("refs") or {}
     channel, thread = refs.get("channel_id") or "", refs.get("thread_ts") or ""
@@ -341,18 +343,19 @@ def _slack(paths, cfg, store, adapter, all_tools, item, found, note, cancel):
         target = merge.find(doc, item["id"])
         if target is None or merge.maybe_sent(target) or target.get("status") not in merge.OPEN:
             return False
-        target["draft"] = {"text": text, "to": "slack",
+        target["draft"] = {"text": text, "to": item["source"],
                            "based_on": str(result.get("based_on") or (target.get("draft") or {}).get("based_on") or "")[:120],
                            "needs_input": has_open_question(text), "gmail_draft_id": "", "recipients": [],
                            "url": "", "edited": False}
+        target["research"] = merge.without_warnings(target.get("research"))
         target["redraft"] = {"at": now_iso, "note": note}
         merge.set_status(doc, item["id"], "awaiting_choice", now_iso)
         return True
     if not store.update_items(change):
         return RedraftResult("unchanged", "Nothing changed: the item closed or a send started meanwhile.")
-    store.event("redraft", item=item["id"], source=item["source"], outcome="slack")
-    return RedraftResult("slack", "A fresh reply is in the list, waiting for your choice. Nothing "
-                                  "was written in Slack.")
+    store.event("redraft", item=item["id"], source=item["source"], outcome="chat")
+    return RedraftResult("chat", "A fresh reply is in the list, waiting for your choice. Nothing "
+                                  "was written in %s." % sources_mod.title(item["source"]))
 
 
 def redraft(paths, cfg, ref, note="", new=False, cancel=None) -> RedraftResult:
@@ -366,7 +369,8 @@ def redraft(paths, cfg, ref, note="", new=False, cancel=None) -> RedraftResult:
         return RedraftResult("error", "%s is closed." % item["id"])
     if merge.maybe_sent(item):
         return RedraftResult("error", "This reply may have been sent. Check the conversation first.")
-    if item.get("source") not in ("slack", "gmail"):
+    delivery = sources_mod.delivery(item.get("source"))
+    if delivery not in (sources_mod.SENDS, sources_mod.MAILBOX):
         return RedraftResult("error", "Alfred cannot write a fresh draft for %s yet." % item.get("source"))
     source = sources_mod.load_all(REPO_DIR).get(item["source"])
     adapter = harness_mod.get(cfg.harness)
@@ -382,8 +386,8 @@ def redraft(paths, cfg, ref, note="", new=False, cancel=None) -> RedraftResult:
         return RedraftResult("error", "A check is running; try again when it finishes.")
     with lock:
         try:
-            if item["source"] == "slack":
-                return _slack(paths, cfg, store, adapter, all_tools, item, found, note, cancel)
+            if delivery == sources_mod.SENDS:
+                return _chat(paths, cfg, store, adapter, all_tools, item, found, note, cancel)
             return _mail(paths, cfg, store, adapter, all_tools, item, found, note, new, cancel)
         except KeyboardInterrupt as exc:
             if isinstance(exc, Hangup):

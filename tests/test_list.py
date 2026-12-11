@@ -66,6 +66,32 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(doc["items"][0]["status"], "awaiting_choice")
         self.assertEqual(len(summary.reopened), 1)
 
+    def test_a_reopened_item_joins_the_checklist_at_the_end(self):
+        doc = {"items": []}
+        first, second = upsert("slack:C0000000001:1.0"), upsert("slack:C0000000001:2.0", last="2.0")
+        merge.apply_result(doc, result(first), T0, T0)
+        merge.apply_result(doc, result(second), T1, T1)
+        merge.set_status(doc, first["key"], "dismissed", T1)
+        merge.apply_result(doc, result(dict(first, last_activity="3.0")), T2, T2)
+        self.assertEqual([item["key"] for item in merge.checklist(doc)], [second["key"], first["key"]])
+        numbers = {entry["key"]: entry["number"] for entry in merge.open_snapshot(doc)}
+        self.assertEqual(numbers, {second["key"]: 1, first["key"]: 2})
+
+    def test_a_draft_goes_through_the_source_its_item_came_from(self):
+        doc = {"items": []}
+        merge.apply_result(doc, result(upsert("gmail:t1", "m1", draft_to="slack"),
+                                       upsert("linear:ENG-0000", "c1", draft_to="none")), T0, T0)
+        drafts = {item["source"]: (item["draft"]["to"], item["status"]) for item in doc["items"]}
+        self.assertEqual(drafts, {"gmail": ("gmail", "open"), "linear": ("none", "open")})
+
+    def test_a_new_draft_without_research_drops_warnings_about_the_old_one(self):
+        doc = {"items": []}
+        fact = {"text": "Synthetic fact.", "link": "https://example.com/0000", "value": "x"}
+        merge.apply_result(doc, result(upsert(research={"facts": [fact], "warnings": ["Check it."]})), T0, T0)
+        merge.apply_result(doc, result(upsert(last="2.0", draft={"text": "New.", "to": "slack"})), T1, T1)
+        research = doc["items"][0]["research"]
+        self.assertEqual((research["facts"][0]["text"], research["warnings"]), ("Synthetic fact.", []))
+
     def test_close_and_edited_draft_kept(self):
         doc = {"items": []}
         merge.apply_result(doc, result(upsert(), upsert("gmail:t1", "m1", "gmail")), T0, T0)
@@ -214,6 +240,23 @@ class RenderTest(unittest.TestCase):
         self.assertIn("Draft, replying in C0000000001, thread 1.0:", render_detail(doc["items"][0]))
         empty = render_list({"items": []}, {}, now)
         self.assertIn("Nothing needs you", empty)
+
+    def test_the_list_shows_each_fact_and_its_link_whole(self):
+        # The README promises every fact under its item "with the link it came from", so the
+        # person can check it: at the default width a long fact wraps, and no part is cut.
+        link = "https://example.com/attio/deals/record-0000-0000-0000/overview"
+        fact = {"text": "List price for Example Co is $42,000 a year, per the deal record",
+                "link": link, "internal": True, "value": "$42,000"}
+        warning = "Check the Gmail draft before sending: it may show someone outside this fact"
+        doc = {"items": []}
+        merge.apply_result(doc, result(upsert(research={"brief": "Synthetic brief.", "facts": [fact],
+                                                        "warnings": [warning]})), T0, T0)
+        text = render_list(doc, {}, datetime(2026, 1, 6, 10, tzinfo=timezone.utc))
+        words = " ".join(text.split())
+        self.assertIn("- %s (internal) %s" % (fact["text"], link), words)
+        self.assertIn("Check: %s" % warning, words)
+        self.assertNotIn("...", text)
+        self.assertTrue(all(len(line) <= 100 for line in text.splitlines()))
 
 
 class NotifyTest(unittest.TestCase):

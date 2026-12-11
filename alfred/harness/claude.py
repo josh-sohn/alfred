@@ -9,9 +9,11 @@ Unattended runs use `claude -p` with:
   --json-schema               the final answer arrives as result.structured_output
 The session the person starts (`alfred start`) is interactive and uses:
   --restricted                user and project settings ignored, file tools confined to the
-                              session folder, and no tool that runs commands except the one
-                              --tools names (the guard lets it run only `alfred setup`, and it
-                              is never on the allowed list, so each run asks the person)
+                              session folder, bypassPermissions refused, and no tool that runs
+                              commands except the one --tools names (the guard lets it run only
+                              `alfred setup`, and answers "ask" for each run, so the person
+                              approves it in the prompt even in auto mode, whose classifier
+                              never decides a hook's "ask")
   --tools / --allowedTools / --disallowedTools / --settings
                               as above, with Alfred's own hooks added to the guard
   --append-system-prompt      Alfred's session instructions

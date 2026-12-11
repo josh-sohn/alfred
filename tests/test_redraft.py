@@ -61,6 +61,16 @@ def seed(home, source="gmail", status=None, **draft):
     return paths, config_mod.load(paths.config_file), store
 
 
+FACT = {"text": "Synthetic internal fact.", "link": "https://example.com/0000", "internal": True,
+        "value": "Thursday at 10"}
+
+
+def warned(store):
+    """The item's research as a check leaves it after warning about its draft."""
+    store.update_items(lambda doc: doc["items"][0].update(research={
+        "brief": "", "facts": [FACT], "warnings": ["Check the Gmail draft before sending: synthetic."]}))
+
+
 def fetched(**fields):
     message = {"id": "m0000099", "toRecipients": ["Pat Example <pat@example.com>"],
                "subject": "Re: Sync next week", "plaintextBody": OLD}
@@ -141,6 +151,15 @@ class MailRedraftTest(unittest.TestCase):
             self.assertEqual(merge.find(store.load_items(), MAIL)["redraft"]["note"], NOTE)
             self.assertNotIn("synthetic note", paths.events_file.read_text())
             self.assertEqual([e["outcome"] for e in events(paths) if e["event"] == "redraft"], ["updated"])
+
+    def test_a_fresh_draft_drops_the_warnings_about_the_old_one_and_keeps_the_facts(self):
+        with TempHome() as home:
+            paths, cfg, store = seed(home)
+            warned(store)
+            script(home, read_session(), write_session(UPDATE, UPDATE_ARGS))
+            self.assertEqual(redraft(paths, cfg, MAIL, NOTE).outcome, "updated")
+            research = merge.find(store.load_items(), MAIL)["research"]
+            self.assertEqual((research["facts"][0]["text"], research["warnings"]), (FACT["text"], []))
 
     def test_gmails_quoted_history_is_kept_on_an_update(self):
         with TempHome() as home:
@@ -340,7 +359,7 @@ class SlackRedraftTest(unittest.TestCase):
                 "schema": "alfred.redraft-result.v1", "outcome": "ok", "text": NEW,
                 "based_on": "1700000000.000200"}})
             result = redraft(paths, cfg, SLACK, NOTE)
-            self.assertEqual(result.outcome, "slack", result.message)
+            self.assertEqual(result.outcome, "chat", result.message)
             item = merge.find(store.load_items(), SLACK)
             self.assertEqual(item["status"], "awaiting_choice")
             self.assertEqual((item["draft"]["text"], item["draft"]["edited"], item["draft"]["based_on"]),
@@ -355,6 +374,19 @@ class SlackRedraftTest(unittest.TestCase):
             self.assertEqual([(e["tool"], e["allowed"]) for e in guard_log(run_dir)
                               if e["tool"].startswith("mcp__")], [(SLACK_THREAD, True)])
             self.assertEqual(runs(paths, "redraft-write"), [])
+
+
+    def test_a_fresh_slack_reply_drops_the_warnings_about_the_old_one(self):
+        with TempHome() as home:
+            paths, cfg, store = seed(home, source="slack")
+            warned(store)
+            read = {"tool": SLACK_THREAD, "input": {"channel_id": "C0000000001", "message_ts": "1700000000.000100"},
+                    "response": "synthetic thread"}
+            script(home, {"steps": [read], "structured": {
+                "schema": "alfred.redraft-result.v1", "outcome": "ok", "text": NEW}})
+            self.assertEqual(redraft(paths, cfg, SLACK, NOTE).outcome, "chat")
+            research = merge.find(store.load_items(), SLACK)["research"]
+            self.assertEqual((research["facts"][0]["text"], research["warnings"]), (FACT["text"], []))
 
 
 class PaneAndShellTest(unittest.TestCase):

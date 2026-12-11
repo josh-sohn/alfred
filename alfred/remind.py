@@ -53,7 +53,7 @@ def remind(doc, now, cfg, sources_ok) -> list:
 
 def waiting(doc):
     """How many items need the person now, and when the longest-waiting one was first shown."""
-    items = merge.visible(doc)
+    items = merge.checklist(doc)
     shown = [(item.get("asked") or {}).get("first_shown_at") or item.get("first_seen_at") or ""
              for item in items]
     return len(items), min([stamp for stamp in shown if stamp] or [None])
