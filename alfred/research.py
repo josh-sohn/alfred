@@ -3,12 +3,14 @@
 Before drafting a reply, the model looks up what the answer needs and returns the facts it used,
 each with the link it came from, in the item's `research` (see instructions/research.md). A fact
 the model marks internal may go only to people inside the person's organization: the mail
-domains named in preferences.md. A draft is for outsiders when it is a mail draft with any
-recipient outside those domains (or none are named), or any other draft the model did not mark
-as internal. Where such a draft still carries the exact words of an internal fact, found now or
-in an earlier research for the same item, Alfred takes them out, leaving a bracketed question so
-it cannot be sent or written unedited, and only warns about a mail draft already written, which
-sits in the mailbox where Alfred never changes it.
+domains named in preferences.md. A draft is for outsiders when it is a mail draft already in
+the mailbox with any recipient outside those domains (or none are named), or any other draft,
+including a mail reply not yet written, the model did not mark as internal. Where such a draft
+still carries the exact words of an internal fact, found now or in an earlier research for the
+same item, Alfred takes them out of the stored draft, leaving a bracketed question, so a chat
+reply cannot be sent until the person edits it and a mail draft the session creates from the
+stored text leaves them out too. A mail draft already written sits in the mailbox where Alfred
+never changes it, so Alfred only warns about it.
 """
 
 from __future__ import annotations
@@ -35,7 +37,7 @@ def _inside(domain, org) -> bool:
 
 def for_outsiders(draft, org) -> bool:
     """Would anyone outside the organization see this draft?"""
-    if merge.in_mailbox(draft):
+    if merge.in_mailbox(draft) and draft.get("gmail_draft_id"):
         domains = [found.lower() for recipient in draft.get("recipients") or []
                    for found in ADDRESS_DOMAIN.findall(recipient)]
         return not domains or not all(_inside(domain, org) for domain in domains)

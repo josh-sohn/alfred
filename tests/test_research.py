@@ -113,14 +113,17 @@ class ResearchTest(unittest.TestCase):
         self.assertEqual(up["draft"]["text"], "Meet at 15:00 for %s minutes; it is %s." % (
             research.LEFT_OUT, research.LEFT_OUT))
 
-    def test_a_mail_reply_not_yet_in_the_mailbox_is_held_back_like_chat(self):
-        unwritten = {"key": "gmail:t0000001", "source": "gmail", "research": {"facts": [FACT]},
-                     "draft": {"to": "gmail", "text": "It is %s." % PRICE}}
-        written = {"key": "gmail:t0000002", "source": "gmail", "research": {"facts": [FACT]},
-                   "draft": {"to": "gmail", "text": "It is %s." % PRICE, "gmail_draft_id": "r0000001"}}
-        self.assertEqual(research.hold_back([unwritten, written], {"example.com"}), 2)
-        self.assertEqual(unwritten["draft"]["text"], "It is %s." % research.LEFT_OUT)
-        self.assertEqual(unwritten["research"].get("warnings") or [], [])
+    def test_a_mail_reply_not_yet_in_the_mailbox_goes_by_its_audience_like_chat(self):
+        def mail(key, **draft):
+            return {"key": key, "source": "gmail", "research": {"facts": [FACT]},
+                    "draft": dict({"to": "gmail", "text": "It is %s." % PRICE}, **draft)}
+        internal = mail("gmail:t0000001", audience="internal")
+        external = mail("gmail:t0000002", audience="external")
+        written = mail("gmail:t0000003", gmail_draft_id="r0000001", recipients=["sam@example.net"])
+        self.assertEqual(research.hold_back([internal, external, written], {"example.com"}), 2)
+        self.assertEqual(internal["draft"]["text"], "It is %s." % PRICE)  # fine for colleagues
+        self.assertEqual(external["draft"]["text"], "It is %s." % research.LEFT_OUT)
+        self.assertEqual(external["research"].get("warnings") or [], [])
         self.assertEqual(written["draft"]["text"], "It is %s." % PRICE)  # never changed in the mailbox
         self.assertEqual(len(written["research"]["warnings"]), 1)
 
@@ -139,15 +142,18 @@ class ResearchTest(unittest.TestCase):
         org = research.org_domains(PREFERENCES + "\n- My role: synthetic\n")
         self.assertEqual(org, {"example.com"})
         self.assertEqual(research.org_domains("- My organization's mail domains:\n"), set())
-        for draft, outside in (({"to": "gmail", "recipients": ["a@example.com", "b@eu.example.com"]}, False),
-                               ({"to": "gmail", "recipients": ["a@example.com", "c@example.net"]}, True),
-                               ({"to": "gmail", "recipients": ["a@notexample.com"]}, True),
-                               ({"to": "gmail", "recipients": []}, True),
+        written = {"to": "gmail", "gmail_draft_id": "r0000001"}
+        for draft, outside in ((dict(written, recipients=["a@example.com", "b@eu.example.com"]), False),
+                               (dict(written, recipients=["a@example.com", "c@example.net"]), True),
+                               (dict(written, recipients=["a@notexample.com"]), True),
+                               (dict(written, recipients=[], audience="internal"), True),
+                               ({"to": "gmail", "audience": "internal"}, False),
+                               ({"to": "gmail"}, True),
                                ({"to": "slack", "audience": "internal"}, False),
                                ({"to": "slack"}, True)):
             with self.subTest(draft=draft):
                 self.assertEqual(research.for_outsiders(draft, org), outside)
-        self.assertTrue(research.for_outsiders({"to": "gmail", "recipients": ["a@example.com"]}, set()))
+        self.assertTrue(research.for_outsiders(dict(written, recipients=["a@example.com"]), set()))
 
 
 if __name__ == "__main__":

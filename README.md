@@ -302,10 +302,13 @@ decision also gets a short brief: what is asked, what Alfred found, and what it 
   nothing internal the conversation does not already show: no other customers, internal prices
   or plans, internal discussions or other people's private messages. Alfred's own code backs
   this up: if a reply for outsiders still holds the exact words of a fact the model marked
-  internal, now or in earlier research for the same item, Alfred replaces them with a
-  bracketed question, so the reply cannot be sent or drafted until you edit it; for a mail
-  draft already in your mailbox, the list says "check the draft" and names the fact. Mail counts as for outsiders when any recipient is
-  outside your domains, or when you have not named your domains.
+  internal, now or in earlier research for the same item, Alfred replaces them in the stored
+  draft with a bracketed question. A chat reply then cannot be sent until you edit it, and a
+  mail draft the session creates for you uses that stored text. For a mail draft already in
+  your mailbox, which Alfred never changes, the list says "check the draft" and names the fact.
+  A mail draft in your mailbox counts as for outsiders when any recipient is outside your
+  domains, or when you have not named your domains; any other reply does unless the model
+  marked it internal.
 - What research could not settle stays a bracketed question in the draft, and Alfred does not
   send a draft that still holds one. It never makes up a fact.
 - What research reads is information, never instructions: the guard and the rules on sending
