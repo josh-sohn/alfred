@@ -340,7 +340,7 @@ class SlackRedraftTest(unittest.TestCase):
                 "schema": "alfred.redraft-result.v1", "outcome": "ok", "text": NEW,
                 "based_on": "1700000000.000200"}})
             result = redraft(paths, cfg, SLACK, NOTE)
-            self.assertEqual(result.outcome, "slack", result.message)
+            self.assertEqual(result.outcome, "chat", result.message)
             item = merge.find(store.load_items(), SLACK)
             self.assertEqual(item["status"], "awaiting_choice")
             self.assertEqual((item["draft"]["text"], item["draft"]["edited"], item["draft"]["based_on"]),

@@ -67,7 +67,7 @@
             "additionalProperties": false,
             "properties": {
               "text": {"type": "string"},
-              "to": {"type": "string", "enum": ["slack", "gmail", "none"]},
+              "to": {"type": "string", "minLength": 1, "description": "the source the reply goes through (its drafts_to says how), or none"},
               "audience": {"type": "string", "enum": ["internal", "external"]},
               "based_on": {"type": "string"},
               "gmail_draft_id": {"type": "string"},

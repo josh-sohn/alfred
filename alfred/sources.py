@@ -25,12 +25,17 @@ lookup mode.
 from __future__ import annotations
 
 import copy
+import functools
 import json
 import shlex
 from pathlib import Path
 
 from alfred.paths import REPO_DIR
 
+# How a reply to an item of a source reaches its destination ("drafts_to" in source.json), so a
+# new mail or chat service needs only its source files: a draft in the person's mailbox, a
+# message sent only after the person's yes, or nothing Alfred writes.
+MAILBOX, SENDS, NOWHERE = "mailbox-draft", "ask-then-send", "none"
 ROLES = ("read", "draft", "send", "send_read")
 OPTIONAL_ROLES = ("redraft_read", "redraft_write")
 DEFAULT_INTERVAL_MINUTES = 60
@@ -47,10 +52,12 @@ class Source:
             spec = json.load(handle)
         self.name = spec["name"]
         self.title = spec.get("title", self.name)
-        self.drafts_to = spec.get("drafts_to", "none")
+        self.drafts_to = spec.get("drafts_to", NOWHERE)
         self.interval_minutes = int(spec.get("interval_minutes") or DEFAULT_INTERVAL_MINUTES)
         self.default_mode = spec.get("default_mode") or "watched"
         self.servers = spec.get("servers") or []
+        if self.drafts_to not in (MAILBOX, SENDS, NOWHERE):
+            raise SourceError("%s: drafts_to must be one of %s" % (directory, ", ".join((MAILBOX, SENDS, NOWHERE))))
         if self.name != directory.name:
             raise SourceError("%s: name %r must match its folder" % (directory, self.name))
         if not self.servers:
@@ -85,6 +92,23 @@ def load_all(repo_dir=REPO_DIR) -> dict:
         source = Source(spec.parent)
         sources[source.name] = source
     return sources
+
+
+@functools.lru_cache(maxsize=1)
+def _known(repo_dir=REPO_DIR) -> dict:
+    return load_all(repo_dir)
+
+
+def delivery(name) -> str:
+    """How a draft addressed to this source (a draft's `to`) reaches its destination."""
+    source = _known().get(name)
+    return source.drafts_to if source else NOWHERE
+
+
+def title(name) -> str:
+    """The source's name as the person knows it, such as Gmail."""
+    source = _known().get(name)
+    return source.title if source else str(name or "")
 
 
 class Resolved:

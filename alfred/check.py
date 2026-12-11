@@ -177,7 +177,7 @@ def write_context(paths, cfg, resolved, lookups, store, now, dry_run, run_dir, e
         tools = {bare: actual for bare, actual in found.names.items()
                  if bare in found.server.get("read", []) or
                  (not dry_run and bare in found.server.get("draft", []))}
-        context_sources.append({"name": name, "since": iso(since),
+        context_sources.append({"name": name, "title": found.source.title, "since": iso(since),
                                 "since_epoch": int(since.timestamp()),
                                 "drafts_to": found.source.drafts_to, "tools": tools})
     context_lookups = []

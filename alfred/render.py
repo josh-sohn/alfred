@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import functools
 import textwrap
 
 from alfred import merge, sources
@@ -10,14 +9,9 @@ from alfred.state import parse_iso
 from alfred.text import clean, clean_block
 
 
-@functools.lru_cache(maxsize=1)
-def _titles():
-    return {name: source.title for name, source in sources.load_all().items()}
-
-
 def source_label(name) -> str:
     """A source's short name, as its source.json titles it."""
-    return _titles().get(name) or clean(name or "other", 12)
+    return clean(sources.title(name) or "other", 12)
 
 
 def age(stamp, now) -> str:
@@ -44,8 +38,8 @@ def note(item) -> str:
         return "you're sending it"
     if draft.get("needs_input"):
         return "draft needs input"
-    if draft.get("to") == "gmail" and draft.get("gmail_draft_id"):
-        return "draft out of date" if draft.get("outdated") else "draft in Gmail"
+    if merge.in_mailbox(draft) and draft.get("gmail_draft_id"):
+        return "draft out of date" if draft.get("outdated") else "draft in %s" % source_label(draft["to"])
     if draft.get("text"):
         return "draft ready"
     return ""
@@ -116,10 +110,10 @@ def research_lines(item) -> list:
 def mail_draft(item) -> str:
     """Where a mail draft in the mailbox goes, and whether newer mail came after it."""
     draft = item.get("draft") or {}
-    if draft.get("to") != "gmail" or not draft.get("gmail_draft_id"):
+    if not merge.in_mailbox(draft) or not draft.get("gmail_draft_id"):
         return ""
     recipients = ", ".join(draft.get("recipients") or []) or "no recipients"
-    return "Gmail draft to %s%s" % (recipients, ", written before the latest mail"
+    return "%s draft to %s%s" % (source_label(draft["to"]), recipients, ", written before the latest mail"
                                      if draft.get("outdated") else "")
 
 
@@ -145,15 +139,16 @@ def render_list(doc, status, now, width=100, watching=None, checking=None, messa
 def destination(item) -> str:
     draft = item.get("draft") or {}
     refs = item.get("refs") or {}
-    if draft.get("to") == "slack":
+    if merge.sends(draft):
         channel = clean(refs.get("channel_id"), 40)
         if not channel:
-            return "for Slack, with no conversation to reply in"
+            return "for %s, with no conversation to reply in" % source_label(draft["to"])
         if refs.get("thread_ts"):
             return "replying in %s, thread %s" % (channel, clean(refs["thread_ts"], 40))
         return "replying in %s, not in a thread" % channel
-    if draft.get("to") == "gmail":
-        return "saved in Gmail" if draft.get("gmail_draft_id") else "for Gmail"
+    if merge.in_mailbox(draft):
+        where = source_label(draft["to"])
+        return "saved in %s" % where if draft.get("gmail_draft_id") else "for %s" % where
     return "not sent anywhere"
 
 

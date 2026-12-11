@@ -135,9 +135,9 @@ only to look things up by default, for context on what comes up in the watched o
 asks whether to change any of that, making a connector watched, lookup only or off, and how
 often to look at each watched one. Then Slack: which of your
 channels to ignore, and which channels to read although you are not a member. Then email, the
-days and hours to watch, and how Alfred should address you. The setup is kept in `~/.config/alfred` (`config.ini`, `checklist.md` and
-`preferences.md`). The template sets up Slack and Gmail; every other connector gets a section in
-`config.ini` once you decide on it. Every start checks the setup, and Alfred asks about anything
+days and hours to watch, and how Alfred should address you. The setup is kept in
+`~/.config/alfred` (`config.ini`, `checklist.md` and `preferences.md`). The template sets up
+Slack and Gmail; every other connector gets a section in `config.ini` once you decide on it. Every start checks the setup, and Alfred asks about anything
 missing, such as a connector you connected since.
 
 Later, say it in plain words: "I added Linear", "only look things up in Drive",
@@ -371,7 +371,11 @@ The second session may make only that call, with exactly those values. A check s
 tool that reads, updates or deletes a draft.
 
 A source is two files: `sources/<name>/source.md` tells the model what to look at and what
-"answered" means, and `sources/<name>/source.json` names the service's tools by risk. A source
+"answered" means, and `sources/<name>/source.json` names the service's tools by risk and how
+a reply goes (`drafts_to`): a draft in your mailbox (`mailbox-draft`, Gmail today), a message
+sent only after your yes (`ask-then-send`, Slack today), or nothing Alfred writes (`none`). A
+reply always goes through the source its item came from, so another mail or chat service, such
+as Outlook or Teams, needs only its own source files. A source
 that can be in lookup mode also names its lookup tools there, and has a third file,
 `sources/<name>/lookup.md`, that says how to look something up in it. See
 [CONTRIBUTING.md](CONTRIBUTING.md).

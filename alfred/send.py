@@ -97,7 +97,7 @@ def send_item(paths, cfg, shown, cancel=None) -> SendResult:
     if merge.maybe_sent(item):
         return SendResult("unknown", "Not sent: an earlier send of this reply may already have gone. "
                                      "Check the conversation, then send it yourself if it is not there.")
-    if item.get("status") != "awaiting_choice" or draft.get("to") != "slack" or not draft.get("text"):
+    if item.get("status") != "awaiting_choice" or not merge.sends(draft) or not draft.get("text"):
         return SendResult("error", "This item has no Slack reply waiting for your choice.")
     if approval(item) != approval(shown):
         return SendResult("changed", "Not sent: the draft or where it goes changed since it was "

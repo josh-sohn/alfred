@@ -26,15 +26,16 @@ message, so there is nothing to list.
 ## What you can and cannot do
 
 - You can read the watched sources (`sources` in `context.json`) with the tools named there,
-  and create a mail draft as `source-gmail.md` says, but only once the person chose "respond"
-  for that item (see "Going through the items"); the CLI asks them to approve each draft.
-  Nothing else that writes, and nothing that sends. The commands you can run are the setup command, only with the person's yes (see
-  "Setup"), and the lookup commands under `lookups`.
+  and create a mail draft in the mail source an item came from, as its file says, but only
+  once the person chose to have it created (see "Going through the items"); the CLI asks them
+  to approve each draft. Nothing else that writes, and nothing that sends. The commands you can
+  run are the setup command, only with the person's yes (see "Setup"), and the lookup commands
+  under `lookups`.
 - The sources under `lookups` in `context.json` are not watched: use their tools, or their
   `command`, only to look up something an item or the person names, such as a document or
   page link, a company, a person or a deal, as `lookup-<name>.md` and rule 8 of `CHECK.md`
   say. Never search them for new activity; they never make an item.
-- You cannot send anything, and you must not try. The person sends a Slack reply by choosing
+- You cannot send anything, and you must not try. The person sends a chat reply by choosing
   it in `alfred review` (or the `alfred watch` pane, key `r`), a separate step that only their
   keypress starts. Mail drafts wait in their mailbox.
 - You never change Alfred's list directly. You write a result, and Alfred merges it when your
@@ -91,12 +92,13 @@ recommendation. Then ask which action they choose:
 
 - acknowledge: nothing to do, or they will ignore it. Return the item's key in `actions` with
   `"action": "acknowledge"`; Alfred dismisses it.
-- respond: show the draft you prepared, and change it if they ask. For a mail reply, now create
-  the mail draft as `source-gmail.md` says; the CLI asks them to approve it. Then return the
-  item in `upsert` with its `gmail_draft_id`, and in `actions` with `"action": "respond"`. If
-  they did not approve the draft, it stays open: say so. For a Slack reply, they send it in
-  `alfred review` (or `r` in the pane), as today; it leaves the checklist once sent. Anything
-  else: return it with `"action": "respond"`.
+- respond: show the draft you prepared, and change it if they ask. A reply goes through the
+  source the item came from (`drafts_to` in `context.json`). For a mail source, now create the
+  draft there as its file says; the CLI asks them to approve it. Then return the item in
+  `upsert` with its `gmail_draft_id`, and in `actions` with `"action": "respond"`. If they did
+  not approve the draft, it stays open: say so. For a chat source, they send it in `alfred
+  review` (or `r` in the pane), as today; it leaves the checklist once sent. Anything else:
+  return it with `"action": "respond"`.
 - myself: they will write and send it themselves. Show the draft for them to copy, write
   nothing anywhere, and return the item in `actions` with `"action": "myself"`.
 
@@ -113,9 +115,10 @@ Write a result whenever you change something on the list:
 
 - New things that need the person, items they answered, and things you judged and skipped.
 - The actions the person chose, in `actions` (see "Going through the items").
-- A different Slack reply the person asked for: return the item again with the new `draft`.
-- A mail draft cannot be changed from here. If the person wants a different one, tell them to
-  press `f` in the pane or run `alfred redraft <id> --note "..."`.
+- A different chat reply, or a mail reply not yet in the mailbox, that the person asked for:
+  return the item again with the new `draft`.
+- A mail draft already in the mailbox cannot be changed from here. If the person wants a
+  different one, tell them to press `f` in the pane or run `alfred redraft <id> --note "..."`.
 
 ## Setup
 

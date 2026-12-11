@@ -180,6 +180,43 @@ class SourceTest(unittest.TestCase):
                             sources.Source(directory)
 
 
+class DeliveryTest(unittest.TestCase):
+    def test_a_new_mail_or_chat_source_needs_only_its_source_files(self):
+        """A synthetic mail service and chat service, added as source files alone, draft and
+        send the way Gmail and Slack do."""
+        from unittest import mock
+
+        from alfred import merge, render, research, sources
+
+        with tempfile.TemporaryDirectory() as folder:
+            for name, title, delivery in (("examplemail", "ExampleMail", "mailbox-draft"),
+                                          ("examplechat", "ExampleChat", "ask-then-send")):
+                directory = Path(folder) / "sources" / name
+                directory.mkdir(parents=True)
+                (directory / "source.json").write_text(json.dumps({
+                    "name": name, "title": title, "drafts_to": delivery,
+                    "servers": [{"match": name, "read": ["search"]}]}))
+                (directory / "source.md").write_text("# Synthetic\n")
+            with mock.patch.object(sources, "_known", lambda: sources.load_all(folder)):
+                chat = {"key": "examplechat:c0000:1", "source": "examplechat", "status": "open",
+                        "draft": {"to": "examplechat", "text": "Synthetic reply."}}
+                mail = {"key": "examplemail:t0000", "source": "examplemail", "status": "open", "kind": "reply",
+                        "draft": {"to": "examplemail", "text": "Synthetic.", "gmail_draft_id": "d0000",
+                                  "recipients": ["pat@example.com"]}}
+                self.assertEqual((merge.open_status(chat), merge.open_status(mail)), ("awaiting_choice", "open"))
+                self.assertEqual(merge.waiting_on(mail), "gmail_draft")
+                self.assertEqual(render.note(mail), "draft in ExampleMail")
+                self.assertEqual(render.mail_draft(mail), "ExampleMail draft to pat@example.com")
+                self.assertTrue(research.for_outsiders(mail["draft"], {"example.org"}))
+                self.assertFalse(research.for_outsiders(mail["draft"], {"example.com"}))
+        with self.assertRaises(sources.SourceError):
+            with tempfile.TemporaryDirectory() as folder:
+                (Path(folder) / "x").mkdir()
+                (Path(folder) / "x" / "source.json").write_text(json.dumps({
+                    "name": "x", "drafts_to": "sometimes", "servers": [{"match": "x"}]}))
+                sources.Source(Path(folder) / "x")
+
+
 class SchemaTest(unittest.TestCase):
     def test_result_schema(self):
         schema = load_schema("result.v1.json")

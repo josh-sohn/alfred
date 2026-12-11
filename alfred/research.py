@@ -4,15 +4,17 @@ Before drafting a reply, the model looks up what the answer needs and returns th
 each with the link it came from, in the item's `research` (see instructions/research.md). A fact
 the model marks internal may go only to people inside the person's organization: the mail
 domains named in preferences.md. A draft is for outsiders when it is a mail draft with any
-recipient outside those domains (or none are named), or a Slack draft the model did not mark
+recipient outside those domains (or none are named), or any other draft the model did not mark
 as internal. Where such a draft still carries the exact words of an internal fact, Alfred takes
-them out of a Slack reply, leaving a bracketed question so it cannot be sent unedited, and warns
+them out of a chat reply, leaving a bracketed question so it cannot be sent unedited, and warns
 about a mail draft, which already sits in the mailbox where Alfred never changes it.
 """
 
 from __future__ import annotations
 
 import re
+
+from alfred import merge, sources
 
 ORG_DOMAINS_LINE = re.compile(r"mail domains[^:\n]*:([^\n]*)", re.IGNORECASE)
 DOMAIN = re.compile(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", re.IGNORECASE)
@@ -32,7 +34,7 @@ def _inside(domain, org) -> bool:
 
 def for_outsiders(draft, org) -> bool:
     """Would anyone outside the organization see this draft?"""
-    if draft.get("to") == "gmail":
+    if merge.in_mailbox(draft):
         domains = [found.lower() for recipient in draft.get("recipients") or []
                    for found in ADDRESS_DOMAIN.findall(recipient)]
         return not domains or not all(_inside(domain, org) for domain in domains)
@@ -53,10 +55,11 @@ def hold_back(upserts, org) -> int:
         if not leaks:
             continue
         caught += 1
-        if draft.get("to") == "gmail":
+        if merge.in_mailbox(draft):
             research.setdefault("warnings", []).extend(
-                "Check the Gmail draft before sending: it may show someone outside your organization "
-                "this internal fact: %s" % fact.get("text", "") for fact in leaks)
+                "Check the %s draft before sending: it may show someone outside your organization "
+                "this internal fact: %s" % (sources.title(draft["to"]), fact.get("text", ""))
+                for fact in leaks)
             up["research"] = research
             continue
         for fact in leaks:

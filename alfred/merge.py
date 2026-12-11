@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 from datetime import timedelta
 
+from alfred import sources
 from alfred.state import iso, parse_iso
 from alfred.text import draft_text, has_open_question
 
@@ -89,9 +90,19 @@ def new_id(key, taken) -> str:
     raise ValueError("cannot make a unique id")
 
 
+def sends(draft) -> bool:
+    """Is this a reply Alfred sends after the person's yes, through the chat source it is for?"""
+    return sources.delivery((draft or {}).get("to")) == sources.SENDS
+
+
+def in_mailbox(draft) -> bool:
+    """Is this a reply drafted in the person's mailbox, through the mail source it is for?"""
+    return sources.delivery((draft or {}).get("to")) == sources.MAILBOX
+
+
 def open_status(item) -> str:
     draft = item.get("draft") or {}
-    if draft.get("to") == "slack" and draft.get("text"):
+    if sends(draft) and draft.get("text"):
         return "awaiting_choice"
     return "open"
 
@@ -212,9 +223,9 @@ def maybe_sent(item) -> bool:
 
 
 def waiting_on(item):
-    """What an open item waits on, for reminders. "choice": a Slack reply waits for the person to
+    """What an open item waits on, for reminders. "choice": a chat reply waits for the person to
     choose who sends it. "your_reply": they said they would send it themselves. "gmail_draft": a
-    mail draft of Alfred's is in their mailbox; a check never reads it, so all it can know is that
+    mail draft of Alfred's is in their mailbox (in whichever mail source; the name stays); a check never reads it, so all it can know is that
     no reply from them has shown up in the thread. "you": anything else they need to act on,
     including a reply that may have been sent. None when it waits on nothing: closed, or kept
     only for their information."""
@@ -230,7 +241,7 @@ def waiting_on(item):
     if item.get("kind") == "fyi":
         return None
     draft = item.get("draft") or {}
-    if draft.get("to") == "gmail" and draft.get("gmail_draft_id"):
+    if in_mailbox(draft) and draft.get("gmail_draft_id"):
         return "gmail_draft"
     return "you"
 
@@ -328,9 +339,9 @@ def apply_actions(doc, actions, now_iso) -> list:
         elif action.get("action") == "myself":
             set_status(doc, item["key"], "done", now_iso, reason="you send it yourself")
             done.append((item, "yours to send"))
-        elif draft.get("to") == "gmail" and not draft.get("gmail_draft_id"):
+        elif in_mailbox(draft) and not draft.get("gmail_draft_id"):
             done.append((item, "kept: no mail draft was written"))
-        elif draft.get("to") == "slack":
+        elif sends(draft):
             done.append((item, "kept: not sent"))
         else:
             set_status(doc, item["key"], "done", now_iso, reason="responded")
