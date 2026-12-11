@@ -28,6 +28,7 @@ Return one JSON object matching `alfred.probe.v1`; the schema is enforced.
   is 0.
 - `new`: how many new things you counted.
 - `newest`: when the newest of them arrived, as ISO 8601 UTC (`2026-01-05T10:00:00Z`) or as
-  the timestamp the tool gave; `""` when `new` is 0.
+  epoch seconds (`1767607200`), nothing else; convert any other date the tool gives. `""` when
+  `new` is 0.
 
 Return nothing else: no names, subjects or text from what you found.

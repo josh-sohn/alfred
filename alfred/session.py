@@ -324,7 +324,10 @@ def on_stop(paths, cfg, event, notifier=None):
 
 
 def _held(paths) -> list:
-    return sorted(paths.session_held.iterdir()) if paths.session_held.exists() else []
+    """The complete held entries, oldest first; one still being written has a dot name."""
+    if not paths.session_held.exists():
+        return []
+    return sorted(entry for entry in paths.session_held.iterdir() if not entry.name.startswith("."))
 
 
 def _check_lock(paths, cfg, wait):
@@ -389,24 +392,29 @@ def _read_result(paths, result_path, event):
 
 
 def _hold(paths, result) -> None:
-    """Move this turn's result, with its start and draft calls, and its questions to held/."""
+    """Move this turn's result, with its start and draft calls, and its questions to held/. The
+    entry is built under a dot name and renamed when complete, so a reader never sees half of it."""
     out = paths.session_work / "out"
     asks = out / "ask.json"
     if result is None and not asks.exists():
         return
     now = now_utc()
-    entry = paths.session_held / ("%s-%s" % (now.strftime("%Y%m%dT%H%M%S%f"), uuid.uuid4().hex[:6]))
-    entry.mkdir(parents=True, mode=0o700)
+    name = "%s-%s" % (now.strftime("%Y%m%dT%H%M%S%f"), uuid.uuid4().hex[:6])
+    building = paths.session_held / ("." + name)
+    building.mkdir(parents=True, mode=0o700)
+    entries = []
     if result is not None:
         state = load_state(paths)
         entries = _recorded(paths)
-        write_json(entry / "turn.json", {"started": state.get("turn_started_at") or iso(now),
-                                         "result": result,
-                                         "calls": entries[int(state.get("calls_seen") or 0):]})
+        write_json(building / "turn.json", {"started": state.get("turn_started_at") or iso(now),
+                                            "result": result,
+                                            "calls": entries[int(state.get("calls_seen") or 0):]})
+    if asks.exists():
+        os.replace(str(asks), str(building / "ask.json"))
+    os.rename(str(building), str(paths.session_held / name))
+    if result is not None:
         update_state(paths, lambda s: s.update(calls_seen=len(entries)))
         (out / "result.json").unlink()
-    if asks.exists():
-        os.replace(str(asks), str(entry / "ask.json"))
 
 
 def _apply(paths, cfg, resolved, result, started, calls, notifier) -> str:

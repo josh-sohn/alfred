@@ -50,5 +50,5 @@ tool that writes in Notion, and you must not look for one.
 For the watcher's quick look. Make one search with an empty query, `filters` with
 `created_by_user_ids` set to `["me"]`, `sort` set to `last_edited` and `page_size` 20, with
 highlights left out (`max_highlight_length` 0). Count the pages edited since `since`, leaving
-out those the results show were last edited by the person. `newest` is the newest edit's time.
+out those the results show were last edited by the person. `newest` is the newest edit's time, as ISO 8601 UTC.
 If the plan does not allow that sort, return `ok` false.

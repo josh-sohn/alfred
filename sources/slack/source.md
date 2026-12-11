@@ -70,4 +70,4 @@ For the watcher's quick look. Search with `after` set to `since_epoch`, sorted b
 3. For each channel under "Watched channels": `in:#<name>`.
 
 Count the distinct messages newer than `since` that are not the person's own and not from a
-bot, leaving out ignored channels except for direct mentions. `newest` is the newest one's ts.
+bot, leaving out ignored channels except for direct mentions. `newest` is the newest one's ts (epoch seconds).

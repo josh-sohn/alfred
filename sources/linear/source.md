@@ -43,4 +43,4 @@ tool that writes in Linear, and you must not look for one.
 ## Anything new?
 
 For the watcher's quick look. Read the first page of notifications with `limit` 20. Count
-those newer than `since` that come from someone else. `newest` is the newest one's time.
+those newer than `since` that come from someone else. `newest` is the newest one's time, as ISO 8601 UTC.

@@ -40,4 +40,4 @@ tool that changes a record or a task, and you must not look for one.
 
 For the watcher's quick look. Find their workspace member id, then list their tasks once with
 `is_completed` false and `created_at_gte` set to `since`. Count the tasks someone else created.
-`newest` is the newest task's creation time.
+`newest` is the newest task's creation time, as ISO 8601 UTC.

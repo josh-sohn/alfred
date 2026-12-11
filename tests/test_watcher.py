@@ -231,9 +231,10 @@ class TimeTest(unittest.TestCase):
     def test_moments_as_looks_report_them(self):
         expected = datetime(2026, 1, 5, 9, 0, tzinfo=timezone.utc)
         for text in ("2026-01-05T09:00:00Z", "2026-01-05T10:00:00+01:00", "1767603600",
-                     "1767603600000", "2026-01-05T09:00:00"):
+                     "1767603600000", "2026-01-05T09:00:00", "Mon, 05 Jan 2026 09:00:00 +0000",
+                     "Mon, 05 Jan 2026 10:00:00 +0100", "5 Jan 2026 09:00:00 GMT"):
             self.assertEqual(watcher.parse_moment(text), expected, text)
-        for text in ("", "soon", None):
+        for text in ("", "soon", None, "Mon, 99 Foo 2026"):
             self.assertIsNone(watcher.parse_moment(text))
 
 

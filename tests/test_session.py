@@ -308,6 +308,18 @@ class HookTest(unittest.TestCase):
             self.assertIn("gmail:t0000001", {entry["key"] for entry in snapshot})
             self.assertEqual(list(paths.session_held.iterdir()), [])
 
+    def test_a_held_entry_still_being_written_is_left_alone(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            started(paths)
+            hold_a_gmail_turn(paths, cfg)
+            self.assertEqual([e.name.startswith(".") for e in paths.session_held.iterdir()], [False])
+            building = paths.session_held / ".20260105T100000000000-000000"
+            building.mkdir()
+            self.assertEqual(len(session.merge_held(paths, cfg, 0)), 1)
+            self.assertEqual(gmail_draft(paths), "r0000001")
+            self.assertEqual(list(paths.session_held.iterdir()), [building])
+
     def test_the_end_merges_a_held_turn_when_the_check_has_finished(self):
         with TempHome() as home:
             paths, cfg = setup(home)

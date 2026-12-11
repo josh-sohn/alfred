@@ -49,4 +49,4 @@ For the watcher's quick look. Make one search:
 `(followUp = 'any' or sharedWithMe = true) and modifiedTime > '<since>'`, with
 `excludeContentSnippets` set to true, `includeRichMetadata` set to true and `pageSize` 20.
 Count the files last modified or commented on by someone else since `since`. `newest` is the
-newest of those times.
+newest of those times, as ISO 8601 UTC.

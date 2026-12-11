@@ -56,4 +56,4 @@ When `dry_run` is true, call no draft tool and return the draft text only.
 For the watcher's quick look. Make one search with the query from "What to look at" step 1,
 with `after:<since_epoch>` in place of the date (Gmail takes epoch seconds there), asking for
 the summary view only. Count the threads whose newest message is newer than `since` and is not
-from the person. `newest` is that message's date.
+from the person. `newest` is that message's date, as ISO 8601 UTC.

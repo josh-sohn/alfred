@@ -21,6 +21,7 @@ from __future__ import annotations
 import shutil
 import time
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 
 from alfred import check, notify, orchestrator, session
 from alfred import config as config_mod
@@ -49,7 +50,8 @@ def in_hours(now_local, days, hours) -> bool:
 
 
 def parse_moment(text):
-    """A time as a look reports it: ISO 8601, or epoch seconds or milliseconds. None if neither."""
+    """A time as a look reports it: ISO 8601, epoch seconds or milliseconds, or a mail date
+    (RFC 2822). None if none of these."""
     text = str(text or "").strip()
     if not text:
         return None
@@ -59,7 +61,10 @@ def parse_moment(text):
         try:
             moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
         except ValueError:
-            return None
+            try:
+                moment = parsedate_to_datetime(text)
+            except (TypeError, ValueError, IndexError):
+                return None
         return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
     try:
         return datetime.fromtimestamp(number / 1000 if number > 1e11 else number, timezone.utc)
