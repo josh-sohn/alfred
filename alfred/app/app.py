@@ -7,7 +7,8 @@ tab: what Alfred watches and how often), "item" (one item with the list as a rai
 item; space goes through them one by one from the first, opening the next by itself after each
 action; n skips ahead; esc goes back to the checklist; tab switches between the two tabs. A key
 is the person's yes for exactly what the screen shows: the action gets the item as it was
-drawn, and refuses if it changed since.
+drawn, and refuses if it changed since. In a text box ("change", "talk" and "talk_item") every
+character is text, and only esc or enter leaves it: an event never moves the person off one.
 """
 
 from __future__ import annotations
@@ -65,6 +66,7 @@ class App:
         self.screen = "list"
         self.back_to = "list"  # where esc from talk goes
         self.open_id = None
+        self.gone = None  # the open item's row, once it left the list while the person types about it
         self.walk = False
         self.scroll = 0
         self.note = ""
@@ -107,7 +109,7 @@ class App:
         return self.wording.count_line(len(self.rows), self.witty_turn, fits)
 
     def open_row(self):
-        return next((row for row in self.rows if row.id == self.open_id), None)
+        return next((row for row in self.rows if row.id == self.open_id), self.gone)
 
     def activity(self):
         if self.worker is not None:
@@ -140,6 +142,7 @@ class App:
             self.store.update_items(lambda d: merge.housekeeping(d, now_utc()))
             doc = self.store.load_items()
         at = self.rows[self.cursor].id if self.rows and self.cursor < len(self.rows) else None
+        open_row = self.open_row()
         self.rows = model.rows(doc, self.now)
         ids = [row.id for row in self.rows]
         self.cursor = ids.index(at) if at in ids else min(self.cursor, max(0, len(self.rows) - 1))
@@ -147,9 +150,16 @@ class App:
             if self._count is not None and self.rows:
                 self.witty_turn += 1  # a new count line each time the count changes, never in between
             self._count = len(self.rows)
-        if self.open_id is not None and self.open_id not in ids:
+        if self.open_id in ids:
+            self.gone = None
+        elif self.screen in ("change", "talk_item"):
+            if self.gone is None:
+                self.say("This item has left the list. Press esc to go back.", "warn")
+            self.gone = open_row
+            self.talk_redraft = None
+        elif self.open_id is not None:
             self.open_id = None
-            if self.screen in ("item", "respond", "change", "talk_item"):
+            if self.screen in ("item", "respond"):
                 self.screen = "list"
         named = (self.source_rows[self.source_cursor].name
                  if self.source_rows and self.source_cursor < len(self.source_rows) else None)
@@ -181,26 +191,28 @@ class App:
     def key(self, key) -> bool:
         if key == "resize":
             return True
-        if self.confirm is not None and not self.typing():
+        typing = self.typing()
+        if self.confirm is not None and not typing:
             question, label, action, item_id = self.confirm
             if key == "esc" or (key in ("y", "n") and self.answerable()):
-                self.confirm = None
-                if key == "y":
-                    self.run(label, item_id, action)
+                if key != "y" or self.run(label, item_id, action):
+                    self.confirm = None
             return True
         self.toast = None
         handler = {"list": self._list_key, "sources": self._sources_key, "item": self._item_key,
                    "respond": self._respond_key, "change": self._change_key, "talk": self._talk_key,
                    "talk_item": self._talk_item_key}[self.screen]
+        if self.gone is not None and key in ("esc", "enter"):
+            handler = self._gone_key
         result = handler(key)
+        if typing and not self.typing():
+            self.asked_at = time.monotonic()  # a question that waited for the text box shows now
         self.report()
         return result is not False
 
     def typing(self) -> bool:
-        """Whether the person has unsent text on screen: then y and n are letters of it."""
-        if self.screen == "change":
-            return bool(self.note)
-        return self.screen in ("talk", "talk_item") and bool(self.talk_input)
+        """Whether the person is in a text box: then every character is text of theirs."""
+        return self.screen in views.TEXT_SCREENS
 
     def answerable(self) -> bool:
         return time.monotonic() - self.asked_at >= ANSWER_SECONDS
@@ -276,6 +288,7 @@ class App:
 
     def open(self, item_id, screen="item") -> None:
         self.open_id = item_id
+        self.gone = None
         self.screen = screen
         self.scroll = 0
         self.cursor = next((i for i, row in enumerate(self.rows) if row.id == item_id), self.cursor)
@@ -285,6 +298,7 @@ class App:
         self.screen = "list"
         self.walk = False
         self.open_id = None
+        self.gone = None
 
     def _scroll(self, key) -> bool:
         step = {"up": -1, "down": 1, "pgup": -10, "pgdn": 10}.get(key)
@@ -360,11 +374,10 @@ class App:
                      lambda cancel: self.effects.create(self.paths, self.cfg, shown, cancel))
 
     def _change_key(self, key):
-        row = self.open_row()
-        if key == "esc" or row is None:
-            self.screen = "respond" if row else "list"
+        if key == "esc":
+            self.screen = "respond"
         elif key == "enter":
-            self.change(row)
+            self.change(self.open_row())
         elif key == "backspace":
             self.note = self.note[:-1]
         elif key == "clear":
@@ -373,25 +386,33 @@ class App:
             self.note = typed(self.note, key)
         return True
 
+    def _gone_key(self, key):
+        """Esc or enter in a text box about an item that has left the list."""
+        self.back_to_list()
+        if key == "enter":
+            self.say("That item has left the list, so what you typed went nowhere.", "warn")
+        return True
+
     def change(self, row) -> None:
         """Change the message: the session redrafts with the note, unless the draft is already in
         the mailbox or there is no session; then Alfred's own fresh-draft step does it."""
         note = " ".join(self.note.split())
-        self.talk_redraft = None  # the draft is the person's note's now, not the talk's
         if not note:
             self.say("Say what should change, then press enter.", "warn")
             return
         draft = row.item.get("draft") or {}
-        self.screen = "respond"
         if draft.get("gmail_draft_id") or not self.session_ready():
             item = copy.deepcopy(row.item)
-            self.run("writing a fresh draft", row.id,
-                     lambda cancel: self.effects.fresh(self.paths, self.cfg, item, note, cancel))
-            return
-        self.redrafting = (row.id, redraft.shown_mail(row.item))
-        self.conversation.send("change", "Alfred app: change the draft for %s (%s): %s" % (
-            row.id, row.item["key"], note))
-        self.say("Alfred is redrafting with your note; the new text shows here before anything goes.")
+            if not self.run("writing a fresh draft", row.id,
+                            lambda cancel: self.effects.fresh(self.paths, self.cfg, item, note, cancel)):
+                return
+        else:
+            self.redrafting = (row.id, redraft.shown_mail(row.item))
+            self.conversation.send("change", "Alfred app: change the draft for %s (%s): %s" % (
+                row.id, row.item["key"], note))
+            self.say("Alfred is redrafting with your note; the new text shows here before anything goes.")
+        self.screen = "respond"
+        self.talk_redraft = None  # the draft is the person's note's now, not the talk's
 
     def next_after(self, row) -> None:
         """Skip ahead to the next item on the list, or back to the list after the last."""
@@ -405,7 +426,7 @@ class App:
 
     def open_talk(self) -> None:
         if self.screen != "talk":
-            self.back_to = self.screen if self.screen != "change" else "respond"
+            self.back_to = self.screen
         self.screen = "talk"
         self.talk_scroll = 0
         if self.proposal is not None:
@@ -414,9 +435,6 @@ class App:
     def _talk_key(self, key):
         if key == "esc":
             self.screen = self.back_to if (self.back_to in ("list", "sources") or self.open_row()) else "list"
-        elif self.proposal is not None and not self.talk_input:
-            if key in ("y", "n") and self.answerable():
-                self.decide(key == "y")
         elif key == "pgup":
             self.talk_scroll += 5
         elif key == "pgdn":
@@ -435,6 +453,11 @@ class App:
         text = " ".join(self.talk_input.split())
         if not text:
             return
+        if self.proposal is not None and text in ("y", "n"):
+            if self.answerable():
+                self.talk_input = ""
+                self.decide(text == "y")
+            return
         if not self.session_ready():
             self.say(self.session_note(), "warn")
             return
@@ -447,15 +470,16 @@ class App:
 
     def _talk_item_key(self, key):
         row = self.open_row()
-        if key == "esc" or row is None:
-            self.screen = "item" if row else "list"
-        elif key == "r" and not self.talk_input and self.talk_redraft == row.id:
-            self.screen = "respond"
-            self.scroll = 0
+        if key == "esc":
+            self.screen = "item"
         elif key == "pgup":
             self.talk_scroll += 5
         elif key == "pgdn":
             self.talk_scroll = max(0, self.talk_scroll - 5)
+        elif key == "enter" and self.talk_redraft == row.id and self.talk_input.strip() == "r":
+            self.talk_input = ""
+            self.screen = "respond"
+            self.scroll = 0
         elif key == "enter":
             self.talk_about(row)
         elif key == "backspace":
@@ -529,19 +553,21 @@ class App:
             if self.proposal is None:
                 self.proposal = self.proposals.pop(0)
                 self.asked_at = time.monotonic()
-            if not self.typing():
+            if self.screen == "talk" or not self.typing():
                 self.open_talk()
             else:
                 self.say("Alfred proposes a setup change; it waits in talk for your y or n.", "warn")
 
     # Background work: one action at a time.
 
-    def run(self, label, item_id, action) -> None:
+    def run(self, label, item_id, action) -> bool:
+        """Start an action. False, with a line saying so, when another one is running."""
         if self.worker is not None:
             self.say("Wait a moment: %s." % self.worker.label, "warn")
-            return
+            return False
         self.worker = actions.Worker(label, item_id, action, self.events.put)
         self.worker.start()
+        return True
 
     def start_check(self) -> None:
         if self.worker is not None:
@@ -551,18 +577,16 @@ class App:
         self.run("checking now", None, lambda cancel: self.effects.check(self.paths, self.cfg, cancel))
 
     def after(self, done, row) -> None:
-        """After an action on row's item: it left the list, or must be shown again, or stays."""
-        position = self.rows.index(row) if row in self.rows else self.cursor
+        """After an action on row's item: it left the list, or must be shown again, or stays. A
+        person in a text box, or on another item, stays where they are."""
+        position = self.rows.index(row)
         here = self.open_id == row.id and self.screen in views.ITEM_SCREENS
         self.reload()
-        if not here:
-            self.say(done.message, "ok" if done.closed else "warn", about=row)
+        self.say(done.message, "ok" if done.ok else "warn", about=None if here else row)
+        if not here or self.typing():
             return
         if done.changed and self.open_row() is not None:
             self.open(row.id, "respond")
-            self.say(done.message, "warn")
-            return
-        self.say(done.message, "ok" if done.closed else "warn")
         if not done.closed:
             return
         if self.walk and self.rows:  # the next open item, or one skipped earlier, until none is left
@@ -594,11 +618,12 @@ class App:
         if name in ("text", "tool") and value[0] == "item" and self.talking is not None:
             self.item_event(name, value[1])
         elif name == "text":
-            if self.streaming is None:
-                self.add("alfred", "")
+            if self.streaming is not None:
+                who, text = self.transcript[self.streaming]
+                self.transcript[self.streaming] = (who, text + value[1])
+            elif value[1].strip():
+                self.add("alfred", value[1].lstrip("\n"))
                 self.streaming = len(self.transcript) - 1
-            who, text = self.transcript[self.streaming]
-            self.transcript[self.streaming] = (who, (text + value[1]).lstrip("\n"))
         elif name == "said":
             self.said.append(value)
         elif name == "turn_end":
@@ -629,11 +654,11 @@ class App:
                     question = "#%d: %s" % (row.number, question)
                 self.confirm = (question, label, action, worker.item_id)
                 self.asked_at = time.monotonic()
-                self.say(done.message, "warn")
+                self.say(done.message, "warn", about=row if self.typing() else None)
                 return
             if row is None:
                 self.reload()
-                self.say(done.message, "ok" if worker.item_id is None or done.closed else "warn")
+                self.say(done.message, "ok" if done.ok else "warn")
             else:
                 self.after(done, row)
 
@@ -652,18 +677,16 @@ class App:
                 turn["looked"] = self.item_says(turn["id"], "looked", where)
                 turn["reply"] = None
             return
-        if turn["reply"] is None:
-            turn["reply"] = self.item_says(turn["id"], "alfred", "")
-        who, text = said[turn["reply"]]
-        said[turn["reply"]] = (who, (text + value).lstrip("\n"))
+        if turn["reply"] is not None:
+            who, text = said[turn["reply"]]
+            said[turn["reply"]] = (who, text + value)
+        elif value.strip():
+            turn["reply"] = self.item_says(turn["id"], "alfred", value.lstrip("\n"))
 
     def item_turn_end(self, ok, text) -> None:
         turn, self.talking = self.talking, None
-        said = self.item_talk.setdefault(turn["id"], [])
         if turn["reply"] is None and text:
             self.item_says(turn["id"], "alfred", text)
-        elif turn["reply"] is not None and not said[turn["reply"]][1] and text:
-            said[turn["reply"]] = ("alfred", text)
         self.said = []  # the merge's summary: the redraft below says what changed for this item
         self.reload()
         if not ok:
@@ -681,8 +704,6 @@ class App:
             return
         if self.streaming is None and text:
             self.add("alfred", text)
-        elif self.streaming is not None and not self.transcript[self.streaming][1] and text:
-            self.transcript[self.streaming] = ("alfred", text)
         self.streaming = None
         said, self.said = self.said, []
         for line in said:
@@ -711,7 +732,7 @@ class App:
         if redraft.shown_mail(row.item) == before:
             self.say("The draft did not change. %s" % (text.strip().split("\n") or [""])[0], "warn")
             return
-        if self.screen in ("respond", "change", "item") and self.open_id == item_id:
+        if self.screen in ("respond", "item") and self.open_id == item_id:
             self.screen = "respond"
             self.scroll = 0
         self.say("Here is the new draft, sir. Nothing has gone anywhere.")

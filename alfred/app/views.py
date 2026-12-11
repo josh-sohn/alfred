@@ -26,6 +26,7 @@ ASK_ONE_BY_ONE = "Shall we go through them one by one, sir?"
 MODE_OFFSETS = {"watched": 0, "lookup": 10, "off": 18}  # each mode's place in the MODE column
 MODE_DOTS = {"watched": "●", "lookup": "○", "off": "·"}
 ITEM_SCREENS = ("item", "respond", "change", "talk_item")
+TEXT_SCREENS = ("change", "talk", "talk_item")
 
 
 def draw(state, cols, rows) -> Canvas:
@@ -102,7 +103,7 @@ def keys(canvas, state, pairs, note=None) -> None:
     its place until the next key."""
     y = canvas.h - 1
     canvas.fill(0, y, canvas.w, 1, "bar")
-    if state.confirm:
+    if state.confirm and not state.typing():
         question = "%s %s" % (state.confirm[0], state.toast_text() if state.toast else "")
         x = canvas.runs(1, y, [(" ? ", "brand"), (" " + shorten(clean(question), canvas.w - 30)[0], "barlit")])
         canvas.runs(x + 2, y, [(" y ", "cap"), (" yes", "capt"), ("  ", "bar"), (" n ", "cap"), (" no", "capt")])
@@ -301,7 +302,8 @@ def source_row(canvas, row, selected, y, col) -> None:
 def item_screen(canvas, state) -> None:
     row = state.open_row()
     wide = canvas.w >= NARROW
-    where = ("%d of %d" if wide else "‹  %d of %d  ›") % (row.number, len(state.rows))
+    place = "off the list" if state.gone else "%d of %d" % (row.number, len(state.rows))
+    where = place if wide else "‹  %s  ›" % place
     steps = {"item": (), "respond": ("respond",), "change": ("respond", "change"),
              "talk_item": ("talk",)}[state.screen]
     top(canvas, state, (where,) + steps)
@@ -309,7 +311,7 @@ def item_screen(canvas, state) -> None:
         rail(canvas, state, row)
         x, y, pane_w = RAIL_WIDTH + 2, 2, canvas.w - RAIL_WIDTH - 4
     else:
-        band(canvas, row)
+        band(canvas, row, state.gone is not None)
         x, y, pane_w = 3, 3, canvas.w - 6
     if state.screen == "talk_item":
         talk_about(canvas, state, row, x, y, pane_w)
@@ -330,7 +332,7 @@ def item_screen(canvas, state) -> None:
         note = "Alfred never sends mail itself." if merge.in_mailbox(row.item.get("draft")) else None
     else:
         pinned = change_input(state, pane_w)
-        key_pairs, note = [("↵", "redraft"), ("esc", "cancel")], None
+        key_pairs, note = [("esc", "list")] if state.gone else [("↵", "redraft"), ("esc", "cancel")], None
     room = bottom - y - pinned.h
     canvas.scroll_limit = max(0, body.h - room)
     scroll = min(state.scroll, canvas.scroll_limit)
@@ -345,7 +347,7 @@ def rail(canvas, state, open_row) -> None:
     """The open items down the left: number, source and time; who; where. The open one lit."""
     canvas.fill(0, 1, RAIL_WIDTH, canvas.h - 2, "rail")
     canvas.put(2, 2, "%d OPEN" % len(state.rows), "rail_d")
-    index = state.rows.index(open_row)
+    index = open_row.number - 1
     fits = max(1, (canvas.h - 6) // 5)
     first = max(0, min(index - fits // 2, len(state.rows) - fits))
     y = 4
@@ -368,10 +370,10 @@ def rail(canvas, state, open_row) -> None:
         canvas.put(4, y - 1, "▾ %d more below" % (len(state.rows) - first - fits), "rail_d")
 
 
-def band(canvas, row) -> None:
+def band(canvas, row, gone) -> None:
     """Below 100 columns the rail folds into one line under the top bar, in the rail's colours."""
     canvas.fill(0, 1, canvas.w, 1, "rail")
-    canvas.runs(2, 1, [("●", row.urgency + "_rail"), ("  %d   " % row.number, "rail_b"),
+    canvas.runs(2, 1, [("●", row.urgency + "_rail"), ("   " if gone else "  %d   " % row.number, "rail_b"),
                        (" · ".join(p for p in (row.via, row.where, row.time) if p) + "   ", "rail_s"),
                        (row.who, "rail_b")], limit=canvas.w - 2)
 
@@ -535,16 +537,16 @@ def talk_about(canvas, state, row, x, y, pane_w) -> None:
     left, drawer = x - 2, y + 3
     canvas.fill(left, drawer, canvas.w - left, canvas.h - 1 - drawer, "drawer")
     canvas.put(left, drawer, "─" * (canvas.w - left), "drawer_r")
-    canvas.put(left + 2, drawer, " TALK ABOUT #%d " % row.number, "drawer_a")
+    canvas.put(left + 2, drawer, " TALK ABOUT %s " % ("IT" if state.gone else "#%d" % row.number), "drawer_a")
     shown = item_transcript(state, row, canvas.w - left).canvas()
     space = canvas.h - 3 - drawer
     limit = canvas.talk_scroll_limit = max(0, shown.h - space)
     blit(canvas, shown, left, drawer + 1, limit - min(state.talk_scroll, limit), space)
     input_line(canvas, state, x, "Ask about this item")
     pairs = [("↵", "send")]
-    if state.talk_redraft == row.id and not state.talk_input:
-        pairs.append(("r", "respond with this draft"))
-    keys(canvas, state, pairs + [("esc", "back to the item")])
+    if state.talk_redraft == row.id:
+        pairs.append(("r ↵", "respond with this draft"))
+    keys(canvas, state, [("esc", "list")] if state.gone else pairs + [("esc", "back to the item")])
 
 
 def item_transcript(state, row, lines_w) -> Lines:
@@ -609,8 +611,8 @@ def talk(canvas, state) -> None:
         canvas.runs(0, y, runs)
         y += 1
     input_line(canvas, state, 2, "Ask Alfred anything")
-    keys(canvas, state, [("↵", "send"), ("esc", "close talk")] if not state.proposal or state.talk_input else
-         [("y", "run it"), ("n", "no"), ("esc", "close talk")])
+    keys(canvas, state, [("y ↵", "run it"), ("n ↵", "no"), ("esc", "close talk")] if state.proposal else
+         [("↵", "send"), ("esc", "close talk")])
 
 
 def transcript_lines(state, cols) -> list:
@@ -632,17 +634,14 @@ def transcript_lines(state, cols) -> list:
         out.append([(" " * 12, "drawer"), ("SETUP CHANGE", "drawer_a")])
         for line in wrap(clean(state.proposal.command), text_w):
             out.append([(" " * 12, "drawer"), (line, "drawer_b")])
-        out.append([(" " * 12, "drawer"), (" y ", "drawer_cap"), (" run it   ", "drawer_capt"),
-                    (" n ", "drawer_cap"), (" no", "drawer_capt")])
+        out.append([(" " * 12, "drawer"), (" y ↵ ", "drawer_cap"), (" run it   ", "drawer_capt"),
+                    (" n ↵ ", "drawer_cap"), (" no", "drawer_capt")])
     return out
 
 
 def input_line(canvas, state, left, hint) -> None:
     y = canvas.h - 2
     canvas.fill(left, y, canvas.w - left - 2, 1, "input")
-    if state.proposal and state.screen == "talk" and not state.talk_input:
-        canvas.put(left + 1, y, "› y runs this setup change, n declines it", "placeholder")
-        return
     room = canvas.w - left - 8
     text = state.talk_input
     while width(text) > room:
@@ -650,5 +649,8 @@ def input_line(canvas, state, left, hint) -> None:
     x = canvas.runs(left + 1, y, [("› ", "input"), (text, "input")])
     canvas.put(x, y, " ", "cursor")
     if not state.talk_input:
-        hint = hint if state.session_ready() else state.session_note()
+        if state.proposal and state.screen == "talk":
+            hint = "y and enter runs this setup change, n and enter declines it"
+        elif not state.session_ready():
+            hint = state.session_note()
         canvas.put(x + 2, y, cut(hint, canvas.w - x - 6), "placeholder")

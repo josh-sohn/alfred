@@ -159,6 +159,11 @@ class SourcesTabTest(unittest.TestCase):
             setup.run(twin, Namespace(action="source", name="notion", mode="off", interval=None), out=lambda _: None)
             self.assertEqual(paths.config_file.read_text(), twin.config_file.read_text())
             self.assertEqual(app.cfg.sources["notion"].mode, "off")
+            for minutes, shown in ((90, "90 min"), (60, "1 h"), (120, "2 h")):
+                row = next(r for r in app.source_rows if r.name == "linear")
+                app.set_source(row, ["--interval", str(minutes)])
+                self.assertIn("every %s." % shown, app.toast[0])
+                self.assertIn(shown, next(line for line in screen(app).splitlines() if "Linear" in line))
 
     def test_the_cursor_stays_on_the_source_whose_mode_moved_it(self):
         # Turning a source off moves its row down the table. The next key must still change that
@@ -274,7 +279,9 @@ class TalkAboutItemTest(unittest.TestCase):
             self.assertEqual(conversation.sent[-1], (
                 "item", "Alfred app: talk about item %s (%s), #2 on the checklist: who owns it?" % (
                     item["id"], SLACK)))
+            app.handle(("text", ("item", "\n\n")))
             app.handle(("tool", ("item", "mcp__claude_ai_Linear__list_issues")))
+            app.handle(("text", ("item", "\n\n")))
             app.handle(("text", ("item", "Morgan wrote the last two. https://example.com/doc/0001")))
             redraft = dict(item, draft=dict(item["draft"], text="Sam, Morgan can own the status page copy."))
             Store(paths).update_items(lambda doc: merge.apply_result(
@@ -287,20 +294,24 @@ class TalkAboutItemTest(unittest.TestCase):
             self.assertIn("Morgan wrote the last two.", text)
             self.assertIn("REDRAFT  →  Slack · #example-launch", text)
             self.assertIn("Sam, Morgan can own the status page copy.", text)
-            self.assertIn("r  respond with this draft", text)
+            self.assertEqual([who for who, _ in app.item_talk[item["id"]]], ["you", "looked", "alfred", "redraft"])
+            self.assertIn("r ↵  respond with this draft", text)
             self.assertEqual(app.transcript, [])  # the list's talk is untouched
             press(app, "r")
+            self.assertEqual(app.screen, "talk_item")  # a letter is text until enter
+            press(app, "enter")
             self.assertEqual(app.screen, "respond")
             self.assertIn("NEW DRAFT, FROM YOUR TALK  →", screen(app))
             press(app, "esc")
             self.assertEqual(app.screen, "item")
             self.assertIn("╭─ DRAFT  →", screen(app, 115, 40))
 
-    def test_r_types_until_there_is_a_redraft(self):
+    def test_r_is_a_message_until_there_is_a_redraft(self):
         with TempHome() as home:
-            _, app = app_for(home, conversation=StubConversation())
-            press(app, "down", "enter", "t", "r")
-            self.assertEqual((app.screen, app.talk_input), ("talk_item", "r"))
+            conversation = StubConversation()
+            _, app = app_for(home, conversation=conversation)
+            press(app, "down", "enter", "t", "r", "enter")
+            self.assertEqual((app.screen, len(conversation.sent)), ("talk_item", 1))
             press(app, "esc")
             self.assertEqual(app.screen, "item")
 

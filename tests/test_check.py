@@ -7,7 +7,7 @@ import sys
 import unittest
 
 import helpers  # noqa: F401
-from helpers import FIXTURES, TempHome, alfred_signals, fixture, process_gone, signal_when
+from helpers import FIXTURES, TempHome, alfred_signals, fixture, press, process_gone, signal_when
 
 from alfred import config as config_mod
 from alfred import merge
@@ -413,12 +413,14 @@ class CheckTest(unittest.TestCase):
             self.assertFalse(app.worker.is_alive())
 
     def test_invalid_result_changes_nothing(self):
+        from alfred.app.app import App
+
         with TempHome() as home:
             paths, cfg = setup(home, {"synthetic": True, "steps": [],
                                       "structured": {"schema": "alfred.result.v1"}})
-            report = run_check(paths, cfg)
-            self.assertFalse(report.ok)
-            self.assertIn("did not match", report.error)
+            app = App(paths, cfg)
+            press(app, "c")
+            self.assertRegex(app.render(160, 30).text().splitlines()[-1], "!  Check failed: .*did not match")
             store = Store(paths)
             self.assertEqual(store.load_items()["items"], [])
             status = store.load_status()

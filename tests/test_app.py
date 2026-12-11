@@ -105,13 +105,13 @@ class Recording(Effects):
     def send(cls, paths, cfg, shown, cancel):
         cls.sent.append(shown["draft"]["text"])
         Store(paths).update_items(lambda doc: merge.set_status(doc, shown["id"], "sent", iso(now_utc())))
-        return actions.Done("Sent to %s. It's off the list." % shown["where"], closed=True)
+        return actions.Done("Sent to %s. It's off the list." % shown["where"], ok=True, closed=True)
 
     @classmethod
     def create(cls, paths, cfg, shown, cancel):
         cls.created.append((shown["draft"]["recipients"], shown["draft"]["subject"], shown["draft"]["text"]))
         Store(paths).update_items(lambda doc: merge.set_status(doc, shown["id"], "done", iso(now_utc())))
-        return actions.Done("Saved in Gmail, in the thread. It's off the list.", closed=True)
+        return actions.Done("Saved in Gmail, in the thread. It's off the list.", ok=True, closed=True)
 
 
 def app_for(home, conversation=None, **seeded):
@@ -378,6 +378,74 @@ class ItemFlowTest(unittest.TestCase):
             app.reload()  # an item above it left: its number is the one on the list now
             self.assertIn("Sam Rivera, #1: Not sent", screen(app))
 
+    def test_nothing_that_happens_while_the_person_types_takes_their_text_box_or_acts_on_their_letters(self):
+        def left(paths, app):
+            Store(paths).update_items(lambda doc: merge.set_status(doc, SLACK, "answered", iso(now_utc())))
+
+        def watched(paths, app):
+            left(paths, app)
+            app.handle(("watched", None))
+
+        def turn_end(paths, app):
+            left(paths, app)
+            app.handle(("turn_end", ("person", True, "Closed it.")))
+
+        def sent(paths, app):
+            left(paths, app)
+            app.handle(("action_done", (actions.Worker("sending", app.open_id, None, None),
+                                        actions.Done("Sent.", ok=True, closed=True))))
+
+        def changed(paths, app):
+            app.handle(("action_done", (actions.Worker("sending", app.open_id, None, None),
+                                        actions.Done("Not sent: the draft changed.", changed=True))))
+
+        def talked(paths, app):
+            app.talking = {"id": app.open_id, "number": 2, "tools": [], "looked": None, "reply": None,
+                           "before": None}
+            app.handle(("turn_end", ("item", True, "Redrafted.")))
+
+        def proposed(paths, app):
+            SetupProposalTest.propose(None, paths, [["source", "gmail", "--mode", "off"]])
+            app.handle(("turn_end", ("person", True, "One setup change.")))
+
+        def offered(paths, app):
+            offer = ("Write a new draft?", "writing", lambda cancel: Recording.created.append("offer"))
+            app.handle(("action_done", (actions.Worker("writing", None, None, None),
+                                        actions.Done("Nothing changed.", offer=offer))))
+
+        letters = "really yes, not warmer: 1 2 3 quick a"
+        for leaves, happens in ((True, watched), (True, turn_end), (True, sent), (False, changed),
+                                (False, talked), (False, proposed), (False, offered)):
+            for box, start in (("change", ("space", "n", "r", "2")), ("talk_item", ("down", "enter", "t")),
+                               ("talk", ("t",))):
+                if box == "talk" and happens in (sent, changed, talked):
+                    continue  # about an open item
+                with self.subTest(happens=happens.__name__, box=box), TempHome() as home, \
+                        mock.patch("alfred.app.app.ANSWER_SECONDS", 0):
+                    conversation = StubConversation()
+                    paths, app = app_for(home, conversation=conversation)
+                    config = paths.config_file.read_text()
+                    press(app, *start)
+                    self.assertEqual(app.screen, box)
+                    happens(paths, app)
+                    said = app.toast
+                    press(app, *["space" if c == " " else c for c in letters])
+                    self.assertEqual(app.screen, box)
+                    self.assertEqual(app.note if box == "change" else app.talk_input, letters)
+                    self.assertEqual((Recording.sent, Recording.created, Recording.copied, Recording.opened),
+                                     ([], [], [], []))
+                    self.assertEqual(paths.config_file.read_text(), config)
+                    self.assertEqual(conversation.sent, [])
+                    self.assertEqual([i["key"] for i in merge.checklist(Store(paths).load_items())],
+                                     [LINEAR, MAIL] if leaves else [LINEAR, SLACK, MAIL])
+                    if leaves and box != "talk":
+                        self.assertIsNotNone(said)
+                        for cols in (80, 115):
+                            self.assertIn("off the list", screen(app, cols).splitlines()[0])
+                        press(app, "enter")
+                        self.assertEqual((app.screen, conversation.sent), ("list", []))
+                        self.assertIn("has left the list", app.toast[0])
+
 
 class ChangeTest(unittest.TestCase):
     def test_the_note_goes_to_the_session_and_the_new_draft_is_shown_before_anything_goes(self):
@@ -507,12 +575,17 @@ class ChangeTest(unittest.TestCase):
             app.handle(("turn_end", ("change", True, "I could not find a better way.")))
             self.assertEqual(app.toast, ("The draft did not change. I could not find a better way.", "warn", None, None))
 
-    def test_an_empty_note_asks_for_one(self):
+    def test_a_note_that_cannot_go_yet_keeps_its_box(self):
         with TempHome() as home:
-            _, app = app_for(home, conversation=StubConversation())
+            _, app = app_for(home)
             press(app, "down", "enter", "r", "2", "enter")
             self.assertEqual(app.screen, "change")
             self.assertIn("Say what should change", app.toast[0])
+            app.worker = actions.Worker("checking now", None, None, None)
+            for key in (*"shorter", "enter"):
+                app.key(key)
+            self.assertEqual((app.screen, app.note), ("change", "shorter"))
+            self.assertIn("Wait a moment: checking now.", app.toast[0])
 
 
 class TalkTest(unittest.TestCase):
@@ -522,6 +595,8 @@ class TalkTest(unittest.TestCase):
             _, app = app_for(home, conversation=conversation)
             press(app, "t", *"what did Dana say?", "enter")
             self.assertEqual(conversation.sent, [("person", "what did Dana say?")])
+            app.handle(("text", ("person", "\n\n")))
+            self.assertEqual(app.transcript, [("you", "what did Dana say?")])  # nothing said yet
             app.handle(("text", ("person", "On Nov 18 she ")))
             app.handle(("text", ("person", "asked. https://example.com/mail/0000")))
             app.handle(("turn_end", ("person", True, "On Nov 18 she asked. https://example.com/mail/0000")))
@@ -588,10 +663,10 @@ class SetupProposalTest(unittest.TestCase):
             self.assertEqual(paths.config_file.read_text(), before)
             press(app, *"q", "enter")  # nothing but y or n answers a setup change
             self.assertEqual(paths.config_file.read_text(), before)
-            press(app, "n")
+            press(app, "n", "enter")
             self.assertEqual(paths.config_file.read_text(), before)
             self.assertIn("alfred setup ignore '#example-random'", screen(app))
-            press(app, "y")
+            press(app, "y", "enter")
             self.assertIn("#example-random", paths.preferences_file.read_text())
             self.assertIsNone(app.proposal)
             self.assertEqual(conversation.sent[-1][0], "setup")
@@ -668,6 +743,8 @@ class OfferTest(unittest.TestCase):
             press(app, "y")
             self.assertEqual((app.talk_input, written), ("why", []))
             press(app, "clear", "y")
+            self.assertEqual((app.talk_input, written), ("y", []))
+            press(app, "esc", "y")
             self.assertEqual(written, [])
             self.assertIsNotNone(app.confirm)
             with mock.patch("alfred.app.app.ANSWER_SECONDS", 0):
@@ -849,7 +926,6 @@ class HerdrTest(unittest.TestCase):
             env, log = stand_in_herdr(home)
             reporter = herdr.Herdr(env=env, resume=[])
             reporter.report("blocked", "Alfred · 4 fires")
-            reporter.notify("Alfred", "1 new: 1 Slack")
             reporter.release()
             made = calls(log)
             self.assertIn(["pane", "report-agent", "p0000", "--source", "alfred", "--agent", "Alfred",
@@ -857,15 +933,12 @@ class HerdrTest(unittest.TestCase):
             metadata = next(c for c in made if c[1] == "report-metadata")
             self.assertEqual(metadata[2:9], ["p0000", "--source", "alfred", "--agent", "Alfred",
                                             "--display-agent", "Alfred · 4 fires"])
-            self.assertIn(["notification", "show", "Alfred", "--body", "1 new: 1 Slack", "--sound", "none"], made)
             self.assertEqual(made[-1][:3], ["pane", "release-agent", "p0000"])
             seqs = [int(c[c.index("--seq") + 1]) for c in made if "--seq" in c]
             self.assertEqual(seqs, sorted(seqs))
             self.assertEqual(len(set(seqs)), len(seqs))
             for call in made:  # only Alfred's own pane, never another pane, tab or setting
-                self.assertTrue(call[0] in ("pane", "notification"), call)
-                if call[0] == "pane":
-                    self.assertEqual(call[2], "p0000")
+                self.assertEqual((call[0], call[2]), ("pane", "p0000"))
 
     def test_the_app_says_blocked_while_things_are_open_and_idle_when_quiet(self):
         with TempHome() as home:

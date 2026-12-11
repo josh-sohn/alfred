@@ -17,7 +17,6 @@ closing the pane always has: the session it started is stopped and its outcome s
 from __future__ import annotations
 
 import threading
-from datetime import datetime
 
 from alfred import desktop, merge, notify, redraft, send, sources
 from alfred.check import run_check
@@ -27,12 +26,14 @@ CLOSED_NOTE = "It's off the list."
 
 
 class Done:
-    """An action's outcome: the line the app shows, and whether the item left the list (closed),
-    or the draft moved on and the person must see it again (changed). offer, when set, is a
-    further action the app offers with a yes or no: (question, label, action)."""
+    """An action's outcome: the line the app shows, whether it did what was asked (ok), and
+    whether the item left the list (closed), or the draft moved on and the person must see it
+    again (changed). offer, when set, is a further action the app offers with a yes or no:
+    (question, label, action)."""
 
-    def __init__(self, message, closed=False, changed=False, offer=None):
+    def __init__(self, message, ok=False, closed=False, changed=False, offer=None):
         self.message = message
+        self.ok = ok
         self.closed = closed
         self.changed = changed
         self.offer = offer
@@ -42,7 +43,7 @@ def acknowledge(store, item) -> Done:
     store.update_items(lambda doc: merge.set_status(doc, item["id"], "dismissed", iso(now_utc()),
                                                     reason="acknowledged"))
     store.event("dismissed", item=item["id"], source=item.get("source"))
-    return Done("Acknowledged. " + CLOSED_NOTE, closed=True)
+    return Done("Acknowledged. " + CLOSED_NOTE, ok=True, closed=True)
 
 
 def myself(store, item, copy=desktop.copy_to_clipboard, open_link=desktop.open_link) -> Done:
@@ -57,7 +58,7 @@ def myself(store, item, copy=desktop.copy_to_clipboard, open_link=desktop.open_l
     store.update_items(lambda doc: merge.set_status(doc, item["id"], "done", iso(now_utc()),
                                                     reason="you send it yourself"))
     store.event("manual", item=item["id"], source=item.get("source"))
-    return Done(" ".join(parts) + " " + CLOSED_NOTE, closed=True)
+    return Done(" ".join(parts) + " " + CLOSED_NOTE, ok=True, closed=True)
 
 
 def keep_mail_draft(store, item) -> Done:
@@ -66,22 +67,24 @@ def keep_mail_draft(store, item) -> Done:
                                                     reason="responded"))
     store.event("done", item=item["id"])
     return Done("Your draft is in %s to send. %s" % (sources.title(item.get("source")), CLOSED_NOTE),
-                closed=True)
+                ok=True, closed=True)
 
 
 def send_for_you(paths, cfg, shown, cancel=None) -> Done:
     result = send.send_item(paths, cfg, shown, cancel=cancel)
     if result.outcome == "sent":
         where = shown.get("where") or "the conversation"
-        line = "Sent to %s." % where if result.message == "Sent." else result.message
-        return Done("%s %s" % (line, CLOSED_NOTE), closed=True)
+        as_approved = result.message == "Sent."
+        line = "Sent to %s." % where if as_approved else result.message
+        return Done("%s %s" % (line, CLOSED_NOTE), ok=as_approved, closed=True)
     return Done(result.message, closed=result.outcome == "already_answered",
                 changed=result.outcome == "changed")
 
 
 def create_mail_draft(paths, cfg, shown, cancel=None) -> Done:
     result = redraft.create(paths, cfg, shown, cancel=cancel)
-    return Done(result.message, closed=result.outcome == "new", changed=result.outcome == "changed")
+    created = result.outcome == "new"
+    return Done(result.message, ok=created, closed=created, changed=result.outcome == "changed")
 
 
 def fresh_draft(paths, cfg, item, note, cancel=None, new=False) -> Done:
@@ -93,7 +96,7 @@ def fresh_draft(paths, cfg, item, note, cancel=None, new=False) -> Done:
         return Done(result.message, offer=(
             "Write a new draft beside it?", "writing a new draft",
             lambda cancel_new: fresh_draft(paths, cfg, item, note, cancel_new, new=True)))
-    return Done(result.message, changed=result.ok)
+    return Done(result.message, ok=result.ok, changed=result.ok)
 
 
 def full_check(paths, cfg, cancel=None, notifier=notify.notify) -> Done:
@@ -103,7 +106,7 @@ def full_check(paths, cfg, cancel=None, notifier=notify.notify) -> Done:
     except Busy as exc:
         return Done("Another check is running (%s)." % exc)
     if report.ok:
-        return Done(notify.check_done(report, cfg, notifier))
+        return Done(notify.check_done(report, cfg, notifier), ok=True)
     status = Store(paths).load_status()
     if int(status.get("consecutive_failures") or 0) >= 2:
         notifier("Alfred", "Checks are failing. Open Alfred for details.")
@@ -121,7 +124,6 @@ class Worker(threading.Thread):
         self.action = action
         self.post = post
         self.cancel = threading.Event()
-        self.started_hhmm = datetime.now().strftime("%H:%M")
 
     def run(self) -> None:
         try:

@@ -473,6 +473,7 @@ class AppAndShellTest(unittest.TestCase):
                 self.assertIsNotNone(app.confirm)
                 self.assertNotIn("synthetic note", app.render(115, 30).text())
                 press(app, key)
+                self.assertEqual("✓" in app.render(115, 30).text().splitlines()[-1], key == "y")
                 self.assertEqual(merge.find(store.load_items(), MAIL)["draft"]["gmail_draft_id"], outcome)
 
     def test_alfred_redraft_from_a_shell(self):

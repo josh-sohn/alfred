@@ -48,7 +48,7 @@ Put `bin/alfred` on your `PATH` to type just `alfred`. Use a terminal at least 8
 
 The first start walks you through setup in a short chat: which connectors to watch, Slack
 channels and mail to ignore, the hours to look, and your name. Each answer is shown as one
-`alfred setup` command and runs only when you press **y**.
+`alfred setup` command and runs only when you type **y** and press enter.
 
 **Connecting sources.** Slack, Gmail and Linear are watched by default. Drive, Notion and Attio
 are only used to look things up for context. **tab** opens the sources tab, where you switch a

@@ -58,11 +58,6 @@ class Conversation:
             if self.turn is None:
                 self._next()
 
-    def waiting(self, kind) -> bool:
-        """Is a message of this kind waiting or running?"""
-        with self._lock:
-            return self.turn == kind or any(waiting == kind for waiting, _ in self._waiting)
-
     def _next(self) -> None:
         """Under the lock: write the next waiting message, if any."""
         while self._waiting and self.alive:

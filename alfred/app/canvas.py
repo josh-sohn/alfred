@@ -119,12 +119,6 @@ class Canvas:
             for col in range(max(0, x), min(self.w, x + w)):
                 self.cells[row][col] = [" ", style]
 
-    def style_row(self, x, y, w, style) -> None:
-        """Give cells a style without changing their text (a highlighted row)."""
-        if 0 <= y < self.h:
-            for col in range(max(0, x), min(self.w, x + w)):
-                self.cells[y][col][1] = style
-
     def box(self, x, y, w, h, style, title=None, title_style=None) -> None:
         """A rounded frame, with an optional title in its top edge."""
         if w < 2 or h < 2:

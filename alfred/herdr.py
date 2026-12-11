@@ -24,7 +24,6 @@ from alfred.text import clean
 SOURCE = "alfred"
 AGENT = "Alfred"
 TIMEOUT_SECONDS = 2
-STATES = ("idle", "working", "blocked")
 
 
 def where(env=None):
@@ -72,8 +71,8 @@ def resume_command(which=shutil.which):
 
 
 class Herdr:
-    """Reports on the pane Alfred runs in. report() and notify() return at once; a thread sends
-    the newest state and each toast. Inert outside herdr."""
+    """Reports on the pane Alfred runs in. report() returns at once; a thread sends the newest
+    state. Inert outside herdr."""
 
     def __init__(self, env=None, run=subprocess.run, resume=None):
         found = where(env)
@@ -84,7 +83,6 @@ class Herdr:
         self._lock = threading.Condition()
         self._latest = None  # (state, label) not yet sent
         self._sent = None
-        self._toasts = []
         self._stopping = False
         self._thread = None
         if self.binary:
@@ -100,14 +98,6 @@ class Herdr:
             return
         with self._lock:
             self._latest = (state_name, text)
-            self._lock.notify()
-
-    def notify(self, title, body) -> None:
-        if not self.active:
-            return
-        with self._lock:
-            self._toasts.append(notification_command(title, body, {
-                "HERDR_ENV": "1", "HERDR_BIN_PATH": self.binary, "HERDR_PANE_ID": self.pane}))
             self._lock.notify()
 
     def release(self) -> None:
@@ -135,10 +125,9 @@ class Herdr:
     def _send_loop(self) -> None:
         while True:
             with self._lock:
-                while self._latest is None and not self._toasts and not self._stopping:
+                while self._latest is None and not self._stopping:
                     self._lock.wait()
                 latest, self._latest = self._latest, None
-                toasts, self._toasts = self._toasts, []
                 stopping = self._stopping
             if latest is not None:
                 state_name, text = latest
@@ -148,7 +137,5 @@ class Herdr:
                 self._call(["pane", "report-metadata", self.pane, "--source", SOURCE, "--agent", AGENT,
                             "--display-agent", text, "--seq", str(self._next())])
                 self._sent = latest
-            for command in toasts:
-                self._call(command[1:])
             if stopping:
                 return

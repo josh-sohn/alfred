@@ -190,7 +190,7 @@ class SourceRow:
 
 
 def every(minutes) -> str:
-    return "%d min" % minutes if minutes <= 60 else "%d h" % (minutes // 60)
+    return "%d min" % minutes if minutes % 60 else "%d h" % (minutes // 60)
 
 
 def step(minutes, up) -> int:

@@ -106,7 +106,7 @@ Messages from the app start with "Alfred app:":
   source and the sources under `lookups`; give each fact with its link, written out in full. If they ask
   for a different reply, or what you found changes what the reply should say, write a new draft
   as for a change and return the item in `upsert` with its full fields; say in one line that
-  you redrafted, and that `r` shows it. Otherwise return no result.
+  you redrafted, and that typing `r` and enter shows it. Otherwise return no result.
 - "Alfred app: setup changes: ...": what the person did with the setup changes you proposed:
   each one run, with what it printed, or declined. Carry on from there.
 
@@ -229,8 +229,8 @@ How a change is made depends on the mode:
 - In the app, write `out/setup.json`: `{"schema": "alfred.setup.v1", "changes": [["ignore",
   "#example-noise"], ["done"]]}`, each change the command's arguments as a list of words,
   without the command itself, at most 20, then end your turn. The app shows each one to the
-  person as the exact `alfred setup ...` command, runs it only when they press y, and tells
-  you what happened in an "Alfred app: setup changes" message.
+  person as the exact `alfred setup ...` command, runs it only when they type y and enter, and
+  tells you what happened in an "Alfred app: setup changes" message.
 - In the chat, run the command named in `setup.json` (`command`) with the arguments, one run
   per change; put a channel name in single quotes. The person approves each run in a prompt
   that shows them the exact command. You can run nothing else but the send command and the

@@ -21,7 +21,7 @@ keypress, in Alfred's own code, with the exact text the screen shows right above
   your mailbox. Alfred never sends mail.
 - **Changing the setup**. The session you talk to can only propose a change, in a file in its
   folder. The app shows it as the exact `alfred setup ...` command and runs it only when you
-  press y; the command takes plain words only. A key in the sources tab runs one
+  type y and press enter; the command takes plain words only. A key in the sources tab runs one
   `alfred setup source` command of its own, for the source you highlighted, and shows the
   command it ran. Neither can set the command a source is read through: only you can, by
   editing `config.ini`.
