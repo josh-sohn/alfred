@@ -12,7 +12,7 @@ from test_app import SLACK, StubConversation, app_for, screen, seed, upserts
 from alfred import config as config_mod
 from alfred import merge, setup
 from alfred.app import art, model, views
-from alfred.state import Store, now_utc
+from alfred.state import Store, iso, now_utc
 
 
 def signal_cells(canvas):
@@ -159,6 +159,22 @@ class SourcesTabTest(unittest.TestCase):
             setup.run(twin, Namespace(action="source", name="notion", mode="off", interval=None), out=lambda _: None)
             self.assertEqual(paths.config_file.read_text(), twin.config_file.read_text())
             self.assertEqual(app.cfg.sources["notion"].mode, "off")
+
+    def test_next_look_is_when_the_watcher_will_look(self):
+        from datetime import timedelta
+        with TempHome() as home:
+            paths, _ = seed(home)
+            cfg = config_mod.loads(paths.config_file.read_text().replace(
+                "hours = 08:00-18:00", "hours = 00:00-24:00").replace(
+                "days = mon, tue, wed, thu, fri", "days = mon, tue, wed, thu, fri, sat, sun"))
+        now = now_utc()
+        tried = {"tried_at": iso(now - timedelta(minutes=10))}
+        at = lambda moment: moment.astimezone().strftime("%H:%M")  # noqa: E731
+        self.assertEqual(model.next_look(cfg, tried, 15, now), at(now + timedelta(minutes=5)))
+        started = now - timedelta(minutes=2)  # the session started after that try: it caught up itself
+        self.assertEqual(model.next_look(cfg, tried, 15, now, started), at(started + timedelta(minutes=15)))
+        self.assertEqual(model.next_look(cfg, {}, 15, now, started), at(started + timedelta(minutes=15)))
+        self.assertEqual(model.next_look(cfg, tried, 5, now), "now")
 
     def test_a_source_read_through_a_command_is_never_offered_watched(self):
         extra = "\n[source.attio]\nmode = lookup\ncommand = /opt/example/reader\nsubcommands = search\n"

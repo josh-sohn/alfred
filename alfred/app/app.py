@@ -617,9 +617,7 @@ class App:
             self.item_says(turn["id"], "alfred", text)
         elif turn["reply"] is not None and not said[turn["reply"]][1] and text:
             said[turn["reply"]] = ("alfred", text)
-        heard, self.said = self.said, []
-        for line in heard:
-            self.item_says(turn["id"], "note", line)
+        self.said = []  # the merge's summary: the redraft below says what changed for this item
         self.reload()
         if not ok:
             self.item_says(turn["id"], "note", "Alfred could not finish that: %s" % (

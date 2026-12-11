@@ -7,7 +7,7 @@ import re
 from datetime import timedelta
 
 from alfred import config as config_mod
-from alfred import merge, setup, sources
+from alfred import merge, session, setup, sources
 from alfred.paths import REPO_DIR
 from alfred.state import parse_iso, read_json
 from alfred.text import clean, clean_block
@@ -204,14 +204,15 @@ def _hhmm(moment) -> str:
     return moment.astimezone().strftime("%H:%M") if moment else ""
 
 
-def next_look(cfg, entry, interval, now) -> str:
-    """When the watcher next looks at a source: its time, "now", or "off hours"."""
+def next_look(cfg, entry, interval, now, started=None) -> str:
+    """When the watcher next looks at a source: an interval after its last try, or after the
+    session started when that is later (the session catches up itself as it starts), as
+    watcher.py counts it; "now" when that time has passed, or "off hours"."""
     if not in_hours(now.astimezone(), cfg.days, cfg.hours):
         return "off hours"
-    tried = parse_iso(entry.get("tried_at"))
-    if tried is None or tried + timedelta(minutes=interval) <= now:
-        return "now"
-    return _hhmm(tried + timedelta(minutes=interval))
+    tried = max([moment for moment in (parse_iso(entry.get("tried_at")), started) if moment] or [now])
+    due = tried + timedelta(minutes=interval)
+    return "now" if due <= now else _hhmm(due)
 
 
 def looked(entry) -> str:
@@ -234,6 +235,7 @@ def _order(cfg, pair):
 def sources_tab(paths, cfg, now) -> list:
     """Every source Alfred knows, for the sources tab."""
     looks = read_json(paths.probes_file, {}).get("sources") or {}
+    started = parse_iso(session.load_state(paths).get("started_at"))
     connected = {row["name"]: row["connected"] for row in setup.status(paths, cfg)["sources"]}
     found = []
     for name, source in sorted(sources.load_all().items(), key=lambda pair: _order(cfg, pair)):
@@ -245,7 +247,7 @@ def sources_tab(paths, cfg, now) -> list:
         if not connected.get(name):
             since = "not connected"
         elif mode == config_mod.WATCHED:
-            last, next_at = _hhmm(parse_iso(entry.get("looked_at"))), next_look(cfg, entry, interval, now)
+            last, next_at = _hhmm(parse_iso(entry.get("looked_at"))), next_look(cfg, entry, interval, now, started)
             since = looked(entry)
         elif chosen and chosen.command:
             since = "through %s, set by hand" % clean(chosen.command[0].rsplit("/", 1)[-1], 30)

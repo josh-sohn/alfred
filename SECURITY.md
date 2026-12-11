@@ -21,14 +21,19 @@ keypress, in Alfred's own code, with the exact text the screen shows right above
   your mailbox. Alfred never sends mail.
 - **Changing the setup**. The session you talk to can only propose a change, in a file in its
   folder. The app shows it as the exact `alfred setup ...` command and runs it only when you
-  press y; the command takes plain words only.
+  press y; the command takes plain words only. A key in the sources tab runs one
+  `alfred setup source` command of its own, for the source you highlighted, and shows the
+  command it ran. Neither can set the command a source is read through: only you can, by
+  editing `config.ini`.
 
 The session you talk to has no send tool, no draft tool and no setup or send command: the agent
 CLI runs with no permission prompt, the guard allows only reading its own folder, writing its
 `out/` folder, the read tools of your watched sources and the lookup tools of the others, and
 the read-only lookup commands you named yourself in `config.ini`, each with the subcommands you
 listed and plain arguments, none of them an option. Nothing it reads can add a tool or a
-command. Its results are files Alfred validates before using; the list on screen is drawn from
+command. Talking about an item adds nothing to that: Alfred answers with what those tools read, and a
+new draft it writes is a result like any other, shown to you before you choose anything. Its
+results are files Alfred validates before using; the list on screen is drawn from
 Alfred's own validated list, never from the model's words, and every piece of text from a
 message is stripped of control characters before it reaches your terminal, so a message cannot
 move the cursor, recolour or retitle it.

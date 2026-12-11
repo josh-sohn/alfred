@@ -6,33 +6,18 @@ Alfred runs on your own laptop, as a terminal app with a session of your own age
 (Claude Code today) behind it. A small watcher asks each of your sources "anything new?" at the
 interval you set for it, and Alfred reads what is new through the connections that CLI already
 has. The app keeps what is open for you on screen, like a checklist, and goes through it with
-you one item at a time:
+you one item at a time. While anything is open, the Bat-Signal is lit.
 
-```
-  ◉ ALFRED  ›  the checklist                                ● watching   09:41
+![Alfred's checklist: four open items from Linear, Slack and Gmail, with the Bat-Signal lit in the top right](docs/screens/checklist.png)
 
-  Master Rowan, Gotham is on fire right now.
-  The Bat-Signal is lit: 3 things need you.
+Every name, message and address in these pictures is made up.
 
-     #  TIME   VIA     FROM          WHAT THEY NEED
-
-▌ ●  1  Mon    Linear  Priya Shah    Needs your call before Thursday's sprint
-▌                                    planning: partition the events …
-▌                                    ENG-0042  ·  brief ready
-
-  ●  2  08:47  Slack   Sam Rivera    Wants your sign-off on the launch
-                                     checklist by Friday.
-                                     #example-launch  ·  draft ready
-
-  ●  3  09:12  Gmail   Dana Okafor   Asks whether the SSO fix ships this week.
-                                     Re: SSO rollout  ·  draft ready
-
-  Shall we go through them one by one, sir?
-
-  ↑↓  move   ↵  open   space  one by one   t  talk   c  check   q  quit
-```
-
-(Every name here is made up.)
+- [What it promises](#what-it-promises)
+- [Setup guide](#setup-guide): install, first run, sources and intervals, lookup commands, herdr
+- [User guide](#user-guide): the checklist, one item, responding, one by one, talking to
+  Alfred, the sources tab, the keys
+- [What to expect](#what-to-expect), [research](#research-before-a-draft),
+  [mail drafts](#mail-drafts-and-fresh-drafts), [how it works](#how-it-works)
 
 ## What it promises
 
@@ -54,6 +39,346 @@ you one item at a time:
   before every tool call and blocks anything else. In the app, every write (a send, a mail
   draft, a setup change) happens in Alfred's own code on your keypress. See
   [SECURITY.md](SECURITY.md).
+
+
+## Setup guide
+
+### Install
+
+You need macOS or Linux with Python 3.9 or later (the one that ships with macOS is fine;
+nothing to install), and Claude Code, signed in, with the connectors you want Alfred to use
+(Slack, Gmail, Linear, Notion, Google Drive, Attio) enabled in your claude.ai account (or added
+with `claude mcp add`).
+
+```sh
+git clone https://github.com/josh-sohn/alfred
+cd alfred
+bin/alfred start           # opens Alfred; the first time it makes your private config and
+                           # walks you through the setup
+```
+
+Put `bin/alfred` on your `PATH`, or call it by its full path; every command below is
+`alfred <command>`.
+
+Alfred's app needs a terminal at least 80 columns wide and 20 rows tall, and uses all of a
+bigger one: a taller pane shows more of the list, the conversation and the draft. It draws the
+Bat-Signal and the moon with block characters (sextants, U+1FB00 on) that terminals such as
+WezTerm, kitty and Ghostty draw themselves; in Apple's Terminal it uses quarter blocks instead.
+
+Also useful:
+
+```sh
+bin/alfred prefs           # tell Alfred who you are, who matters, and how you write
+bin/alfred doctor --probe  # checks the harness, your connections, and that tool rules hold
+bin/alfred check --dry-run # shows what it would list; saves nothing, writes no drafts
+```
+
+`alfred doctor --probe` runs four small sessions that only write a file in Alfred's own run
+folder. They confirm that a tool missing from a session's list is refused, that a listed one
+works, that the guard blocks a call that differs from what was approved, and that a denied
+tool disappears from the session.
+
+### First run
+
+`alfred start` opens Alfred's app, and starts Claude Code behind it restricted to Alfred's
+instructions, its guard and its tools, with no tool that sends or writes outside its folder.
+The first time, Claude Code asks whether you trust Alfred's private session folder.
+
+The first time you run it, Alfred makes your private config from the templates and walks you
+through the setup in its talk drawer, one short question at a time:
+
+1. **Connectors.** It lists every connector it finds connected in your agent CLI that it can
+   use, in two groups. Communication and work tracking (Slack, Gmail, Linear) are watched by
+   default. Every other connector (Google Drive, Notion, Attio) is used only to look things up
+   by default, for context on what comes up in the watched ones. It asks whether to change any
+   of that, and how often to look at each watched one.
+2. **Slack:** which of your channels to ignore, and which channels to read although you are
+   not a member.
+3. **Email:** anything to ignore, such as a sender or a kind of mail.
+4. **Hours:** the days and hours the watcher should look.
+5. **Your name:** how Alfred addresses you.
+
+Each answer becomes one exact `alfred setup` command, shown in the drawer, and runs only when
+you press **y** (**n** declines it):
+
+![The talk drawer under the checklist: Alfred proposes `alfred setup ignore '#example-random'`, with y to run it and n to decline](docs/screens/setup-change.png)
+
+The setup is kept in `~/.config/alfred` (`config.ini`, `checklist.md` and `preferences.md`).
+Every start checks it, and Alfred asks about anything missing, such as a connector you
+connected since. Later, say it in plain words (**t** to talk): "I added Linear", "only look
+things up in Drive", "watch #example-launch", "ignore #example-noise". Alfred never changes
+your setup on its own, and nothing it reads in a message can: the session can only propose a
+change, and the only commands it can run are the read-only lookup commands you named yourself.
+You can run `alfred setup` yourself too; `alfred setup show` prints the setup.
+
+### Sources and intervals
+
+**tab** opens the sources tab: every source Alfred knows, its mode, how often the watcher looks
+at each watched one, when it last looked and looks next, and what the last look found (counts
+only, never message text).
+
+![The sources tab: Gmail, Linear and Slack watched, Drive and Notion lookup only, Attio off, with intervals and look times](docs/screens/sources.png)
+
+- **↑ ↓** move between sources.
+- **← →** change the highlighted source's mode, among the modes it can be in.
+- **- +** change how often a watched source is looked at: 5, 10, 15, 30 and 60 minutes, then
+  2, 4 and 8 hours.
+
+Each key runs exactly the `alfred setup source` command you would type, and the line at the
+bottom says what changed and the command it ran. The change holds from the next look.
+
+![After pressing - on Linear: "Linear is now looked at every 60 min", with `alfred setup source linear --interval 60` on the right](docs/screens/sources-changed.png)
+
+A source read through a command (below) is never offered watched. The days and hours, the
+channels to ignore and your name are changed by asking in talk.
+
+### Watched, lookup only, or off
+
+Each source is in one of three modes (`mode` in its `[source.<name>]` section of `config.ini`;
+the sources tab or `alfred setup source <name> --mode ...` sets it):
+
+- **watched**: the watcher asks it "anything new?" at its interval, and Alfred reads it for
+  what needs you. Communication and work tracking (Slack, Gmail, Linear) are watched by
+  default.
+- **lookup**: Alfred never watches it, and nothing in it becomes an item on its own. When
+  something Alfred is already handling names something in it, such as a link to a document in
+  a Slack message, a company in an email, or a person or a deal, Alfred may look that up there
+  to judge the item and write a better reply. It only reads; nothing in a lookup source wakes
+  the session. Drive, Notion and Attio can be in lookup mode, and are by default.
+- **off**: Alfred does not use it at all.
+
+### Lookup commands
+
+A source in lookup mode can be read through a command on your own machine instead of the
+connector in your agent CLI, for example a small reader that uses another account's read-only
+key. Name it in that source's section of `config.ini`, with the subcommands Alfred may run:
+
+```ini
+[source.attio]
+mode = lookup
+command = /path/to/crm-reader
+subcommands = search, record, notes
+```
+
+The session and checks may then run exactly `<command> <subcommand>` followed by plain
+arguments (letters, digits, spaces and `.,:#@=+/'-`; no pipes, redirections, `$` or `;`), none
+of which may start with `-`, so no option can change what the command does, for the
+subcommands listed and nothing else, and read what it prints. The source's connector is
+not used. Because the command only reads, it runs without a prompt; every `alfred setup` run
+still asks you. Alfred never holds, passes or sees a secret for it: the command finds its own
+credentials. Only you set `command`, by editing `config.ini`: `alfred setup` cannot, so nothing
+the session reads can make it run a command of its choosing. A source read through a command
+can be in lookup mode or off, never watched. `sources/attio/lookup.md` names the subcommands
+Alfred expects from an Attio reader; `alfred doctor` checks that the command exists.
+
+A `[source.<name>]` section from an earlier version that says `enabled = yes` or `no` still
+works and means watched or off; `alfred doctor` names it, and the next `alfred setup source`
+for it writes `mode` in its place.
+
+
+### Alfred in herdr
+
+[herdr](https://herdr.dev) is a terminal workspace for agents. Alfred runs in whichever herdr
+pane you start it in, and draws only there: no tab of its own, no pane splitting, no switching.
+Inside herdr it draws on the pane's own background, so it sits flush with your other panes.
+
+When herdr's `HERDR_ENV`, `HERDR_BIN_PATH` and `HERDR_PANE_ID` are set in its pane, Alfred also:
+
+- reports itself in herdr's agents list on its own pane, as "Alfred · 4 fires" or "Alfred ·
+  quiet": blocked while something needs you, working while it reads or acts, idle when quiet.
+  Herdr rolls agents' states up into the workspace's dot, as it does for every agent. If
+  `alfred` on your `PATH` is this checkout's, herdr may start it again after a herdr restart,
+  only if your own `resume_agents_on_restore` allows;
+- tells you about new things with herdr's own toast (`herdr notification show`), which follows
+  your `[ui.toast]` setting, with no sound; outside herdr it uses macOS notifications;
+- releases its row when you quit.
+
+Each of those calls runs in the background with a short timeout, and a failure is ignored, so
+herdr never slows Alfred down. Alfred never changes herdr's settings, theme, keys or plugins,
+and never touches another pane or tab. Anything global is yours to add, if you want it, by
+pasting into your own `~/.config/herdr/config.toml` (put the `tab_bar_right` line into the
+`[ui]` table you already have, and use your checkout's path):
+
+```toml
+# A key that pops the list up over any pane.
+[[keys.command]]
+key = "prefix+a"
+type = "popup"
+command = "/path/to/alfred/bin/alfred start --popup"
+width = "70%"
+height = "70%"
+
+# How many things are open, on every tab ("◉ 4 fires").
+[ui]
+tab_bar_right = [{ type = "command", command = "/path/to/alfred/bin/alfred status", interval_seconds = 30, timeout_seconds = 2 }]
+```
+
+
+## User guide
+
+### The checklist
+
+`alfred start` opens Alfred in the terminal pane you run it in. The session behind it, your
+agent CLI in a private folder in Alfred's state folder, catches up on what is new, works out
+what needs you, researches it and drafts the replies. Started again on the same day, it picks
+up that day's conversation, so a follow-up in a thread it saw earlier has that thread in mind.
+
+What you see is Alfred's own list, never the model's words: the checklist stays on screen,
+numbered as `alfred list` numbers it, with when each thing was asked, the connector it came
+through, who asked and what they need, and under each where it is and whether a draft or a
+brief is ready. The dot is how urgent it is: red now, orange today, grey later. New items join
+the end of the list.
+
+The wording around it is in `~/.config/alfred/checklist.md`, yours to edit: the opening line,
+the count lines (Alfred takes the next one each time the count changes), and the line for when
+nothing is open. It addresses you by the name you gave in the setup (`alfred setup name`).
+
+At 80 columns the table narrows and each summary keeps two lines:
+
+![The checklist at 80 columns](docs/screens/checklist-80.png)
+
+When nothing is open, Gotham is quiet: the city under a crescent moon fills the pane.
+
+![Nothing open: "Nothing needs your attention for once, Master Rowan. Gotham is quiet right now." over a city at night with a crescent moon](docs/screens/idle.png)
+
+### One item
+
+**Enter** opens the highlighted item. Who, where and when stay in the rail on the left with
+the rest of the list; the body has what they need, what is asked (with the message's own words
+in quotes), what research found, each fact with its link, and the draft, framed with where it
+would go.
+
+![One item: the rail on the left, and the item's summary, the ask, what Alfred found with links, and the draft to Sam's Slack thread](docs/screens/item.png)
+
+- **a**, acknowledge: nothing to do, or you will ignore it. It leaves the list.
+- **r**, respond: the draft and the ways to answer it (below).
+- **t**, talk about it: ask Alfred about this item (below).
+- **n** skips to the next item, **o** opens the conversation in your browser or app, **esc**
+  goes back to the checklist, **↑ ↓** scroll a long item.
+
+### Responding
+
+**r** shows the draft and three choices. A reply always goes back through the source its item
+came from: a Slack item is answered in Slack, a Gmail item gets a Gmail draft.
+
+For chat, such as Slack:
+
+![Respond to a Slack item: 1 Send on behalf of you, 2 Change the message, 3 Send it myself](docs/screens/respond-chat.png)
+
+- **1** Send on behalf of you: exactly the text shown, to the thread shown. Nothing else is
+  sent.
+- **2** Change the message: type what should change; Alfred redrafts it and shows you the new
+  text before anything goes anywhere.
+- **3** Send it myself: copies the text and opens the thread, for you to send.
+
+For mail, such as Gmail:
+
+![Respond to a Gmail item: the draft with To and Subject, then 1 Create the draft for you, 2 Change the message, 3 Create and send myself](docs/screens/respond-mail.png)
+
+- **1** Create the draft for you: saved in that mailbox, in the thread, with exactly the
+  recipients, subject and text shown. You send it from your mail.
+- **2** Change the message, as for chat. A draft already in your mailbox is rewritten by
+  Alfred's own fresh-draft step instead (see [mail drafts](#mail-drafts-and-fresh-drafts)).
+- **3** Create and send myself: copies the text and opens the thread, and creates nothing in
+  the mailbox. Alfred never sends mail.
+
+Whatever you choose, the item leaves the checklist and is not reminded again; the ones you
+skip keep their reminders. The bottom line says what happened:
+
+![Back on the checklist after acknowledging an item: "Acknowledged. It's off the list."](docs/screens/after.png)
+
+Sending happens in Alfred's own code, never the model's: the key starts a separate guarded send
+session for that one message, which sends only if the stored draft and where it goes are still
+what you saw, and re-reads the conversation first, so a reply is not sent after someone wrote
+since. Slack marks messages sent this way as sent through your AI app. A draft that still holds
+a bracketed question for you is not sent or created. If Alfred cannot confirm whether a send
+went through, the item says "may have been sent" and Alfred will not send it again.
+
+### One by one
+
+**Space** on the checklist goes through the items one by one from the first. After you act on
+one (acknowledge or respond), it leaves the list and the next open item opens by itself; **n**
+skips ahead, and an item you skipped comes round again at the end. When none is left you are
+back on the checklist, or under the quiet city when nothing is open. **esc** stops at any time.
+**Enter** opens just the highlighted item, and an action on it takes you back to the checklist.
+
+### Talking to Alfred
+
+**t** on the checklist opens a drawer under the list to talk to Alfred: what someone said last
+time, what is in a linked doc, what is waiting, or a change to the setup. Its reply appears as
+it is written, with links written out.
+
+![The talk drawer: "what did Dana say last time about SSO?" and Alfred's answer with a link](docs/screens/talk.png)
+
+**t** on an open item talks about that item: ask for more, or a deeper dive. Alfred looks it up
+in the item's own source and your lookup sources, says where it looked, and answers with links.
+If you ask for a different reply, or what it found changes what the reply should say, it
+redrafts, and the new draft shows in the drawer:
+
+![Talking about item 2: Alfred looked in Linear and Notion, answered with links, and redrafted the reply](docs/screens/talk-item.png)
+
+**r** then opens respond with that draft, marked as coming from your talk; nothing has gone
+anywhere until you choose.
+
+![Respond after the talk: the new draft, from your talk, with the usual three choices](docs/screens/respond-redraft.png)
+
+**esc** closes the drawer. You act with keys, not words: if you ask Alfred in talk to
+dismiss or send something, it tells you the key.
+
+### Keys
+
+| Where | Key | What it does |
+|---|---|---|
+| Checklist | ↑ ↓ | move |
+| | ↵ | open the highlighted item |
+| | space | go through the items one by one |
+| | t | talk to Alfred |
+| | c | check every watched source now |
+| | tab | the sources tab |
+| | q | quit |
+| One item | a | acknowledge: it leaves the list |
+| | r | respond |
+| | t | talk about this item |
+| | n | the next item |
+| | o | open the conversation |
+| | ↑ ↓ | scroll |
+| | esc | back to the checklist |
+| Respond | 1 2 3 | the choice shown |
+| | esc | back to the item |
+| Talk | ↵ | send what you typed |
+| | y, n | run or decline a setup change Alfred proposed |
+| | r | respond with the draft the talk wrote (talk about an item) |
+| | esc | close the drawer |
+| Sources | ↑ ↓ | move |
+| | ← → | change the mode |
+| | - + | how often a watched source is looked at |
+| | t | talk |
+| | tab | back to the checklist |
+
+`alfred watch` and `alfred review` open the app too. `alfred start --popup` shows the list and
+its actions without a session of its own, for a popup over another pane while Alfred runs in
+one.
+
+### The chat instead of the app
+
+`alfred start --chat` runs Alfred in your agent CLI's own interactive screen instead, for
+anyone who wants the raw CLI or has no full terminal. Every answer there ends with the checklist
+as a table (the `table` and `row` lines of `checklist.md`), and Alfred offers the same three
+choices in words. To send a chat reply for you, the session runs one command, `alfred send
+<item> --text '<the reply>'`; to create a mail draft it calls the mailbox's draft tool; to
+change the setup it runs `alfred setup`. Your agent CLI asks you to approve each of those in
+every permission mode, auto mode included, so you approve the exact text you can read in the
+prompt, and `alfred send` sends only if that text equals the item's stored draft.
+
+Either way, the session can read only its own folder and write only its `out/` folder; the
+guard blocks anything else. It never changes the list itself: it writes a result, and at the
+end of each turn Alfred validates it and merges it the way it merges a check's.
+
+`alfred start` rather than running the agent CLI yourself in this folder: here the CLI would
+load the instructions for working on Alfred's code and your own tool permissions, while
+`alfred start` gives the session only Alfred's instructions, only the tools listed for it, and
+the guard.
+
 
 ## What to expect
 
@@ -113,214 +438,6 @@ you one item at a time:
   once Alfred knows the outcome. However Alfred is stopped, even by a crash or power loss, a
   reply is never offered again as unsent unless Alfred knows it did not go.
 
-## Setup
-
-You need macOS or Linux with Python 3.9 or later (the one that ships with macOS is fine;
-nothing to install), and Claude Code, signed in, with the connectors you want Alfred to use
-(Slack, Gmail, Linear, Notion, Google Drive, Attio) enabled in your claude.ai account (or added
-with `claude mcp add`). The first time, Claude Code asks whether you trust Alfred's private
-session folder.
-
-```sh
-git clone https://github.com/josh-sohn/alfred
-cd alfred
-bin/alfred start           # opens Alfred; the first time it makes your private config and
-                           # walks you through the setup
-```
-
-Alfred's app needs a terminal at least 80 columns wide and 20 rows tall, and uses all of a
-bigger one: a taller pane shows more of the list, the conversation and the draft.
-
-Also useful:
-
-```sh
-bin/alfred prefs           # tell Alfred who you are, who matters, and how you write
-bin/alfred doctor --probe  # checks the harness, your connections, and that tool rules hold
-bin/alfred check --dry-run # shows what it would list; saves nothing, writes no drafts
-```
-
-`alfred doctor --probe` runs four small sessions that only write a file in Alfred's own run
-folder. They confirm that a tool missing from a session's list is refused, that a listed one
-works, that the guard blocks a call that differs from what was approved, and that a denied
-tool disappears from the session.
-
-## First use
-
-`alfred start` opens Alfred's app, and starts Claude Code behind it restricted to Alfred's
-instructions, its guard and its tools, with no tool that sends or writes outside its folder.
-
-The first time you run `alfred start`, Alfred makes your private config from the templates
-and walks you through the setup in its talk drawer. It lists every connector it finds connected in
-your agent CLI that it can use, in two groups. Communication and work tracking (Slack, Gmail,
-Linear) are watched by default. Every other connector (Google Drive, Notion, Attio) is used
-only to look things up by default, for context on what comes up in the watched ones. Alfred
-asks whether to change any of that, making a connector watched, lookup only or off, and how
-often to look at each watched one. Then Slack: which of your
-channels to ignore, and which channels to read although you are not a member. Then email, the
-days and hours to watch, and how Alfred should address you. The setup is kept in
-`~/.config/alfred` (`config.ini`, `checklist.md` and `preferences.md`). The template sets up
-Slack and Gmail; every other connector gets a section in `config.ini` once you decide on it.
-Every start checks the setup, and Alfred asks about anything missing, such as a connector you
-connected since.
-
-Later, say it in plain words (`t` to talk): "I added Linear", "only look things up in Drive",
-"watch #example-launch", "ignore #example-noise". Alfred shows you each change as one exact
-`alfred setup` command, and runs it only when you press y (n declines it). Alfred never changes
-your setup on its own, and nothing it reads in a message can: the session can only propose a
-change, and the only commands it can run are the read-only lookup commands you named yourself.
-In the chat (`alfred start --chat`), your agent CLI asks you to approve each `alfred setup` run
-instead, in every permission mode, auto mode included. You can run `alfred setup` yourself
-too; `alfred setup show` prints the setup.
-
-## Watched, lookup only, or off
-
-Each source is in one of three modes (`mode` in its `[source.<name>]` section of `config.ini`;
-`alfred setup source <name> --mode ...` sets it):
-
-- **watched**: the watcher asks it "anything new?" at its interval, and Alfred reads it for
-  what needs you. Communication and work tracking (Slack, Gmail, Linear) are watched by
-  default.
-- **lookup**: Alfred never watches it, and nothing in it becomes an item on its own. When
-  something Alfred is already handling names something in it, such as a link to a document in
-  a Slack message, a company in an email, or a person or a deal, Alfred may look that up there
-  to judge the item and write a better reply. It only reads; nothing in a lookup source wakes
-  the session. Drive, Notion and Attio can be in lookup mode, and are by default.
-- **off**: Alfred does not use it at all.
-
-### Looking up through a local command
-
-A source in lookup mode can be read through a command on your own machine instead of the
-connector in your agent CLI, for example a small reader that uses another account's read-only
-key. Name it in that source's section of `config.ini`, with the subcommands Alfred may run:
-
-```ini
-[source.attio]
-mode = lookup
-command = /path/to/crm-reader
-subcommands = search, record, notes
-```
-
-The session and checks may then run exactly `<command> <subcommand>` followed by plain
-arguments (letters, digits, spaces and `.,:#@=+/'-`; no pipes, redirections, `$` or `;`), none
-of which may start with `-`, so no option can change what the command does, for the
-subcommands listed and nothing else, and read what it prints. The source's connector is
-not used. Because the command only reads, it runs without a prompt; every `alfred setup` run
-still asks you. Alfred never holds, passes or sees a secret for it: the command finds its own
-credentials. Only you set `command`, by editing `config.ini`: `alfred setup` cannot, so nothing
-the session reads can make it run a command of its choosing. A source read through a command
-can be in lookup mode or off, never watched. `sources/attio/lookup.md` names the subcommands
-Alfred expects from an Attio reader; `alfred doctor` checks that the command exists.
-
-A `[source.<name>]` section from an earlier version that says `enabled = yes` or `no` still
-works and means watched or off; `alfred doctor` names it, and the next `alfred setup source`
-for it writes `mode` in its place.
-
-## Alfred's app
-
-`bin/alfred start` opens Alfred in the terminal pane you run it in. The session behind it, your
-agent CLI in a private folder in Alfred's state folder, catches up on what is new, works out
-what needs you, researches it and drafts the replies. Started again on the same day, it picks
-up that day's conversation, so a follow-up in a thread it saw earlier has that thread in mind.
-
-What you see is Alfred's own list, never the model's words: the checklist stays on screen,
-numbered as `alfred list` numbers it, with when each thing was asked, the connector it came
-through, who asked and what they need, and under each where it is and whether a draft or a
-brief is ready. The wording around it is in `~/.config/alfred/checklist.md`, yours to edit: the
-opening line, the count lines (Alfred takes the next one each time the count changes), and the
-line for when nothing is open. It addresses you by the name you give in the setup (`alfred
-setup name`). When nothing is open, Gotham is quiet, and the app shows what Alfred watches.
-
-- **Enter** opens the highlighted item, with the list beside it: what is asked, what research
-  found, each fact with its link, and the draft. **Space** goes through them one by one from
-  the first: after you act on one it leaves the list and the next opens by itself. **n** skips
-  ahead, **o** opens the conversation, **esc** goes back to the checklist.
-- **a**, acknowledge: nothing to do, or you will ignore it. It leaves the list.
-- **r**, respond: the draft and three choices, through the connector the item came from.
-  - Chat, such as Slack: **1** Send on behalf of you, exactly the text shown; **2** Change the
-    message; **3** Send it myself, which copies the text and opens the thread.
-  - Mail, such as Gmail: **1** Create the draft for you, in that mailbox, in the thread; **2**
-    Change the message; **3** Create and send myself, which copies the text and opens the
-    thread and creates nothing in the mailbox. Alfred never sends mail.
-  - **2** takes your note, Alfred redrafts it, and you see the new text before anything goes
-    anywhere. A mail draft already in your mailbox is rewritten by Alfred's own fresh-draft
-    step instead (below).
-  Whatever you choose, the item leaves the checklist and is not reminded again; the ones you
-  skip keep their reminders. New items join the end of the list.
-- **t** opens a drawer to talk to Alfred under the list: what someone said last time, what is
-  in a linked doc, what is waiting. Its reply appears as it is written.
-- **c** runs one full check now, **q** quits.
-
-A reply always goes back through the source its item came from: a Gmail item becomes a Gmail
-draft, and another mail service, such as Outlook, would get its draft in Outlook once it has a
-source.
-
-Sending happens in Alfred's own code, never the model's: the key starts a separate guarded send
-session for that one message, which sends only if the stored draft and where it goes are still
-what you saw, and re-reads the conversation first, so a reply is not sent after someone wrote
-since. Slack marks messages sent this way as sent through your AI app. A draft that still holds
-a bracketed question for you is not sent or created. If Alfred cannot confirm whether a send
-went through, the item says "may have been sent" and Alfred will not send it again.
-
-`alfred watch` and `alfred review` open the app too. `alfred start --popup` shows the list and
-its actions without a session of its own, for a popup over another pane while Alfred runs in
-one.
-
-### The chat
-
-`alfred start --chat` runs Alfred in your agent CLI's own interactive screen instead, for
-anyone who wants the raw CLI or has no full terminal. Every answer there ends with the checklist
-as a table (the `table` and `row` lines of `checklist.md`), and Alfred offers the same three
-choices in words. To send a chat reply for you, the session runs one command, `alfred send
-<item> --text '<the reply>'`; to create a mail draft it calls the mailbox's draft tool; to
-change the setup it runs `alfred setup`. Your agent CLI asks you to approve each of those in
-every permission mode, auto mode included, so you approve the exact text you can read in the
-prompt, and `alfred send` sends only if that text equals the item's stored draft.
-
-Either way, the session can read only its own folder and write only its `out/` folder; the
-guard blocks anything else. It never changes the list itself: it writes a result, and at the
-end of each turn Alfred validates it and merges it the way it merges a check's.
-
-`alfred start` rather than running the agent CLI yourself in this folder: here the CLI would
-load the instructions for working on Alfred's code and your own tool permissions, while
-`alfred start` gives the session only Alfred's instructions, only the tools listed for it, and
-the guard.
-
-## Alfred in herdr
-
-[herdr](https://herdr.dev) is a terminal workspace for agents. Alfred runs in whichever herdr
-pane you start it in, and draws only there: no tab of its own, no pane splitting, no switching.
-Inside herdr it draws on the pane's own background, so it sits flush with your other panes.
-
-When herdr's `HERDR_ENV`, `HERDR_BIN_PATH` and `HERDR_PANE_ID` are set in its pane, Alfred also:
-
-- reports itself in herdr's agents list on its own pane, as "Alfred · 4 fires" or "Alfred ·
-  quiet": blocked while something needs you, working while it reads or acts, idle when quiet.
-  Herdr rolls agents' states up into the workspace's dot, as it does for every agent. If
-  `alfred` on your `PATH` is this checkout's, herdr may start it again after a herdr restart,
-  only if your own `resume_agents_on_restore` allows;
-- tells you about new things with herdr's own toast (`herdr notification show`), which follows
-  your `[ui.toast]` setting, with no sound; outside herdr it uses macOS notifications;
-- releases its row when you quit.
-
-Each of those calls runs in the background with a short timeout, and a failure is ignored, so
-herdr never slows Alfred down. Alfred never changes herdr's settings, theme, keys or plugins,
-and never touches another pane or tab. Anything global is yours to add, if you want it, by
-pasting into your own `~/.config/herdr/config.toml` (put the `tab_bar_right` line into the
-`[ui]` table you already have, and use your checkout's path):
-
-```toml
-# A key that pops the list up over any pane.
-[[keys.command]]
-key = "prefix+a"
-type = "popup"
-command = "/path/to/alfred/bin/alfred start --popup"
-width = "70%"
-height = "70%"
-
-# How many things are open, on every tab ("◉ 4 fires").
-[ui]
-tab_bar_right = [{ type = "command", command = "/path/to/alfred/bin/alfred status", interval_seconds = 30, timeout_seconds = 2 }]
-```
 
 ## Asking an orchestrator
 
