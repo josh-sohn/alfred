@@ -52,8 +52,8 @@ the tool rules hold.
 alfred start
 ```
 
-The first time, Claude Code asks whether you trust Alfred's private session folder. Say yes:
-it is Alfred's own folder, outside this repository.
+If you run `alfred start --chat` instead, the first time Claude Code asks whether you trust
+Alfred's private session folder. Say yes: it is Alfred's own folder, outside this repository.
 
 ## 6. Answer the setup questions
 

@@ -105,7 +105,7 @@ def send_item(paths, cfg, shown, cancel=None) -> SendResult:
         return SendResult("changed", "Not sent: the draft or where it goes changed since it was "
                                      "shown. Here it is again.")
     if has_open_question(draft["text"]):
-        return SendResult("error", "The draft still has a question for you. Edit it first (e).")
+        return SendResult("error", "The draft still has a question for you. Change the message first.")
     adapter = harness_mod.get(cfg.harness)
     cache = read_json(paths.tools_cache, None) or {}
     tools = cache.get("tools") or []
