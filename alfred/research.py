@@ -10,8 +10,10 @@ still carries the exact words of an internal fact, found now or in an earlier re
 same item, Alfred takes them out of the stored draft, leaving a bracketed question, so a chat
 reply cannot be sent until the person edits it and a mail draft the session creates from the
 stored text leaves them out too. A mail draft already written sits in the mailbox where Alfred
-never changes it, so Alfred only warns about it: under the item while it is open, and in the
-message at the end of the session's turn when the person's action took it off the list.
+never changes it, so Alfred only warns about it, under the item while it is open. For a draft
+the session creates, the agent CLI's prompt shows the person its exact text and recipients
+before it is created; when that turn's result is merged at once, Alfred's message at the end
+of the turn also names the item and the fact.
 """
 
 from __future__ import annotations
