@@ -26,7 +26,7 @@ from alfred import check, notify, orchestrator, session
 from alfred import config as config_mod
 from alfred.jsonschema import load_schema, validate
 from alfred.paths import REPO_DIR
-from alfred.state import Busy, DirLock, iso, now_utc, parse_iso, pid_alive, read_json, write_json
+from alfred.state import Busy, DirLock, iso, now_utc, parse_iso, read_json, same_process, write_json
 
 HOOK_TIMEOUT_SECONDS = 8 * 3600
 HEARTBEAT_AFTER_SECONDS = HOOK_TIMEOUT_SECONDS - 15 * 60
@@ -155,6 +155,7 @@ class Watcher:
         self.cfg = cfg
         self.session_id = state.get("session_id")
         self.owner = state.get("pid")
+        self.owner_started = state.get("pid_started")
         self.clock = clock
         self.notifier = notifier
         self.look = look
@@ -163,7 +164,7 @@ class Watcher:
         """The session that started this watcher is still the open one."""
         state = session.load_state(self.paths)
         return (state.get("session_id") == self.session_id and state.get("pid") == self.owner
-                and not state.get("ended_at") and pid_alive(self.owner))
+                and not state.get("ended_at") and same_process(self.owner, self.owner_started))
 
     def is_set(self) -> bool:
         """The cancel signal for a look: stop it when the session is gone."""

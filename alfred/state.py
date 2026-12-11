@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+import subprocess
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -73,6 +74,26 @@ def pid_alive(pid) -> bool:
     except (TypeError, ValueError):
         return False
     return True
+
+
+def process_started(pid):
+    """When the process with this pid started, as ps prints it, or None when ps cannot say."""
+    try:
+        proc = subprocess.run(["ps", "-o", "lstart=", "-p", str(int(pid))], stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, timeout=5,
+                              env=dict(os.environ, LC_ALL="C", TZ="UTC"))
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        return None
+    return proc.stdout.decode("utf-8", errors="replace").strip() or None
+
+
+def same_process(pid, started) -> bool:
+    """Is pid alive and still the process that started at `started` (process_started's answer
+    then)? A reused pid is not. Without a recorded start, or when ps cannot say, alive is enough."""
+    if not pid_alive(pid):
+        return False
+    now = process_started(pid) if started else None
+    return now is None or now == started
 
 
 class Hangup(KeyboardInterrupt):

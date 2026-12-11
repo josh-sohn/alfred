@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import shutil
 import sys
 import uuid
 
@@ -29,8 +30,8 @@ from alfred import config as config_mod
 from alfred import harness as harness_mod
 from alfred.harness import ToolCall
 from alfred.paths import REPO_DIR
-from alfred.state import (Busy, DirLock, Store, append_jsonl, iso, now_utc, parse_iso, pid_alive,
-                          read_json, write_json)
+from alfred.state import (Busy, DirLock, Store, append_jsonl, iso, now_utc, parse_iso, process_started,
+                          read_json, same_process, write_json)
 
 START_PROMPT = ("Alfred: the session started at %s. Do what \"When the session starts\" in your "
                 "instructions says.")
@@ -58,9 +59,11 @@ def update_state(paths, change) -> dict:
 
 
 def is_open(paths) -> bool:
-    """Is a session open now? Its agent CLI runs under the pid `alfred start` handed it."""
+    """Is a session open now? Its agent CLI runs under the pid `alfred start` handed it, as the
+    same process that started then."""
     state = load_state(paths)
-    return bool(state.get("pid")) and not state.get("ended_at") and pid_alive(state["pid"])
+    return (bool(state.get("pid")) and not state.get("ended_at")
+            and same_process(state["pid"], state.get("pid_started")))
 
 
 def ours(paths, event) -> bool:
@@ -221,7 +224,8 @@ def _begin(paths, now) -> dict:
             for stale in (paths.session_calls, paths.session_dir / "guard.log"):
                 if stale.exists():
                     stale.unlink()
-        state.update(resumed=resumed, pid=os.getpid(), started_at=iso(now),
+        state.update(resumed=resumed, pid=os.getpid(), pid_started=process_started(os.getpid()),
+                     started_at=iso(now),
                      turn_started_at=iso(now), ended_at=None)
     return update_state(paths, change)
 
@@ -246,42 +250,78 @@ def _answer_text(response) -> str:
     return response if isinstance(response, str) else json.dumps(response)
 
 
-def recorded_calls(paths, start):
-    """The draft calls recorded since the start'th, and how many there are in all."""
-    calls = []
+def _recorded(paths) -> list:
+    """The entries of the session's tool log, one per recorded draft call."""
+    entries = []
     if paths.session_calls.exists():
         for line in paths.session_calls.read_text(encoding="utf-8").splitlines():
             try:
-                entry = json.loads(line)
+                entries.append(json.loads(line))
             except ValueError:
-                entry = {}
-            calls.append(ToolCall(name=str(entry.get("tool") or ""), input=entry.get("input") or {},
-                                  ok=True, result=str(entry.get("result") or "")))
-    return calls[start:], len(calls)
+                entries.append({})
+    return entries
+
+
+def _tool_calls(entries) -> list:
+    return [ToolCall(name=str(entry.get("tool") or ""), input=entry.get("input") or {}, ok=True,
+                     result=str(entry.get("result") or "")) for entry in entries]
+
+
+def recorded_calls(paths, start):
+    """The draft calls recorded since the start'th, and how many there are in all."""
+    entries = _recorded(paths)
+    return _tool_calls(entries[start:]), len(entries)
 
 
 def on_stop(paths, cfg, event, notifier=None):
     """At the end of each turn: merge out/result.json if the model wrote one, then ask the
     questions in out/ask.json about items now on the list, then refresh the session folder. A
-    result or questions Alfred cannot use send the model back once to fix them; while a check
-    keeps the result from merging, its questions wait with it."""
+    result or questions Alfred cannot use send the model back once to fix them.
+
+    While a check holds the list, the turn's result and questions move to held/ with the turn's
+    start and its own draft calls, so the model's folder is empty for its next turn. Each later
+    turn end merges the held turns first, oldest first, then sends their questions."""
     if not ours(paths, event):
         return 0, ""
     counts = paths.session_dir / "guard-counts.json"
     if counts.exists():  # the draft tools' call limits hold per turn
         counts.unlink()
     _, _, resolved = resolve_cached(paths, cfg)
-    said = []
-    for name, handle in (("result.json", _merge), ("ask.json", _ask)):
-        path = paths.session_work / "out" / name
-        if not path.exists():
-            continue
-        code, message = handle(paths, cfg, resolved, path, event, notifier)
+    out = paths.session_work / "out"
+    result, code, message = _read_result(paths, out / "result.json", event)
+    if code == 2:
+        return code, message
+    said = [message]
+    held = sorted(paths.session_held.iterdir()) if paths.session_held.exists() else []
+    if result is not None or held:
+        try:
+            lock = DirLock(paths.check_lock, stale_after=cfg.timeout_minutes * 60 + 300).acquire(
+                wait=LOCK_WAIT_SECONDS)
+        except Busy:
+            _hold(paths, result)
+            said.append("A check is running; Alfred merges the session's result when it is done.")
+            return _turn_over(paths, cfg, resolved, said)
+        with lock:
+            for entry in held:
+                said.append(_merge_held(paths, cfg, resolved, entry, notifier))
+            if result is not None:
+                said.append(_merge(paths, cfg, resolved, result, notifier))
+    from alfred import orchestrator
+
+    for entry in held:
+        if (entry / "ask.json").exists():
+            said.append(orchestrator.send(paths, cfg, entry / "ask.json", retry_allowed=False)[1])
+        shutil.rmtree(str(entry), ignore_errors=True)
+    if (out / "ask.json").exists():
+        code, message = orchestrator.send(paths, cfg, out / "ask.json",
+                                          retry_allowed=not event.get("stop_hook_active"))
         if code == 2:
             return code, message
         said.append(message)
-        if path.exists():
-            break
+    return _turn_over(paths, cfg, resolved, said)
+
+
+def _turn_over(paths, cfg, resolved, said):
     now = now_utc()
     refresh(paths, cfg, resolved, Store(paths), now)
 
@@ -292,48 +332,86 @@ def on_stop(paths, cfg, event, notifier=None):
     return 0, " ".join(message for message in said if message)
 
 
-def _ask(paths, cfg, resolved, ask_path, event, notifier):
-    from alfred import orchestrator
-
-    return orchestrator.send(paths, cfg, ask_path, retry_allowed=not event.get("stop_hook_active"))
-
-
-def _merge(paths, cfg, resolved, result_path, event, notifier):
-    from alfred.watch import check_done
-
-    store = Store(paths)
+def _read_result(paths, result_path, event):
+    """(result, exit code, message) for out/result.json: the result when it validates; exit 2
+    sends the model back once to fix it, and a result that fails again is set aside."""
+    if not result_path.exists():
+        return None, 0, ""
     try:
         result = json.loads(result_path.read_text(encoding="utf-8"))
     except ValueError:
         result = None
     result, error = check.checked_result(result) if result is not None else \
         (None, "out/result.json is not JSON")
-    if error:
-        if not event.get("stop_hook_active"):
-            return 2, "Alfred could not use out/result.json: %s. Fix it and write it again." % error
-        os.replace(str(result_path), str(paths.session_dir / "rejected-result.json"))
-        store.event("session_result_rejected", error=error[:300])
-        return 0, "Alfred could not use the session's result: %s" % error
-    try:
-        lock = DirLock(paths.check_lock, stale_after=cfg.timeout_minutes * 60 + 300).acquire(
-            wait=LOCK_WAIT_SECONDS)
-    except Busy:
-        return 0, "A check is running; Alfred merges the session's result after the next turn."
-    with lock:
+    if not error:
+        return result, 0, ""
+    if not event.get("stop_hook_active"):
+        return None, 2, "Alfred could not use out/result.json: %s. Fix it and write it again." % error
+    os.replace(str(result_path), str(paths.session_dir / "rejected-result.json"))
+    Store(paths).event("session_result_rejected", error=error[:300])
+    return None, 0, "Alfred could not use the session's result: %s" % error
+
+
+def _hold(paths, result) -> None:
+    """Move this turn's result, with its start and draft calls, and its questions to held/."""
+    out = paths.session_work / "out"
+    asks = out / "ask.json"
+    if result is None and not asks.exists():
+        return
+    now = now_utc()
+    entry = paths.session_held / ("%s-%s" % (now.strftime("%Y%m%dT%H%M%S%f"), uuid.uuid4().hex[:6]))
+    entry.mkdir(parents=True, mode=0o700)
+    if result is not None:
         state = load_state(paths)
-        calls, count = recorded_calls(paths, int(state.get("calls_seen") or 0))
-        writes = check.draft_writes(resolved, calls)
-        report = check.CheckReport()
-        unshown = writes
-        try:
-            unshown = check.apply_checked(store, cfg, resolved, result,
-                                          parse_iso(state.get("turn_started_at")) or now_utc(),
-                                          writes, report, event="session_result")
-        finally:
-            check.name_unshown(store, unshown)
-            update_state(paths, lambda s: s.update(calls_seen=count))
-            os.replace(str(result_path), str(paths.session_dir / "last-result.json"))
-    return 0, check_done(report, cfg, notifier)
+        entries = _recorded(paths)
+        write_json(entry / "turn.json", {"started": state.get("turn_started_at") or iso(now),
+                                         "result": result,
+                                         "calls": entries[int(state.get("calls_seen") or 0):]})
+        update_state(paths, lambda s: s.update(calls_seen=len(entries)))
+        (out / "result.json").unlink()
+    if asks.exists():
+        os.replace(str(asks), str(entry / "ask.json"))
+
+
+def _apply(paths, cfg, resolved, result, started, calls, notifier) -> str:
+    """Merge a validated result, under the check lock, with the draft calls of its own turn."""
+    from alfred.watch import check_done
+
+    store = Store(paths)
+    writes = check.draft_writes(resolved, calls)
+    report = check.CheckReport()
+    unshown = writes
+    try:
+        unshown = check.apply_checked(store, cfg, resolved, result, started, writes, report,
+                                      event="session_result")
+    finally:
+        check.name_unshown(store, unshown)
+    return check_done(report, cfg, notifier)
+
+
+def _merge(paths, cfg, resolved, result, notifier) -> str:
+    state = load_state(paths)
+    calls, count = recorded_calls(paths, int(state.get("calls_seen") or 0))
+    try:
+        return _apply(paths, cfg, resolved, result, parse_iso(state.get("turn_started_at")) or now_utc(),
+                      calls, notifier)
+    finally:
+        update_state(paths, lambda s: s.update(calls_seen=count))
+        os.replace(str(paths.session_work / "out" / "result.json"),
+                   str(paths.session_dir / "last-result.json"))
+
+
+def _merge_held(paths, cfg, resolved, entry, notifier) -> str:
+    turn_file = entry / "turn.json"
+    if not turn_file.exists():
+        return ""
+    turn = read_json(turn_file, {})
+    try:
+        return "Merged a result held while a check ran. " + _apply(
+            paths, cfg, resolved, turn["result"], parse_iso(turn["started"]) or now_utc(),
+            _tool_calls(turn["calls"]), notifier)
+    finally:
+        turn_file.unlink()
 
 
 def on_end(paths, cfg, event):

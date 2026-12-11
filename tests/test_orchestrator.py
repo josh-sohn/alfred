@@ -151,10 +151,13 @@ class AskTest(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertIn("A check is running", message)
             self.assertEqual(asked(home), [])
-            self.assertTrue((paths.session_work / "out" / "ask.json").exists())
+            self.assertFalse((paths.session_work / "out" / "ask.json").exists())
+            self.assertIsNone(merge.find(Store(paths).load_items(), KEY))
             code, message = session.on_stop(paths, cfg, event(paths))
             self.assertEqual(code, 0, message)
+            self.assertIn("Merged a result held while a check ran", message)
             self.assertEqual(len(asked(home)), 1)
+            self.assertFalse(paths.session_held.exists() and any(paths.session_held.iterdir()))
 
     def test_a_question_about_an_item_not_on_the_list_is_not_sent(self):
         with TempHome() as home:

@@ -6,13 +6,14 @@ import subprocess
 import sys
 import unittest
 import uuid
+from unittest import mock
 
 import helpers  # noqa: F401
 from helpers import REPO, TempHome, fixture
 
 from alfred import config as config_mod
 from alfred import session
-from alfred.state import Store
+from alfred.state import DirLock, Store
 
 CREATE = "mcp__claude_ai_Gmail__create_draft"
 SEND = "mcp__claude_ai_Slack__slack_send_message"
@@ -162,6 +163,18 @@ class StartTest(unittest.TestCase):
             gmail = [i for i in Store(paths).load_items()["items"] if i["source"] == "gmail"][0]
             self.assertEqual(gmail["draft"]["gmail_draft_id"], "r0000001")
 
+    def test_a_pid_now_used_by_another_process_is_not_an_open_session(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            started(paths)
+            self.assertTrue(session.is_open(paths))
+            session.update_state(paths, lambda state: state.update(pid_started="Thu Jan  1 00:00:00 1970"))
+            self.assertFalse(session.is_open(paths))
+            started(paths)
+            self.assertTrue(session.is_open(paths))
+            with mock.patch("alfred.state.process_started", return_value=None):
+                self.assertTrue(session.is_open(paths))
+
     def test_with_no_source_ready_the_session_still_starts_for_the_setup(self):
         with TempHome() as home:
             paths, cfg = setup(home)
@@ -208,6 +221,39 @@ class HookTest(unittest.TestCase):
             self.assertEqual(set(seen["sources"]), {"slack", "gmail"})
             state = session.load_state(paths)
             self.assertEqual((state["turns"], state["calls_seen"]), (1, 1))
+
+    def test_turns_that_end_while_a_check_runs_are_merged_later_with_their_own_start(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            started(paths)
+            full = fixture("check-script.json")["structured"]
+            gmail_turn = dict(full, sources=[{"name": "gmail", "ok": True}],
+                              upsert=[u for u in full["upsert"] if u["key"] == "gmail:t0000001"], skip=[])
+            slack_turn = dict(full, sources=[{"name": "slack", "ok": True}],
+                              upsert=[u for u in full["upsert"] if u["source"] == "slack"
+                                      and u["key"].startswith("slack:")], skip=[])
+            first_start = "2026-01-05T10:00:00Z"
+            session.update_state(paths, lambda state: state.update(turn_started_at=first_start))
+            record_create(paths)
+            write_result(paths, gmail_turn)
+            with DirLock(paths.check_lock).acquire(), mock.patch.object(session, "LOCK_WAIT_SECONDS", 0):
+                code, message = session.on_stop(paths, cfg, event(paths))
+                self.assertEqual(code, 0, message)
+                self.assertIn("A check is running", message)
+                self.assertFalse((paths.session_work / "out" / "result.json").exists())
+                second_start = session.load_state(paths)["turn_started_at"]
+                write_result(paths, slack_turn)
+                code, message = session.on_stop(paths, cfg, event(paths))
+                self.assertEqual(code, 0, message)
+            self.assertEqual(Store(paths).load_items()["items"], [])
+            code, message = session.on_stop(paths, cfg, event(paths))
+            self.assertEqual(code, 0, message)
+            self.assertEqual(message.count("Merged a result held while a check ran"), 2)
+            items = {item["source"]: item for item in Store(paths).load_items()["items"]}
+            self.assertEqual(set(items), {"gmail", "slack"})
+            self.assertEqual(items["gmail"]["draft"]["gmail_draft_id"], "r0000001")
+            cursors = {name: entry["cursor"] for name, entry in Store(paths).load_seen()["sources"].items()}
+            self.assertEqual(cursors, {"gmail": first_start, "slack": second_start})
 
     def test_a_draft_id_no_create_call_of_the_session_made_is_not_shown(self):
         with TempHome() as home:

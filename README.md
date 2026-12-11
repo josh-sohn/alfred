@@ -86,6 +86,9 @@ r:review o:open d:done x:dismiss f:redraft c:check p:prefs q:quit
   never send.
 - Pressing Ctrl-C twice in the pane while a check is running can leave that check's session
   to finish on its own; a check session can never send.
+- If a check is running when a session turn ends, Alfred keeps that turn's result and
+  questions in its private state folder and merges them, oldest first, at the first turn end
+  after the check, so nothing the session wrote is lost.
 - A send is recorded as "may have been sent" before it starts, and that record is replaced
   once Alfred knows the outcome. However Alfred is stopped, even by a crash or power loss, a
   reply is never offered again as unsent unless Alfred knows it did not go.
