@@ -47,10 +47,13 @@ class Wording:
     def opening(self) -> str:
         return self._fill(self.lines["open"][0])
 
+    def count_lines(self, count) -> list:
+        return [self._fill(line, count) for line in self.lines["count-one" if count == 1 else "count"]]
+
     def count_line(self, count, turn, fits=None) -> str:
         """The turn'th count line for count open things, going round the list; with fits, only
-        among the lines it accepts (those that leave room for the signal), when any does."""
-        pool = [self._fill(line, count) for line in self.lines["count-one" if count == 1 else "count"]]
+        among the lines it accepts (those that leave the signal its largest room), when any does."""
+        pool = self.count_lines(count)
         chosen = [line for line in pool if fits(line)] if fits else pool
         pool = chosen or pool
         return pool[turn % len(pool)]

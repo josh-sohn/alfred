@@ -13,6 +13,7 @@ drawn, and refuses if it changed since.
 from __future__ import annotations
 
 import copy
+import os
 import queue
 
 from alfred import config as config_mod
@@ -87,6 +88,7 @@ class App:
         self.source_rows = []
         self.source_cursor = 0
         self.aspect = art.CELL_ASPECT  # a terminal cell's width over its height; terminal.py sets it
+        self.grid = art.grid_for(os.environ)  # the block characters the pictures are drawn with
         self.reload()
 
     # What the views read.

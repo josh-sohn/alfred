@@ -104,16 +104,25 @@ def keys(canvas, state, pairs, note=None) -> None:
 
 # The checklist, with the bat signal over it while anything is open.
 
-def opening(canvas, state, y) -> int:
-    """The opening line, and a count line that leaves the signal its room when one can."""
+def heading(canvas, state) -> int:
+    """The opening line and a count line beside the bat signal, which takes the rows it needs
+    from row 1 down; the row the list starts on. The count line is one that leaves the signal
+    its largest size, when one does."""
     first = cut(state.wording.opening(), canvas.w - 4)
 
-    def fits(line):
-        return art.signal_fits(canvas.w, [0, 2 + width(first), 2 + width(line), 0], state.aspect) is not None
+    def rows(line):
+        return art.signal_rows(canvas.w, canvas.h, [2 + width(first), 2 + width(line)], state.aspect) or 0
 
+    best = max([rows(line) for line in state.wording.count_lines(len(state.rows))] + [0])
+    line = cut(state.count_line(lambda candidate: rows(candidate) == best), canvas.w - 4)
+    tall = rows(line)
+    block = max(4, tall)
+    y = 1 + (block - 2) // 2
     canvas.put(2, y, first, "accent")
-    canvas.put(2, y + 1, cut(state.count_line(fits), canvas.w - 4), "soft")
-    return y + 3
+    canvas.put(2, y + 1, line, "soft")
+    if tall:
+        art.bat_signal(canvas, tall, state.aspect, state.grid)
+    return block + 1
 
 
 def columns(cols):
@@ -126,7 +135,7 @@ def columns(cols):
 
 def checklist(canvas, state) -> None:
     top(canvas, state)
-    y = opening(canvas, state, 2)
+    y = heading(canvas, state)
     col = columns(canvas.w)
     canvas.fill(0, y, canvas.w, 1, "head")
     for x, label in ((col["num"], " #"), (col["time"], "TIME"), (col["via"], "VIA"),
@@ -134,7 +143,7 @@ def checklist(canvas, state) -> None:
         canvas.put(x, y, label, "head")
     blocks = [(row, shorten(row.summary, col["summary_w"], 2)) for row in state.rows]
     heights = [len(lines) + 2 for _, lines in blocks]
-    space = canvas.h - 1 - (y + 2) - 2  # rows for items, above the question and the key bar
+    space = canvas.h - 2 - (y + 2)  # rows for items, down to the question above the key bar
     first, last = visible(heights, state.cursor, space)
     y += 2
     if first:
@@ -145,7 +154,6 @@ def checklist(canvas, state) -> None:
     if last < len(blocks):
         canvas.put(col["summary"], y - 1, "▾ %d more below" % (len(blocks) - last), "dim")
     canvas.put(2, y, ASK_ONE_BY_ONE, "bright")
-    art.bat_signal(canvas, state.aspect)
     pairs = [("↑↓", "move"), ("↵", "open"), ("space", "one by one"), ("t", "talk")]
     if canvas.w >= NARROW:
         pairs.append(("c", "check now"))
@@ -190,7 +198,7 @@ def empty(canvas, state) -> None:
     for line in wrap(state.wording.empty(), canvas.w - 4):
         canvas.put(2, y, line, "bright")
         y += 1
-    art.city(canvas, y + 1, canvas.h - 2, aspect=state.aspect)
+    art.city(canvas, y + 1, canvas.h - 2, aspect=state.aspect, grid=state.grid)
     keys(canvas, state, [("t", "talk"), ("c", "check now"), ("tab", "sources"), ("q", "quit")])
 
 
@@ -550,7 +558,7 @@ def item_transcript(state, row, lines_w) -> Lines:
 def talk(canvas, state) -> None:
     top(canvas, state, "talk")
     if state.rows:
-        y = opening(canvas, state, 2)
+        y = heading(canvas, state)
     else:
         canvas.put(2, 2, cut(state.wording.empty(), canvas.w - 4), "bright")
         y = 4
@@ -564,8 +572,6 @@ def talk(canvas, state) -> None:
     if len(state.rows) > room:
         canvas.put(4, y, "▾ %d more on the checklist" % (len(state.rows) - room), "dim")
         y += 1
-    if state.rows:
-        art.bat_signal(canvas, state.aspect)
     drawer = y + 1
     canvas.fill(0, drawer, canvas.w, canvas.h - 1 - drawer, "drawer")
     canvas.put(0, drawer, "─" * canvas.w, "drawer_r")

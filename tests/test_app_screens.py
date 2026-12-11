@@ -7,12 +7,12 @@ from unittest import mock
 
 import helpers  # noqa: F401
 from helpers import TempHome, press
-from test_app import SLACK, StubConversation, app_for, screen, seed
+from test_app import SLACK, StubConversation, app_for, screen, seed, upserts
 
 from alfred import config as config_mod
 from alfred import merge, setup
 from alfred.app import art, model, views
-from alfred.state import Store
+from alfred.state import Store, now_utc
 
 
 def signal_cells(canvas):
@@ -36,7 +36,22 @@ class SignalTest(unittest.TestCase):
                                 self.assertEqual(plain.cells[y][x], [" ", "base"], (cols, turn, x, y))
                                 self.assertTrue(cell[1].startswith("px:"), (cols, turn, x, y))
                     header = [y for y, line in enumerate(canvas.text().splitlines()) if "WHAT THEY NEED" in line]
-                    self.assertEqual(header, [5])
+                    tall = max([y for _, y in signal_cells(canvas)] + [0])
+                    self.assertEqual(header, [max(4, tall) + 1])  # the table starts below the signal
+
+    def test_his_pane_gets_a_six_row_signal_and_still_shows_every_item(self):
+        extra = [dict(upserts(now_utc())[1], key="slack:C0000000001:9.0", last_activity="9.0",
+                      title="Still on for the 2pm design review?", **{"from": "Jordan Lee"})]
+        with TempHome() as home:
+            _, app = app_for(home, extra=extra)
+            canvas = app.render(115, 26)
+            self.assertEqual(sorted({y for _, y in signal_cells(canvas)}), [1, 2, 3, 4, 5, 6])
+            text = canvas.text()
+            self.assertNotIn("more below", text)
+            self.assertIn("Jordan Lee", text)
+            self.assertIn("Shall we go through them one by one, sir?", text)
+            for _, style in (cell for row in canvas.cells for cell in row):
+                self.assertNotIn("px:%d:%d" % (art.LIGHT, art.LIGHT), style)  # solid: no cell is light on light
 
     def test_it_keeps_its_size_and_shape_whatever_the_width(self):
         with TempHome() as home:
@@ -49,17 +64,27 @@ class SignalTest(unittest.TestCase):
                 shapes.add(frozenset((right - x, y) for x, y in cells))
             self.assertEqual(len(shapes), 1)
 
-    def test_it_follows_the_cells_shape_in_whole_sizes_and_is_left_out_where_none_fits(self):
-        self.assertEqual(art.signal_width(4, 0.5), 14)
-        self.assertGreater(art.signal_width(4, 0.4), art.signal_width(4, 0.5))
-        self.assertEqual(art.signal_fits(115, [0, 44, 44, 0]), 4)
-        self.assertEqual(art.signal_fits(66, [0, 44, 44, 0]), 3)
-        self.assertIsNone(art.signal_fits(62, [0, 44, 44, 0]))
+    def test_it_grows_with_the_panes_height_in_whole_rows_and_is_left_out_where_none_fits(self):
+        self.assertEqual(art.signal_rows(115, 26, [44, 44]), 6)
+        self.assertEqual(art.signal_rows(115, 40, [44, 44]), 7)
+        self.assertEqual(art.signal_rows(115, 22, [44, 44]), 4)
+        self.assertEqual(art.signal_rows(74, 26, [44, 44]), 5)  # narrower: a smaller step
+        self.assertEqual(art.signal_rows(64, 26, [44, 44]), 3)
+        self.assertIsNone(art.signal_rows(62, 26, [44, 44]))
+        self.assertGreater(art.signal_width(6, 0.4), art.signal_width(6, 0.5))  # it follows the cell's shape
         lit = art.emblem(4)
-        self.assertEqual(max(y for _, y in lit) + 1, 16)
-        middle = 13  # the bat is dark in the middle of the oval, the light around it
-        self.assertNotIn((middle, 8), lit)
-        self.assertIn((middle, 1), lit)
+        self.assertEqual(max(y for _, y in lit) + 1, 12)  # 3 pixels down a cell
+        self.assertNotIn((13, 6), lit)  # the bat is dark in the middle of the oval
+        self.assertIn((13, 1), lit)
+
+    def test_it_is_drawn_in_solid_blocks(self):
+        self.assertEqual(art.glyph([1, 0, 0, 0, 0, 0], art.SEXTANTS), chr(0x1FB00))
+        self.assertEqual(art.glyph([0, 1, 1, 1, 1, 1], art.SEXTANTS), chr(0x1FB3B))
+        self.assertEqual(art.glyph([1, 0, 1, 0, 1, 0], art.SEXTANTS), "▌")
+        self.assertEqual(art.glyph([1, 1, 1, 1, 1, 1], art.SEXTANTS), "█")
+        self.assertEqual(art.glyph([0, 0, 1, 1], art.QUADRANTS), "▄")
+        self.assertEqual(art.grid_for({"TERM_PROGRAM": "WezTerm"}), art.SEXTANTS)
+        self.assertEqual(art.grid_for({"TERM_PROGRAM": "Apple_Terminal"}), art.QUADRANTS)
 
     def test_talk_from_the_list_keeps_the_signal(self):
         with TempHome() as home:
