@@ -7,7 +7,19 @@ Unattended runs use `claude -p` with:
   --settings {hooks...}       a PreToolUse hook on every tool runs alfred/guard.py, which blocks
                               anything not listed for the session and checks arguments
   --json-schema               the final answer arrives as result.structured_output
-The session the person starts (`alfred start`) is interactive and uses:
+The session behind Alfred's app (`alfred start`) runs as the app's child, in streaming mode:
+  -p --input-format stream-json --output-format stream-json
+                              the app writes each message to stdin and reads the replies, the
+                              hooks' answers (--include-hook-events) and text as it is written
+                              (--include-partial-messages) from stdout; one process per day's
+                              conversation, until the app closes stdin
+  --permission-prompts none   nothing waits on a prompt nobody can see: the session has no tool
+                              that writes outside its folder, and the guard allows only the
+                              lookup commands it may run
+  --restricted, --tools, --allowedTools, --disallowedTools, --settings,
+  --append-system-prompt, --session-id or --resume
+                              as for the chat below
+The chat session (`alfred start --chat`) is interactive and uses:
   --restricted                user and project settings ignored, file tools confined to the
                               session folder, bypassPermissions refused, and no tool that runs
                               commands except the one --tools names (the guard lets it run only
@@ -129,6 +141,69 @@ def session_command(prompt, allow, deny, settings, system_prompt, session_id, re
     if model:
         command += ["--model", model]
     return command
+
+
+def app_command(allow, deny, settings, system_prompt, session_id, resume, model=None, tools=""):
+    """The session behind the app: messages on stdin, events on stdout, no permission prompt."""
+    command = _base_command() + [
+        "-p",
+        "--input-format", "stream-json",
+        "--output-format", "stream-json", "--verbose",
+        "--include-partial-messages", "--include-hook-events",
+        "--permission-prompts", "none",
+        "--restricted",
+        "--tools", tools,
+        "--settings", settings,
+        "--append-system-prompt", system_prompt,
+    ]
+    command += ["--resume", session_id] if resume else ["--session-id", session_id]
+    if allow:
+        command += ["--allowedTools", ",".join(allow)]
+    if deny:
+        command += ["--disallowedTools", ",".join(deny)]
+    if model:
+        command += ["--model", model]
+    return command
+
+
+def user_message(text) -> str:
+    """One message to the app's session, as a line of its stream-json input."""
+    return json.dumps({"type": "user", "message": {"role": "user", "content": text}}) + "\n"
+
+
+def app_events(line) -> list:
+    """What one line of the app session's stdout means: text as it is written, the message an
+    Alfred hook printed (`{"systemMessage": ...}` on its stdout), a tool call starting, and the
+    turn's end with whether it succeeded and its final text."""
+    try:
+        event = json.loads(line)
+    except ValueError:
+        return []
+    if not isinstance(event, dict):
+        return []
+    kind = event.get("type")
+    if kind == "stream_event":
+        inner = event.get("event") or {}
+        delta = inner.get("delta") or {}
+        if inner.get("type") == "content_block_delta" and delta.get("type") == "text_delta":
+            return [("text", str(delta.get("text") or ""))]
+        block = inner.get("content_block") or {}
+        if inner.get("type") == "content_block_start" and block.get("type") == "tool_use":
+            return [("tool", str(block.get("name") or ""))]
+        if inner.get("type") == "message_start":
+            return [("text", "\n\n")]  # a new message of the same turn starts a new paragraph
+        return []
+    if kind == "system" and event.get("subtype") == "hook_response":
+        try:
+            said = json.loads(event.get("stdout") or "")
+        except ValueError:
+            return []
+        message = said.get("systemMessage") if isinstance(said, dict) else None
+        return [("said", str(message))] if message else []
+    if kind == "result":
+        ok = event.get("subtype") == "success" and not event.get("is_error")
+        return [("turn_end", (ok, str(event.get("result") or "")))]
+    return []
 
 
 def build_command(prompt, allow, deny, guard_rules, schema=None, model=None, tools=READ_TOOL):

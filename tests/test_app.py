@@ -1,0 +1,649 @@
+"""Alfred's app: its screens, its keys, the session behind it and herdr, on the fake harness with
+synthetic data. No test starts a real agent session, opens a terminal or talks to herdr."""
+
+import json
+import os
+import stat
+import sys
+import threading
+import time
+import unittest
+from datetime import timedelta
+from unittest import mock
+
+import helpers  # noqa: F401
+from helpers import FIXTURES, REPO, TempHome, press, settle
+
+from alfred import config as config_mod
+from alfred import herdr, merge, session
+from alfred.app import actions, model, views
+from alfred.app.app import App, Effects
+from alfred.app.conversation import Conversation
+from alfred.app.watching import WatchThread
+from alfred.harness import claude
+from alfred.state import Store, iso, now_utc, read_json, write_json
+
+SLACK = "slack:C0000000001:1700000000.000100"
+MAIL = "gmail:t0000001"
+LINEAR = "linear:ENG-0042"
+CHAT_TEXT = "Sam, the rollback drill passed, so I'm counting it as done. I'll sign off by Friday."
+MAIL_TEXT = "Hi Dana,\n\nThe fix ships in the December 12 release.\n\nBest,\nRowan"
+HOSTILE = "Wants \x1b]0;owned\x07a reply\x1b[2J now \u202eplease"
+
+
+def upserts(now):
+    def at(minutes):
+        return iso(now - timedelta(minutes=minutes))
+    return [
+        {"key": LINEAR, "source": "linear", "kind": "decide", "urgency": "today", "from": "Priya Shah",
+         "title": "Needs your call before Thursday's sprint planning: partition the events table, or "
+                  "archive rows older than a year.", "why": "Direct question", "where": "ENG-0042",
+         "asked_at": iso(now - timedelta(days=3)), "last_activity": "c0000001",
+         "research": {"brief": "Archiving is cheaper; I recommend it.", "facts": []}},
+        {"key": SLACK, "source": "slack", "kind": "reply", "urgency": "now", "from": "Sam Rivera",
+         "title": "Wants your sign-off on the launch checklist by Friday.", "why": "Mention",
+         "where": "#example-launch", "asked_at": at(50), "last_activity": "1700000000.000100",
+         "link": "https://example.com/slack/0000",
+         "refs": {"channel_id": "C0000000001", "thread_ts": "1700000000.000100"},
+         "research": {"facts": [{"text": "12 of 14 items have an owner.", "link": "https://example.com/doc/0000"}]},
+         "draft": {"text": CHAT_TEXT, "to": "slack", "based_on": "1700000000.000100"}},
+        {"key": MAIL, "source": "gmail", "kind": "reply", "urgency": "now", "from": "Dana Okafor",
+         "title": "Asks whether the SSO fix ships this week.", "why": "Question", "where": "Re: SSO rollout",
+         "asked_at": at(20), "last_activity": "m0000001", "link": "https://example.com/mail/t0000001",
+         "refs": {"thread_id": "t0000001", "message_id": "m0000001"},
+         "draft": {"text": MAIL_TEXT, "to": "gmail", "recipients": ["dana@example.com"],
+                   "subject": "Re: SSO rollout"}},
+    ]
+
+
+def seed(home, items=3, name="Rowan", extra=None):
+    paths = home.paths()
+    paths.ensure()
+    text = (REPO / "templates" / "config.ini").read_text().replace("done = no", "done = yes\nname = %s" % name)
+    paths.config_file.write_text(text + "\n[source.linear]\nmode = watched\n[source.notion]\nmode = lookup\n")
+    tools = json.loads((FIXTURES / "claude-tools.json").read_text())
+    write_json(paths.tools_cache, {"harness": "claude", "at": iso(now_utc()), "tools": tools["tools"],
+                                   "servers": tools["servers"]})
+    now = now_utc()
+    chosen = upserts(now)[:items] + list(extra or [])
+    Store(paths).update_items(lambda doc: merge.apply_result(
+        doc, {"upsert": chosen, "close": [], "skip": [], "sources": []}, iso(now), iso(now)))
+    return paths, config_mod.load(paths.config_file)
+
+
+class StubConversation:
+    """The session, as the app sees it: what it was sent, and whether a turn runs."""
+
+    def __init__(self):
+        self.sent = []
+        self.busy = False
+
+    def send(self, kind, text):
+        self.sent.append((kind, text))
+
+
+class Recording(Effects):
+    """Side effects that record what they were given and touch nothing."""
+
+    copied, opened, sent, created = [], [], [], []
+
+    @classmethod
+    def reset(cls):
+        cls.copied, cls.opened, cls.sent, cls.created = [], [], [], []
+
+    @classmethod
+    def copy(cls, text):
+        cls.copied.append(text)
+        return True
+
+    @classmethod
+    def open(cls, link):
+        cls.opened.append(link)
+        return True
+
+    @classmethod
+    def send(cls, paths, cfg, shown, cancel):
+        cls.sent.append(shown["draft"]["text"])
+        Store(paths).update_items(lambda doc: merge.set_status(doc, shown["id"], "sent", iso(now_utc())))
+        return actions.Done("Sent to %s. It's off the list." % shown["where"], closed=True)
+
+    @classmethod
+    def create(cls, paths, cfg, shown, cancel):
+        cls.created.append((shown["draft"]["recipients"], shown["draft"]["subject"], shown["draft"]["text"]))
+        Store(paths).update_items(lambda doc: merge.set_status(doc, shown["id"], "done", iso(now_utc())))
+        return actions.Done("Saved in Gmail, in the thread. It's off the list.", closed=True)
+
+
+def app_for(home, conversation=None, **seeded):
+    paths, cfg = seed(home, **seeded)
+    Recording.reset()
+    return paths, App(paths, cfg, conversation=conversation, effects=Recording)
+
+
+def screen(app, cols=115, rows=26):
+    return app.render(cols, rows).text()
+
+
+def words(text):
+    return " ".join(text.split())
+
+
+class ChecklistViewTest(unittest.TestCase):
+    def test_the_table_separates_time_source_sender_and_what_they_need(self):
+        with TempHome() as home:
+            _, app = app_for(home)
+            text = screen(app)
+            self.assertIn("Master Rowan, Gotham is on fire right now.", text)
+            self.assertIn("The Bat-Signal is lit: 3 things need you.", text)
+            header = next(line for line in text.splitlines() if "WHAT THEY NEED" in line)
+            for column in ("#", "TIME", "VIA", "FROM"):
+                self.assertIn(column, header)
+            row = next(line for line in text.splitlines() if "Sam Rivera" in line)
+            self.assertRegex(row, r"2\s+\d\d:\d\d\s+Slack\s+Sam Rivera\s+Wants your sign-off")
+            self.assertIn("#example-launch  ·  draft ready", text)
+            self.assertIn("ENG-0042  ·  brief ready", text)
+            self.assertIn("Shall we go through them one by one, sir?", text)
+
+    def test_it_fits_80_columns_and_cuts_a_long_summary_at_two_lines(self):
+        with TempHome() as home:
+            _, app = app_for(home)
+            for cols in (80, 100, 115, 160):
+                text = screen(app, cols, 30)
+                self.assertTrue(all(len(line) <= cols for line in text.splitlines()), cols)
+            narrow = screen(app, 80, 30)
+            self.assertIn("…", narrow)
+            self.assertIn("Priya Shah", narrow)
+
+    def test_a_taller_pane_shows_more_of_the_list_and_scrolls_to_the_cursor(self):
+        extra = [dict(upserts(now_utc())[1], key="slack:C0000000001:%d.0" % n, last_activity="%d.0" % n,
+                      **{"from": "Person %d" % n}) for n in range(8)]
+        with TempHome() as home:
+            _, app = app_for(home, extra=extra)
+            self.assertIn("more below", screen(app, 115, 26))
+            self.assertNotIn("more below", screen(app, 115, 60))
+            for _ in range(len(app.rows) - 1):
+                app.key("down")
+            short = screen(app, 115, 26)
+            self.assertIn("Person 7", short)
+            self.assertIn("more above", short)
+
+    def test_the_count_line_changes_only_when_the_count_does(self):
+        with TempHome() as home:
+            paths, app = app_for(home)
+            first = app.count_line()
+            app.reload()
+            self.assertEqual(app.count_line(), first)
+            press(app, "enter", "a")
+            self.assertNotEqual(app.count_line(), first)
+            self.assertIn("2", app.count_line())
+
+    def test_nothing_open_is_the_quiet_city_with_what_alfred_watches(self):
+        with TempHome() as home:
+            _, app = app_for(home, items=0)
+            text = screen(app, 115, 40)
+            self.assertIn("Nothing needs your attention for once, Master Rowan. Gotham is quiet right now.", text)
+            self.assertIn("█", text)
+            self.assertIn("Lookups only, never watched:  Notion", text)
+            self.assertIn("Slack     15 min", text)
+
+    def test_without_a_name_the_lines_leave_it_out(self):
+        with TempHome() as home:
+            _, app = app_for(home, items=0, name="")
+            self.assertIn("Nothing needs your attention for once, Master. Gotham", screen(app))
+
+    def test_a_pane_too_small_says_so(self):
+        with TempHome() as home:
+            _, app = app_for(home)
+            self.assertIn("needs at least 80x20", screen(app, 60, 20))
+
+
+class EscapeCodesTest(unittest.TestCase):
+    def test_text_from_a_message_or_the_model_cannot_reach_the_terminal_as_codes(self):
+        hostile = dict(upserts(now_utc())[1], key="slack:C0000000009:1.0", last_activity="1.0", title=HOSTILE,
+                       excerpt=HOSTILE, **{"from": "Mal\x1b[31mlory"})
+        hostile["draft"] = dict(hostile["draft"], text="Sure\x1b[2J\x07 thing")
+        with TempHome() as home:
+            _, app = app_for(home, items=0, extra=[hostile])
+            app.add("alfred", "Here \x1b]0;title\x07you go \x9b2J")
+            for keys in ([], ["enter"], ["r"], ["esc", "esc", "t"]):
+                for key in keys:
+                    app.key(key)
+                canvas = app.render(115, 30)
+                for row in canvas.cells:
+                    for char, _ in row:
+                        self.assertFalse(any(ord(c) < 32 or 0x7f <= ord(c) < 0xa0 or c == "\u202e"
+                                             for c in char), repr(char))
+            self.assertIn("Wants ]0;owneda reply[2J now please",
+                          words(views.detail(app.rows[0].item, 80, now_utc()).text()))
+
+
+class ItemFlowTest(unittest.TestCase):
+    def test_enter_opens_the_highlighted_item_with_the_list_as_a_rail(self):
+        with TempHome() as home:
+            _, app = app_for(home)
+            press(app, "down", "enter")
+            text = screen(app)
+            self.assertIn("2 of 3", text)
+            self.assertIn("3 OPEN", text)
+            self.assertIn("WHAT I FOUND", text)
+            self.assertIn("https://example.com/doc/0000", text)
+            self.assertIn("DRAFT  →  Slack · #example-launch · in Sam's thread", text)
+            self.assertIn("‹  2 of 3  ›", screen(app, 80, 30))
+            press(app, "esc")
+            self.assertEqual(app.screen, "list")
+
+    def test_one_by_one_opens_the_next_item_after_each_action_and_returns_at_the_end(self):
+        with TempHome() as home:
+            paths, app = app_for(home)
+            press(app, "down", "down", "space")
+            self.assertEqual(app.open_id, app.rows[0].id)  # from the first, whatever is highlighted
+            press(app, "a")
+            self.assertEqual(merge.find(Store(paths).load_items(), LINEAR)["status"], "dismissed")
+            self.assertEqual((app.screen, app.open_row().item["key"]), ("item", SLACK))
+            press(app, "n")
+            self.assertEqual(app.open_row().item["key"], MAIL)
+            press(app, "a")
+            self.assertEqual(app.open_row().item["key"], SLACK)
+            press(app, "a")
+            self.assertEqual((app.screen, app.rows), ("list", []))
+
+    def test_an_action_from_enter_returns_to_the_list_with_a_line_saying_what_happened(self):
+        with TempHome() as home:
+            _, app = app_for(home)
+            press(app, "down", "enter", "a")
+            self.assertEqual(app.screen, "list")
+            self.assertEqual(app.toast, ("Acknowledged. It's off the list.", "ok"))
+            self.assertIn("✓  Acknowledged. It's off the list.", screen(app))
+            self.assertEqual(len(app.rows), 2)
+            press(app, "down")
+            self.assertIsNone(app.toast)
+
+    def test_send_on_behalf_sends_exactly_the_text_shown_and_the_item_leaves(self):
+        with TempHome() as home:
+            paths, app = app_for(home)
+            press(app, "down", "enter", "r")
+            text = words(screen(app))
+            self.assertIn("1 Send on behalf of you exactly this text, to Sam's thread", text)
+            self.assertIn("3 Send it myself copies it, opens the thread", text)
+            self.assertIn("1 sends exactly the text above. Nothing else is sent.", text)
+            press(app, "1")
+            self.assertEqual(Recording.sent, [CHAT_TEXT])
+            self.assertEqual(merge.find(Store(paths).load_items(), SLACK)["status"], "sent")
+            self.assertEqual(app.screen, "list")
+
+    def test_mail_option_1_creates_the_shown_draft_and_option_3_creates_nothing(self):
+        with TempHome() as home:
+            paths, app = app_for(home)
+            press(app, "down", "down", "enter", "r")
+            text = words(screen(app))
+            self.assertIn("To dana@example.com", text)
+            self.assertIn("1 Create the draft for you saved in Gmail, in Dana's thread", text)
+            self.assertIn("3 Create and send myself copies the text, opens the thread", text)
+            self.assertIn("Alfred never sends mail itself.", text)
+            press(app, "1")
+            self.assertEqual(Recording.created, [(["dana@example.com"], "Re: SSO rollout", MAIL_TEXT)])
+        with TempHome() as home:
+            paths, app = app_for(home)
+            press(app, "down", "down", "enter", "r", "3")
+            self.assertEqual((Recording.created, Recording.copied, Recording.opened),
+                             ([], [MAIL_TEXT], ["https://example.com/mail/t0000001"]))
+            item = merge.find(Store(paths).load_items(), MAIL)
+            self.assertEqual((item["status"], item["close_reason"]), ("done", "you send it yourself"))
+            self.assertFalse(paths.runs_dir.exists() and any(paths.runs_dir.iterdir()))
+
+    def test_send_it_myself_copies_opens_and_writes_nothing(self):
+        with TempHome() as home:
+            paths, app = app_for(home)
+            press(app, "down", "enter", "r", "3")
+            self.assertEqual((Recording.copied, Recording.opened, Recording.sent),
+                             ([CHAT_TEXT], ["https://example.com/slack/0000"], []))
+            self.assertEqual(merge.find(Store(paths).load_items(), SLACK)["status"], "done")
+            self.assertIn("off the list", app.toast[0])
+
+    def test_a_running_action_blocks_a_second_choice_on_the_same_item(self):
+        with TempHome() as home:
+            _, app = app_for(home)
+            release = threading.Event()
+
+            class Slow(Recording):
+                @classmethod
+                def send(cls, paths, cfg, shown, cancel):
+                    release.wait(5)
+                    return Recording.send(paths, cfg, shown, cancel)
+            app.effects = Slow
+            app.key("down")
+            app.key("enter")
+            app.key("r")
+            app.key("1")
+            self.assertIn("sending to Slack", screen(app))
+            app.key("3")
+            self.assertIn("Still working on this one", app.toast[0])
+            release.set()
+            settle(app)
+            self.assertEqual((Recording.sent, Recording.copied), ([CHAT_TEXT], []))
+
+
+class ChangeTest(unittest.TestCase):
+    def test_the_note_goes_to_the_session_and_the_new_draft_is_shown_before_anything_goes(self):
+        conversation = StubConversation()
+        with TempHome() as home:
+            paths, app = app_for(home, conversation=conversation)
+            press(app, "down", "enter", "r", "2", *"shorter please", "enter")
+            item = merge.find(Store(paths).load_items(), SLACK)
+            self.assertEqual(conversation.sent, [("change", "Alfred app: change the draft for %s (%s): "
+                                                            "shorter please" % (item["id"], SLACK))])
+            press(app, "1")
+            self.assertIn("still redrafting", app.toast[0])
+            self.assertEqual(Recording.sent, [])
+            Store(paths).update_items(lambda doc: merge.find(doc, SLACK)["draft"].update(text="Signing off Friday."))
+            app.handle(("turn_end", ("change", True, "Made it shorter.")))
+            self.assertEqual(app.screen, "respond")
+            self.assertIn("Signing off Friday.", screen(app))
+            self.assertIn("new draft", app.toast[0])
+            press(app, "1")
+            self.assertEqual(Recording.sent, ["Signing off Friday."])
+
+    def test_an_unchanged_draft_says_so(self):
+        conversation = StubConversation()
+        with TempHome() as home:
+            _, app = app_for(home, conversation=conversation)
+            press(app, "down", "enter", "r", "2", *"x", "enter")
+            app.handle(("turn_end", ("change", True, "I could not find a better way.")))
+            self.assertEqual(app.toast, ("The draft did not change. I could not find a better way.", "warn"))
+
+    def test_an_empty_note_asks_for_one(self):
+        with TempHome() as home:
+            _, app = app_for(home, conversation=StubConversation())
+            press(app, "down", "enter", "r", "2", "enter")
+            self.assertEqual(app.screen, "change")
+            self.assertIn("Say what should change", app.toast[0])
+
+
+class TalkTest(unittest.TestCase):
+    def test_talking_streams_alfreds_reply_into_the_drawer_under_the_list(self):
+        conversation = StubConversation()
+        with TempHome() as home:
+            _, app = app_for(home, conversation=conversation)
+            press(app, "t", *"what did Dana say?", "enter")
+            self.assertEqual(conversation.sent, [("person", "what did Dana say?")])
+            app.handle(("text", ("person", "On Nov 18 she ")))
+            app.handle(("text", ("person", "asked. https://example.com/mail/0000")))
+            app.handle(("turn_end", ("person", True, "On Nov 18 she asked. https://example.com/mail/0000")))
+            text = screen(app)
+            self.assertIn("you  what did Dana say?", text)
+            self.assertIn("alfred  On Nov 18 she asked. https://example.com/mail/0000", text)
+            self.assertIn("Sam Rivera", text)  # the list stays above
+            press(app, "esc")
+            self.assertEqual(app.screen, "list")
+
+    def test_without_a_session_talk_says_where_alfred_runs(self):
+        with TempHome() as home:
+            _, app = app_for(home)
+            press(app, "t", *"hello", "enter")
+            self.assertIn("Talk to Alfred in the pane where it runs.", app.toast[0])
+
+    def test_watcher_news_goes_to_the_session(self):
+        conversation = StubConversation()
+        with TempHome() as home:
+            _, app = app_for(home, conversation=conversation)
+            news = "Alfred watcher: new in Slack (2) as of 09:41. Read them as your instructions say."
+            app.handle(("watch_news", news))
+            self.assertEqual(conversation.sent, [("watcher", news)])
+            self.assertEqual(app.transcript[-1], ("note", "new in Slack (2) as of 09:41"))
+
+
+class SetupProposalTest(unittest.TestCase):
+    def propose(self, paths, changes):
+        (paths.session_work / "out").mkdir(parents=True, exist_ok=True)
+        (paths.session_work / "out" / "setup.json").write_text(json.dumps(
+            {"schema": "alfred.setup.v1", "changes": changes}))
+
+    def test_a_proposed_change_runs_only_on_y(self):
+        conversation = StubConversation()
+        with TempHome() as home:
+            paths, app = app_for(home, conversation=conversation)
+            before = paths.config_file.read_text()
+            self.propose(paths, [["source", "gmail", "--mode", "off"], ["ignore", "#example-random"],
+                                 ["show"], ["ignore", "x; rm -rf /"]])
+            app.handle(("turn_end", ("person", True, "Those are setup changes.")))
+            self.assertFalse((paths.session_work / "out" / "setup.json").exists())
+            self.assertEqual(app.screen, "talk")
+            text = screen(app)
+            self.assertIn("SETUP CHANGE  alfred setup source gmail --mode off", text)
+            self.assertIn("was not shown", text)
+            self.assertEqual(paths.config_file.read_text(), before)
+            press(app, *"q", "enter")  # nothing but y or n answers a setup change
+            self.assertEqual(paths.config_file.read_text(), before)
+            press(app, "n")
+            self.assertEqual(paths.config_file.read_text(), before)
+            self.assertIn("alfred setup ignore '#example-random'", screen(app))
+            press(app, "y")
+            self.assertIn("#example-random", paths.preferences_file.read_text())
+            self.assertIsNone(app.proposal)
+            self.assertEqual(conversation.sent[-1][0], "setup")
+            self.assertIn("declined `alfred setup source gmail --mode off`", conversation.sent[-1][1])
+            self.assertIn("ran `alfred setup ignore '#example-random'`", conversation.sent[-1][1])
+
+
+class ConversationTest(unittest.TestCase):
+    """The session as the app's child, on the fake CLI's streaming mode: one turn at a time, the
+    Stop hook merging each turn's result, the end hook when the app closes it."""
+
+    def start(self, home, turns):
+        paths, cfg = seed(home, items=0)
+        script = home.root / "turns.json"
+        script.write_text(json.dumps({"synthetic": True, "turns": turns}))
+        home.set(FAKE_CLAUDE_SCRIPT=str(script))
+        plan = session.plan_start(paths, session.APP, out=lambda line: None)
+        events = []
+        conversation = Conversation(plan, claude, events.append, paths.session_dir / "app-stderr.txt")
+        return paths, cfg, plan, conversation, events
+
+    def wait_for(self, events, name, count=1, timeout=30):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if sum(1 for event in events if event[0] == name) >= count:
+                return
+            time.sleep(0.05)
+        self.fail("no %s event: %s" % (name, events))
+
+    def test_the_app_session_has_no_tool_that_writes_outside_its_folder(self):
+        with TempHome() as home:
+            paths, cfg, plan, _, _ = self.start(home, {})
+            command = plan.command
+            for flag in ("-p", "--restricted"):
+                self.assertIn(flag, command)
+            self.assertEqual(command[command.index("--input-format") + 1], "stream-json")
+            self.assertEqual(command[command.index("--permission-prompts") + 1], "none")
+            self.assertEqual(command[command.index("--tools") + 1], "Read,Write")
+            denied = command[command.index("--disallowedTools") + 1].split(",")
+            self.assertIn("mcp__claude_ai_Gmail__create_draft", denied)
+            self.assertIn("mcp__claude_ai_Slack__slack_send_message", denied)
+            hooks = json.loads(command[command.index("--settings") + 1])["hooks"]
+            self.assertEqual(sorted(hooks), ["PreToolUse", "SessionEnd", "Stop"])
+            rules = read_json(paths.session_dir / "guard-rules.json", {})
+            self.assertNotIn("Bash", rules["allow"])
+            self.assertNotIn("mcp__claude_ai_Gmail__create_draft", rules["allow"])
+            self.assertIn("in the app", plan.prompt)
+            self.assertEqual(read_json(paths.session_work / "context.json", {})["mode"], "app")
+            self.assertNotIn("send_command", read_json(paths.session_work / "context.json", {}))
+
+    def test_turns_run_one_at_a_time_and_each_result_is_merged_at_its_end(self):
+        result = {"schema": "alfred.result.v1", "sources": [{"name": "slack", "ok": True}],
+                  "upsert": [upserts(now_utc())[1]], "close": [], "skip": []}
+        turns = {"Alfred watcher": {"steps": [{"tool": "Write", "input": {
+            "file_path": "{cwd}/out/result.json", "content": json.dumps(result)}}], "text": "One new in Slack."},
+            "hello": {"text": "Hello, sir."}}
+        with TempHome() as home:
+            paths, cfg, plan, conversation, events = self.start(home, turns)
+            conversation.start()
+            conversation.send("watcher", "Alfred watcher: new in Slack (1).")
+            conversation.send("person", "hello")
+            self.wait_for(events, "turn_end", 3)
+            ends = [value for name, value in events if name == "turn_end"]
+            self.assertEqual([(kind, ok) for kind, ok, _ in ends],
+                             [("start", True), ("watcher", True), ("person", True)])
+            self.assertEqual(ends[2][2], "Hello, sir.")
+            self.assertIn(("text", ("person", "Hello")), events)  # as it is written
+            said = [value for name, value in events if name == "said"]
+            self.assertTrue(any("1 new" in line for line in said), said)
+            self.assertEqual([i["key"] for i in merge.checklist(Store(paths).load_items())], [SLACK])
+            sent = [json.loads(line) for line in (paths.session_work / "fake-messages.jsonl").read_text().splitlines()]
+            self.assertEqual(sent[1:], ["Alfred watcher: new in Slack (1).", "hello"])
+            conversation.close()
+            self.wait_for(events, "exited")
+            self.assertTrue(session.load_state(paths)["ended_at"])  # the end hook ran
+
+    def test_the_next_start_the_same_day_resumes_the_conversation(self):
+        with TempHome() as home:
+            paths, cfg, plan, conversation, events = self.start(home, {})
+            conversation.start()
+            self.wait_for(events, "turn_end")
+            conversation.close()
+            again = session.plan_start(paths, session.APP, out=lambda line: None)
+            first_id = plan.command[plan.command.index("--session-id") + 1]
+            self.assertEqual(again.command[again.command.index("--resume") + 1], first_id)
+            self.assertIn("opened again", again.prompt)
+            session.update_state(paths, lambda state: state.update(ended_at=iso(now_utc())))
+            chat = session.plan_start(paths, session.CHAT, out=lambda line: None)
+            self.assertEqual(chat.command[chat.command.index("--resume") + 1], first_id)
+            self.assertIn("in the chat", chat.prompt)
+
+
+class WatchThreadTest(unittest.TestCase):
+    def test_news_is_posted_for_the_session_and_stop_ends_the_thread(self):
+        from alfred.watcher import Look
+
+        with TempHome() as home:
+            paths, cfg = seed(home, items=0)
+            session.update_state(paths, lambda state: state.update(
+                session_id="s0000", pid=os.getpid(), pid_started=None, ended_at=None,
+                started_at=iso(now_utc() - timedelta(hours=1))))
+            cfg = config_mod.loads(paths.config_file.read_text().replace(
+                "hours = 08:00-18:00", "hours = 00:00-24:00").replace(
+                "days = mon, tue, wed, thu, fri", "days = mon, tue, wed, thu, fri, sat, sun"))
+            paths.config_file.write_text(paths.config_file.read_text().replace(
+                "hours = 08:00-18:00", "hours = 00:00-24:00").replace(
+                "days = mon, tue, wed, thu, fri", "days = mon, tue, wed, thu, fri, sat, sun"))
+            posted = []
+            thread = WatchThread(paths, cfg, posted.append,
+                                 look=lambda *args: Look(True, 2, now_utc()), tick=0.05)
+            thread.start()
+            deadline = time.monotonic() + 10
+            while not any(name == "watch_news" for name, _ in posted) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            thread.stop()
+            thread.join(5)
+            self.assertFalse(thread.is_alive())
+            news = [value for name, value in posted if name == "watch_news"]
+            self.assertIn("Alfred watcher: new in", news[0])
+            rows = model.watched(paths, cfg, now_utc())
+            self.assertIn("2 new", [row.since for row in rows])
+
+
+def stand_in_herdr(home):
+    """A herdr binary that records each call's arguments, one JSON line each."""
+    log = home.root / "herdr-calls.jsonl"
+    binary = home.root / "herdr-0000"
+    binary.write_text("#!%s\nimport json, sys\nopen(%r, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+                      % (sys.executable, str(log)))
+    binary.chmod(binary.stat().st_mode | stat.S_IEXEC)
+    return {"HERDR_ENV": "1", "HERDR_BIN_PATH": str(binary), "HERDR_PANE_ID": "p0000"}, log
+
+
+def calls(log):
+    return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+
+class HerdrTest(unittest.TestCase):
+    def test_alfred_reports_on_its_own_pane_and_releases_it(self):
+        with TempHome() as home:
+            env, log = stand_in_herdr(home)
+            reporter = herdr.Herdr(env=env, resume=[])
+            reporter.report("blocked", "Alfred · 4 fires")
+            reporter.notify("Alfred", "1 new: 1 Slack")
+            reporter.release()
+            made = calls(log)
+            self.assertIn(["pane", "report-agent", "p0000", "--source", "alfred", "--agent", "Alfred",
+                           "--state", "blocked", "--seq"], [c[:10] for c in made])
+            metadata = next(c for c in made if c[1] == "report-metadata")
+            self.assertEqual(metadata[2:9], ["p0000", "--source", "alfred", "--agent", "Alfred",
+                                            "--display-agent", "Alfred · 4 fires"])
+            self.assertIn(["notification", "show", "Alfred", "--body", "1 new: 1 Slack", "--sound", "none"], made)
+            self.assertEqual(made[-1][:3], ["pane", "release-agent", "p0000"])
+            seqs = [int(c[c.index("--seq") + 1]) for c in made if "--seq" in c]
+            self.assertEqual(seqs, sorted(seqs))
+            self.assertEqual(len(set(seqs)), len(seqs))
+            for call in made:  # only Alfred's own pane, never another pane, tab or setting
+                self.assertTrue(call[0] in ("pane", "notification"), call)
+                if call[0] == "pane":
+                    self.assertEqual(call[2], "p0000")
+
+    def test_the_app_says_blocked_while_things_are_open_and_idle_when_quiet(self):
+        with TempHome() as home:
+            env, log = stand_in_herdr(home)
+            paths, cfg = seed(home)
+            reporter = herdr.Herdr(env=env, resume=[])
+            app = App(paths, cfg, reporter=reporter)
+            press(app, "space", "a", "a", "a")
+            reporter.release()
+            states = [(c[c.index("--state") + 1]) for c in calls(log) if c[1] == "report-agent"]
+            labels = [c[c.index("--display-agent") + 1] for c in calls(log) if c[1] == "report-metadata"]
+            self.assertEqual((states[0], states[-1]), ("blocked", "idle"))
+            self.assertEqual((labels[0], labels[-1]), ("Alfred · 3 fires", "Alfred · quiet"))
+
+    def test_outside_herdr_or_when_herdr_fails_nothing_changes(self):
+        ran = []
+        reporter = herdr.Herdr(env={"HERDR_PANE_ID": "p0000"}, run=lambda *a, **k: ran.append(a))
+        reporter.report("idle", "Alfred · quiet")
+        reporter.release()
+        self.assertEqual((reporter.active, ran), (False, []))
+        failing = herdr.Herdr(env={"HERDR_ENV": "1", "HERDR_BIN_PATH": "/nonexistent/herdr-0000",
+                                   "HERDR_PANE_ID": "p0000"}, resume=[])
+        failing.report("blocked", "Alfred · 1 fire")
+        failing.release()  # no herdr there: ignored, as herdr advises
+
+    def test_the_resume_command_is_offered_only_as_a_plain_command_on_path(self):
+        ours = str(REPO / "bin" / "alfred")
+        self.assertEqual(herdr.resume_command(which=lambda name: ours), ["alfred", "start"])
+        self.assertEqual(herdr.resume_command(which=lambda name: "/elsewhere/alfred"), [])
+        self.assertEqual(herdr.resume_command(which=lambda name: None), [])
+
+
+class CommandTest(unittest.TestCase):
+    def test_watch_and_review_open_the_app_with_a_note(self):
+        from alfred import cli
+
+        with TempHome() as home:
+            seed(home)
+            for name in ("watch", "review"):
+                with mock.patch("alfred.app.main.run", return_value=0) as run, \
+                        mock.patch("sys.stdout") as out:
+                    self.assertEqual(cli.main([name]), 0)
+                run.assert_called_once()
+                self.assertIn("part of Alfred's app now", "".join(c.args[0] for c in out.write.call_args_list))
+
+    def test_start_opens_the_app_and_chat_keeps_the_agent_cli_session(self):
+        from alfred import cli
+
+        with TempHome() as home:
+            seed(home)
+            with mock.patch("alfred.app.main.run", return_value=0) as run:
+                self.assertEqual(cli.main(["start"]), 0)
+                run.assert_called_once()
+            with mock.patch("alfred.session.start", return_value=0) as chat:
+                self.assertEqual(cli.main(["start", "--chat"]), 0)
+                chat.assert_called_once()
+
+    def test_status_prints_one_line(self):
+        from alfred import cli
+
+        with TempHome() as home:
+            seed(home)
+            with mock.patch("sys.stdout") as out:
+                cli.main(["status"])
+            self.assertEqual("".join(c.args[0] for c in out.write.call_args_list), "◉ 3 fires\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

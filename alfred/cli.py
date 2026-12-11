@@ -105,19 +105,34 @@ def cmd_check(args, paths):
     return 0
 
 
-def cmd_watch(args, paths):
-    from alfred.term import Terminal
-    from alfred.watch import run_watch
-
-    if _need_init(paths):
-        return 1
-    return run_watch(paths, _load(paths), Terminal())
-
-
 def cmd_start(args, paths):
-    from alfred.session import start
+    if args.chat:
+        from alfred.session import start
 
-    return start(paths)
+        return start(paths)
+    from alfred.app.main import run
+
+    return run(paths, popup=args.popup)
+
+
+def _folded(name):
+    """`alfred watch` and `alfred review`: the app does both now."""
+    def run(args, paths):
+        from alfred.app.main import run as run_app
+
+        print("`alfred %s` is part of Alfred's app now; opening it (next time: alfred start)." % name)
+        return run_app(paths)
+    return run
+
+
+def cmd_status(args, paths):
+    """One line for a status bar, such as herdr's tab bar: how many things are open."""
+    from alfred import merge
+    from alfred.state import Store
+
+    count = len(merge.checklist(Store(paths).load_items()))
+    print("◉ %d fire%s" % (count, "" if count == 1 else "s") if count else "◉ quiet")
+    return 0
 
 
 def cmd_setup(args, paths):
@@ -147,21 +162,6 @@ def cmd_hook(args, paths):
     elif message:
         print(json.dumps({"systemMessage": message}))
     return code
-
-
-def cmd_review(args, paths):
-    from alfred.review import run_review
-    from alfred.term import Terminal
-
-    if _need_init(paths):
-        return 1
-    term = Terminal()
-    if not term.is_tty():
-        print("review needs a terminal: every choice is a keypress.", file=sys.stderr)
-        return 1
-    with term.keys():
-        run_review(paths, _load(paths), term)
-    return 0
 
 
 def cmd_send(args, paths):
@@ -267,15 +267,21 @@ def build_parser():
     p = add("check", cmd_check, "run one check now")
     p.add_argument("--dry-run", action="store_true",
                    help="show what the check would list; save nothing and write no drafts")
-    add("start", cmd_start, "start Alfred as a session you talk to; it reads, decides and drafts")
+    p = add("start", cmd_start, "open Alfred: your checklist, each item and its draft, and Alfred to talk to")
+    how = p.add_mutually_exclusive_group()
+    how.add_argument("--chat", action="store_true",
+                     help="run Alfred in your agent CLI's own screen instead of Alfred's app")
+    how.add_argument("--popup", action="store_true",
+                     help="the list and its actions only, for a popup over another pane")
     from alfred.setup import add_parser as add_setup
 
     add_setup(sub, cmd_setup)
     p = add("hook", cmd_hook, "used by the session's agent CLI, not by hand")
     p.add_argument("event", choices=["stop", "record", "end", "wake"])
-    add("watch", cmd_watch, "the pane: the list, with a key for each action")
-    add("review", cmd_review, "choose what happens to each Slack reply: send it for you, or send it yourself")
-    p = add("send", cmd_send, "send one chat reply exactly as stored, after your yes in the session")
+    add("watch", _folded("watch"), "opens Alfred's app (alfred start)")
+    add("review", _folded("review"), "opens Alfred's app (alfred start)")
+    add("status", cmd_status, "print how many things are open, in one line for a status bar")
+    p = add("send", cmd_send, "send one chat reply exactly as stored, after your yes in the chat (--chat)")
     p.add_argument("item", help="item id from the list")
     p.add_argument("--text", required=True, help="the reply, which must equal the stored draft")
     p = add("list", cmd_list, "print the list")

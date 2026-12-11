@@ -1,4 +1,5 @@
-"""Text for the pane. Everything from a message is cleaned first (see alfred/text.py)."""
+"""The list as text, for `alfred list` and `alfred check --dry-run`. Everything from a message is
+cleaned first (see alfred/text.py)."""
 
 from __future__ import annotations
 
@@ -6,7 +7,7 @@ import textwrap
 
 from alfred import merge, sources
 from alfred.state import parse_iso
-from alfred.text import clean, clean_block
+from alfred.text import clean
 
 
 def source_label(name) -> str:
@@ -50,17 +51,13 @@ def local_hhmm(stamp) -> str:
     return moment.astimezone().strftime("%H:%M") if moment else "--:--"
 
 
-def header(doc, status, watching, checking) -> str:
+def header(doc, status) -> str:
     count = len(merge.checklist(doc))
     parts = ["Alfred", "%d %s you" % (count, "needs" if count == 1 else "need")]
     last = status.get("last_result") or {}
-    if checking:
-        parts.append("checking since %s" % checking)
-    elif last:
+    if last:
         state = "ok" if last.get("ok") else "failed"
         parts.append("last check %s %s" % (local_hhmm(last.get("at")), state))
-    if watching is not None:
-        parts.append("watching" if watching else "not watching: alfred start")
     return "  |  ".join(parts)
 
 
@@ -120,11 +117,8 @@ def mail_draft(item) -> str:
                                      if draft.get("outdated") else "")
 
 
-KEYS = "r:review o:open d:done x:dismiss f:redraft c:check p:prefs q:quit"
-
-
-def render_list(doc, status, now, width=100, watching=None, checking=None, message="") -> str:
-    lines = [header(doc, status, watching, checking), ""]
+def render_list(doc, status, now, width=100) -> str:
+    lines = [header(doc, status), ""]
     items = merge.checklist(doc)
     if not items:
         lines.append("Nothing needs you right now.")
@@ -133,56 +127,6 @@ def render_list(doc, status, now, width=100, watching=None, checking=None, messa
     error = status.get("last_error")
     if error and not (status.get("last_result") or {}).get("ok", True):
         lines += ["", "Last check failed: %s" % clean(error, width - 20)]
-    if message:
-        lines += [""] + textwrap.wrap(clean(message), width)
-    lines += ["", KEYS]
-    return "\n".join(lines)
-
-
-def destination(item) -> str:
-    draft = item.get("draft") or {}
-    refs = item.get("refs") or {}
-    if merge.sends(draft):
-        channel = clean(refs.get("channel_id"), 40)
-        if not channel:
-            return "for %s, with no conversation to reply in" % source_label(draft["to"])
-        if refs.get("thread_ts"):
-            return "replying in %s, thread %s" % (channel, clean(refs["thread_ts"], 40))
-        return "replying in %s, not in a thread" % channel
-    if merge.in_mailbox(draft):
-        where = source_label(draft["to"])
-        return "saved in %s" % where if draft.get("gmail_draft_id") else "for %s" % where
-    return "not sent anywhere"
-
-
-def render_detail(item, width=100) -> str:
-    draft = item.get("draft") or {}
-    label = source_label(item.get("source"))
-    lines = [
-        "%s  %s  %s" % (item["id"], label, clean(item.get("title"), width - 20)),
-        "From:  %s" % clean(item.get("from"), width - 7),
-        "Where: %s" % clean(item.get("where"), width - 7),
-        "Why:   %s" % clean(item.get("why"), width - 7),
-        "",
-    ]
-    excerpt = clean(item.get("excerpt"))
-    if excerpt:
-        lines += textwrap.wrap('"%s"' % excerpt, width) + [""]
-    if merge.maybe_sent(item):
-        lines += ["This reply may have been sent, check first.", ""]
-    found = research_lines(item)
-    if found:
-        lines += ["What Alfred found:"]
-        for part in found:
-            lines += textwrap.wrap(clean(part), width - 2, initial_indent="  ", subsequent_indent="    ")
-        lines.append("")
-    if draft.get("text"):
-        lines.append("Draft, %s%s:" % (destination(item),
-                                       ", needs your input" if draft.get("needs_input") else ""))
-        for paragraph in clean_block(draft["text"]).splitlines() or [""]:
-            lines += ["  " + line for line in (textwrap.wrap(paragraph, width - 2) or [""])]
-    else:
-        lines.append("No draft.")
     return "\n".join(lines)
 
 

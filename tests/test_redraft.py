@@ -6,11 +6,11 @@ import unittest
 from unittest import mock
 
 import helpers  # noqa: F401
-from helpers import FIXTURES, TempHome, alfred_signals
+from helpers import FIXTURES, TempHome, alfred_signals, press
 
 from alfred import cli
 from alfred import config as config_mod
-from alfred import merge, sources, watch
+from alfred import merge, sources
 from alfred.harness import claude
 from alfred.redraft import redraft
 from alfred.state import DirLock, Store, iso, now_utc, write_json
@@ -389,22 +389,79 @@ class SlackRedraftTest(unittest.TestCase):
             self.assertEqual((research["facts"][0]["text"], research["warnings"]), (FACT["text"], []))
 
 
-class PaneAndShellTest(unittest.TestCase):
-    def test_f_in_the_pane_offers_a_new_draft_when_the_old_one_cannot_be_read(self):
-        from test_review_and_watch import ScriptedTerminal
+SHOWN_ARGS = {"replyToMessageId": "m0000001", "to": ["pat@example.com"], "subject": "Re: Sync next week",
+              "body": OLD}
+
+
+class CreateShownTest(unittest.TestCase):
+    """Mail option 1 in the app: one write session creates exactly the draft on screen."""
+
+    def unwritten(self, home):
+        paths, cfg, store = seed(home, gmail_draft_id="", url="")
+        return paths, cfg, store, store.load_items()["items"][0]
+
+    def test_it_creates_exactly_what_was_shown_and_closes_the_item(self):
+        from alfred.redraft import create
+
+        with TempHome() as home:
+            paths, cfg, store, shown = self.unwritten(home)
+            script(home, {"steps": []}, write_session(CREATE, SHOWN_ARGS))
+            result = create(paths, cfg, shown)
+            self.assertEqual(result.outcome, "new", result.message)
+            self.assertIn("Saved in Gmail", result.message)
+            item = merge.find(store.load_items(), MAIL)
+            self.assertEqual((item["status"], item["draft"]["gmail_draft_id"]), ("done", "r0000002"))
+            self.assertEqual(len(runs(paths, "redraft-write")), 1)
+            self.assertEqual(runs(paths, "redraft"), [])  # no reading session: nothing to decide
+
+    def test_the_guard_blocks_any_other_write(self):
+        from alfred.redraft import create
+
+        with TempHome() as home:
+            paths, cfg, store, shown = self.unwritten(home)
+            for changed in (dict(SHOWN_ARGS, to=["someone@example.com"]), dict(SHOWN_ARGS, body="Other."),
+                            dict(SHOWN_ARGS, cc=["pat@example.com"])):
+                script(home, {"steps": []}, write_session(CREATE, changed))
+                self.assertEqual(create(paths, cfg, shown).outcome, "unchanged")
+                self.assertEqual(merge.find(store.load_items(), MAIL)["draft"]["gmail_draft_id"], "")
+
+    def test_nothing_is_written_when_the_draft_changed_since_it_was_shown(self):
+        from alfred.redraft import create
+
+        with TempHome() as home:
+            paths, cfg, store, shown = self.unwritten(home)
+            store.update_items(lambda doc: doc["items"][0]["draft"].update(recipients=["other@example.com"]))
+            script(home, {"steps": []}, write_session(CREATE, SHOWN_ARGS))
+            self.assertEqual(create(paths, cfg, shown).outcome, "changed")
+            self.assertEqual(runs(paths, "redraft-write"), [])
+
+    def test_a_draft_with_a_question_or_no_recipient_is_not_created(self):
+        from alfred.redraft import create
+
+        with TempHome() as home:
+            paths, cfg, store, _ = self.unwritten(home)
+            store.update_items(lambda doc: doc["items"][0]["draft"].update(text="Thursday [which time?]"))
+            self.assertIn("question", create(paths, cfg, store.load_items()["items"][0]).message)
+            store.update_items(lambda doc: doc["items"][0]["draft"].update(text=OLD, recipients=[]))
+            self.assertIn("whom the reply goes to", create(paths, cfg, store.load_items()["items"][0]).message)
+            self.assertEqual(runs(paths, "redraft-write"), [])
+
+
+class AppAndShellTest(unittest.TestCase):
+    def test_changing_a_draft_in_the_mailbox_offers_a_new_one_when_it_cannot_be_read(self):
+        from alfred.app.app import App
 
         for key, outcome in (("y", "r0000002"), ("n", "r0000001")):
             with TempHome() as home:
                 paths, cfg, store = seed(home)
-                first = read_session(steps=[READ_STEP])
-                script(home, first, write_session(CREATE, CREATE_ARGS))
-                item_id = store.load_items()["items"][0]["id"]
-                term = ScriptedTerminal(keys=[key], answers=[item_id, NOTE])
-                w = watch.Watch(paths, cfg, term, notifier=lambda t, b: None)
-                w.act("f")
+                script(home, read_session(steps=[READ_STEP]), write_session(CREATE, CREATE_ARGS))
+                app = App(paths, cfg)
+                press(app, "enter", "r", "2", *NOTE, "enter")
+                self.assertIn("could not read the draft", app.toast[0])
+                self.assertIsNotNone(app.confirm)
+                self.assertNotIn("synthetic note", app.render(115, 30).text())
+                press(app, key)
                 self.assertEqual(merge.find(store.load_items(), MAIL)["draft"]["gmail_draft_id"], outcome)
-                self.assertTrue(any("could not read the draft" in line for line in term.output))
-                self.assertNotIn("synthetic note", w.message + w.screen())
 
     def test_alfred_redraft_from_a_shell(self):
         with TempHome() as home:

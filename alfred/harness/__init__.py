@@ -11,13 +11,20 @@ An adapter module provides:
   session_settings(rules_path, hooks) -> str
                              the guard and Alfred's session hooks, in the CLI's settings format
   session_command(prompt, allow, deny, settings, system_prompt, session_id, resume, model)
-                             the interactive session the person starts with `alfred start`
+                             the interactive chat session (`alfred start --chat`)
+  app_command(allow, deny, settings, system_prompt, session_id, resume, model, tools)
+                             the session behind the app, reading messages on stdin
+  user_message(text) -> str  one message to that session, as a line of its input
+  app_events(line) -> list   what one line of that session's output means to the app:
+                             ("text", str) as it is written, ("said", str) from an Alfred hook,
+                             ("tool", name) as a call starts, ("turn_end", (ok, text))
   match_tool(name, bare, hint) -> bool      does a harness tool name stand for this bare tool
   is_connection_tool(name) -> bool          is it an MCP (connection) tool
   READ_TOOL, WRITE_TOOL                     the harness's built-in file tools
   FAST_MODEL                                the model for the watcher's quick looks
-  SHELL_TOOL                                the tool that runs a command, which the session may
-                                            use only for `alfred setup`, after the person's yes
+  SHELL_TOOL                                the tool that runs a command: in the chat, only
+                                            `alfred setup` and `alfred send`, after the person's
+                                            yes; anywhere, the lookup commands they named
 A new adapter is also added to HARNESSES and get() below.
 """
 

@@ -1,20 +1,28 @@
-"""`alfred start`: Alfred as a session the person starts and talks to.
+"""Alfred as a session: the person's agent CLI, in a private folder (work/ in the session
+directory of the state folder), in one of two modes.
 
-The session is the person's agent CLI, interactive, in a private folder (work/ in the session
-directory of the state folder). It reads new activity through the read tools of the watched
-sources, looks up what an item names through the lookup tools of the sources in lookup mode,
-decides what needs the person, writes mail drafts the way a check does, and keeps Slack
-replies in the list. It has no tool that sends, and the guard blocks anything not listed
-for it: it reads only its own folder and writes only work/out/.
+- The app (`alfred start`): the session runs as a child of Alfred's terminal app, in the agent
+  CLI's streaming mode. The app writes the person's words and the watcher's news to it and shows
+  its replies; the checklist on screen is Alfred's own list. The session reads, researches and
+  drafts, and has no tool that writes anywhere but its out/ folder: sending a chat reply,
+  creating a mail draft and changing the setup happen in the app's own code, on a keypress.
+- The chat (`alfred start --chat`): the agent CLI's interactive screen. The session may create
+  a mail draft, run `alfred setup` and `alfred send`, each only after the person's yes in the
+  CLI's prompt, and a background hook runs the watcher.
+
+In both, the session reads new activity through the read tools of the watched sources, looks up
+what an item names through the lookup tools of the sources in lookup mode, and decides what
+needs the person. The guard blocks anything not listed for it: it reads only its own folder and
+writes only work/out/.
 
 The model never writes Alfred's files. It writes a result to out/result.json, and at the end of
 each turn Alfred's Stop hook validates it and merges it into the list exactly as a check's
-result is merged. A hook that runs after each mail-draft call records the call and its answer,
-so the list shows only a draft the session's own create call made, as for a check. Sending stays
-the separate guarded session that starts only from a keypress in `alfred review`.
+result is merged. In the chat, a hook that runs after each mail-draft call records the call and
+its answer, so the list shows only a draft the session's own create call made, as for a check.
 
-A session started again on the same day resumes that day's conversation, so a follow-up has the
-earlier thread in mind.
+A session started again on the same day resumes that day's conversation, in either mode, so a
+follow-up has the earlier thread in mind. Every opening message names the mode, and so does
+context.json, because a resumed conversation keeps the instructions it started with.
 """
 
 from __future__ import annotations
@@ -34,10 +42,11 @@ from alfred.paths import REPO_DIR
 from alfred.state import (Busy, DirLock, Store, append_jsonl, iso, now_utc, parse_iso, process_started,
                           read_json, same_process, write_json)
 
-START_PROMPT = ("Alfred: the session started at %s. Do what \"When the session starts\" in your "
-                "instructions says.")
-RESUME_PROMPT = ("Alfred: the session was opened again at %s. Do what \"When the session starts\" "
-                 "in your instructions says.")
+APP, CHAT = "app", "chat"
+START_PROMPT = ("Alfred: the session started at %s, in the %s. Do what \"When the session starts\" "
+                "in your instructions says.")
+RESUME_PROMPT = ("Alfred: the session was opened again at %s, in the %s. Do what \"When the session "
+                 "starts\" in your instructions says.")
 LOCK_WAIT_SECONDS = 300
 STOP_TIMEOUT_SECONDS = LOCK_WAIT_SECONDS + 120
 END_LOCK_WAIT_SECONDS = 30
@@ -47,6 +56,16 @@ HELD_WAITS = "A check is running; Alfred merges this turn's result as soon as th
 
 class Unready(Exception):
     """The session cannot start; the message says what to do."""
+
+
+class Plan:
+    """How to start the session: the command, the folder to start it in, and its opening message
+    (for the app, the first message it writes; for the chat, already in the command)."""
+
+    def __init__(self, command, cwd, prompt):
+        self.command = command
+        self.cwd = cwd
+        self.prompt = prompt
 
 
 def load_state(paths) -> dict:
@@ -63,8 +82,8 @@ def update_state(paths, change) -> dict:
 
 
 def is_open(paths) -> bool:
-    """Is a session open now? Its agent CLI runs under the pid `alfred start` handed it, as the
-    same process that started then."""
+    """Is a session open now? The app that runs it, or the chat's agent CLI, runs under the pid
+    recorded at its start, as the same process that started then."""
     state = load_state(paths)
     return (bool(state.get("pid")) and not state.get("ended_at")
             and same_process(state["pid"], state.get("pid_started")))
@@ -100,23 +119,35 @@ def resolve_cached(paths, cfg):
     return adapter, tools, resolved
 
 
-def guard_rules(adapter, paths, resolved, lookups) -> dict:
-    """The session reads its own folder, writes only out/, calls the read and draft tools of the
-    watched sources with each draft tool's own argument rules and the lookup tools of the
-    sources in lookup mode, and runs only `alfred setup` and `alfred send`, each run put to the
-    person in the permission prompt whatever the CLI's permission mode, and the lookup commands
-    of sources read through a command, without a prompt since they only read."""
+def mode(paths) -> str:
+    """The mode the open (or last) session runs in."""
+    return load_state(paths).get("mode") or CHAT
+
+
+def guard_rules(adapter, paths, resolved, lookups, app=False) -> dict:
+    """The session reads its own folder, writes only out/, calls the read tools of the watched
+    sources and the lookup tools of the sources in lookup mode, and runs the lookup commands of
+    sources read through a command, without a prompt since they only read. In the chat it may
+    also call the draft tools of the watched sources, with each one's own argument rules, and
+    run `alfred setup` and `alfred send`, each call put to the person in the permission prompt
+    whatever the CLI's permission mode. In the app it has none of those: the app's own code
+    makes those writes, on the person's keypress."""
     work = paths.session_work
     allow = {adapter.READ_TOOL: {"path_prefix": str(work)},
-             adapter.WRITE_TOOL: {"path_prefix": str(work / "out")},
-             adapter.SHELL_TOOL: {"commands": dict(check.lookup_commands(lookups),
-                                                   **{setup.command_prefix().strip(): "ask"}),
-                                  "text_commands": {send_command(): "ask"},
-                                  "allowed_keys": check.SHELL_KEYS}}
+             adapter.WRITE_TOOL: {"path_prefix": str(work / "out")}}
+    commands = check.lookup_commands(lookups)
+    if not app:
+        commands[setup.command_prefix().strip()] = "ask"
+    if commands:
+        allow[adapter.SHELL_TOOL] = {"commands": commands, "allowed_keys": check.SHELL_KEYS}
+        if not app:
+            allow[adapter.SHELL_TOOL]["text_commands"] = {send_command(): "ask"}
     for found in lookups.values():
         allow.update(found.lookup_rules())
     for found in resolved.values():
         allow.update(found.guard_rules("read"))
+        if app:
+            continue
         for tool, rule in found.guard_rules("draft").items():
             # a draft in the mailbox only once the person chose to respond, with their yes
             allow[tool] = dict(rule, decision="ask")
@@ -128,7 +159,7 @@ def write_guard_rules(paths, cfg, adapter, tools) -> dict:
     """The rules file the guard reads before each call, so a setup change applies at once."""
     resolved, _ = check.resolve_watched(cfg, tools, adapter)
     lookups, _ = check.resolve_lookups(cfg, tools, adapter)
-    rules = guard_rules(adapter, paths, resolved, lookups)
+    rules = guard_rules(adapter, paths, resolved, lookups, app=mode(paths) == APP)
     write_json(paths.session_dir / "guard-rules.json", rules)
     return rules
 
@@ -151,9 +182,11 @@ def refresh(paths, cfg, resolved, store, now) -> None:
     for directory in (work, work / "out"):
         directory.chmod(0o700)
     lookups, _ = check.resolve_lookups(cfg, _cached_tools(paths), harness_mod.get(cfg.harness))
-    check.prepare(paths, cfg, resolved, lookups, store, now, False, work, extra={
-        "orchestrator": bool(cfg.ask_command), "orchestrator_gets_text": cfg.ask_include_text,
-        "send_command": send_command()})
+    extra = {"mode": mode(paths), "orchestrator": bool(cfg.ask_command),
+             "orchestrator_gets_text": cfg.ask_include_text}
+    if extra["mode"] == CHAT:
+        extra["send_command"] = send_command()
+    check.prepare(paths, cfg, resolved, lookups, store, now, False, work, extra=extra)
     write_json(work / "setup.json", setup.status(paths, cfg))
     checklist = paths.checklist_file if paths.checklist_file.exists() else REPO_DIR / "templates" / "checklist.md"
     (work / "CHECKLIST.md").write_text(checklist.read_text(encoding="utf-8"), encoding="utf-8")
@@ -171,15 +204,15 @@ def reconfigure(paths) -> None:
 
 
 def start(paths, execute=None, out=print) -> int:
-    """Prepare the session folder and replace this process with the agent CLI's session. On
-    first use this makes the private config from the templates; the session then walks the
-    person through the setup."""
+    """`alfred start --chat`: prepare the session folder and replace this process with the agent
+    CLI's interactive session. On first use this makes the private config from the templates;
+    the session then walks the person through the setup."""
     try:
-        command, work = plan_start(paths, out)
+        plan = plan_start(paths, CHAT, out)
     except Unready as exc:
         out(str(exc))
         return 1
-    (execute or _execute)(command, work)
+    (execute or _execute)(plan.command, plan.cwd)
     return 0
 
 
@@ -188,19 +221,21 @@ def _execute(command, cwd):
     os.execvp(command[0], command)
 
 
-def plan_start(paths, out=print):
-    """Everything up to starting the agent CLI: (command, folder to start it in). The process
-    that starts the CLI keeps its pid, which is how the hooks know the session is still open.
+def plan_start(paths, chosen, out=print) -> Plan:
+    """Everything up to starting the session in the app or the chat. The process that calls this
+    keeps its pid as the session's (the app itself, or the chat's CLI that replaces it), which
+    is how the hooks and the watcher know the session is still open.
 
-    The session may call the read and draft tools of every connected source, so turning one on
-    in the setup works at once; the guard allows only those of the watched sources and the
-    lookup tools of the sources in lookup mode. It may run `alfred setup` only through the
-    permission prompt: the shell tool is never on its allowed list, and the guard asks the
-    person for each run, also in a permission mode that would not."""
+    The session may call the read tools of every connected source, so turning one on in the
+    setup works at once; the guard allows only those of the watched sources and the lookup
+    tools of the sources in lookup mode. In the chat it may also call their draft tools and run
+    `alfred setup`, only through the permission prompt: the shell tool is never on its allowed
+    list, and the guard asks the person for each run, also in a permission mode that would
+    not. In the app the draft tools are removed, and the guard allows only lookup commands."""
     initcmd.create_missing(paths)
     if is_open(paths):
-        raise Unready("Alfred is already running in another terminal. Talk to it there, or close it "
-                      "(/exit) and run alfred start again.")
+        raise Unready("Alfred is already running in another terminal. Use it there, or close it "
+                      "and run alfred start again.")
     cfg = config_mod.load(paths.config_file)
     store = Store(paths)
     adapter = harness_mod.get(cfg.harness)
@@ -224,37 +259,47 @@ def plan_start(paths, out=print):
             out(line)
     name_left_drafts(paths, store, reachable)  # a session that ended without its end hook
     now = now_utc()
-    state = _begin(paths, now)
+    state = _begin(paths, now, chosen)
     refresh(paths, cfg, resolved, store, now)
     rules = write_guard_rules(paths, cfg, adapter, tools)
-    from alfred.watcher import HOOK_TIMEOUT_SECONDS
+    app = chosen == APP
+    hooks = {"stop": (hook_command("stop"), STOP_TIMEOUT_SECONDS),
+             "end": (hook_command("end"), END_TIMEOUT_SECONDS)}
+    if not app:
+        from alfred.watcher import HOOK_TIMEOUT_SECONDS
 
-    settings = adapter.session_settings(paths.session_dir / "guard-rules.json", {
-        "stop": (hook_command("stop"), STOP_TIMEOUT_SECONDS),
-        "wake": (hook_command("wake"), HOOK_TIMEOUT_SECONDS),
-        "record": (hook_command("record"), recorded_tools(reachable)),
-        "end": (hook_command("end"), END_TIMEOUT_SECONDS),
-    })
+        hooks.update(wake=(hook_command("wake"), HOOK_TIMEOUT_SECONDS),
+                     record=(hook_command("record"), recorded_tools(reachable)))
+    settings = adapter.session_settings(paths.session_dir / "guard-rules.json", hooks)
     allow = {tool for tool, rule in rules["allow"].items() if tool != adapter.SHELL_TOOL
              and (rule or {}).get("decision") != "ask"}
-    drafts = set()  # neither allowed nor removed: each call asks the person
+    drafts = set()  # in the chat, neither allowed nor removed: each call asks the person
     for name, found in reachable.items():
         if name not in cfg.sources or not cfg.sources[name].command:  # else read through its command
             allow.update(found.tools("read"))
-            drafts.update(found.tools("draft"))
+            if not app:
+                drafts.update(found.tools("draft"))
     deny = sorted(t for t in tools if adapter.is_connection_tool(t) and t not in allow | drafts)
-    hhmm = now.astimezone().strftime("%H:%M")
-    command = adapter.session_command(
-        (RESUME_PROMPT if state["resumed"] else START_PROMPT) % hhmm,
-        allow=sorted(allow), deny=deny, settings=settings,
-        system_prompt=(REPO_DIR / "instructions" / "session.md").read_text(encoding="utf-8"),
-        session_id=state["session_id"], resume=state["resumed"], model=cfg.model)
-    store.event("session_start", resumed=state["resumed"], sources=sorted(resolved))
-    return command, paths.session_work
+    prompt = (RESUME_PROMPT if state["resumed"] else START_PROMPT) % (
+        now.astimezone().strftime("%H:%M"), chosen)
+    instructions = (REPO_DIR / "instructions" / "session.md").read_text(encoding="utf-8")
+    if app:
+        builtin = [adapter.READ_TOOL, adapter.WRITE_TOOL] + (
+            [adapter.SHELL_TOOL] if adapter.SHELL_TOOL in rules["allow"] else [])
+        command = adapter.app_command(sorted(allow), deny, settings, instructions,
+                                      state["session_id"], state["resumed"], cfg.model,
+                                      tools=",".join(builtin))
+    else:
+        command = adapter.session_command(prompt, allow=sorted(allow), deny=deny, settings=settings,
+                                          system_prompt=instructions, session_id=state["session_id"],
+                                          resume=state["resumed"], model=cfg.model)
+    store.event("session_start", resumed=state["resumed"], sources=sorted(resolved), mode=chosen)
+    return Plan(command, paths.session_work, prompt)
 
 
-def _begin(paths, now) -> dict:
-    """Today's session: the same conversation again if one ran today, else a new one."""
+def _begin(paths, now, chosen) -> dict:
+    """Today's session: the same conversation again if one ran today, in either mode, else a
+    new one."""
     today = now.astimezone().date().isoformat()
 
     def change(state):
@@ -265,7 +310,7 @@ def _begin(paths, now) -> dict:
             for stale in (paths.session_calls, paths.session_dir / "guard.log"):
                 if stale.exists():
                     stale.unlink()
-        state.update(resumed=resumed, pid=os.getpid(), pid_started=process_started(os.getpid()),
+        state.update(resumed=resumed, mode=chosen, pid=os.getpid(), pid_started=process_started(os.getpid()),
                      started_at=iso(now),
                      turn_started_at=iso(now), ended_at=None)
     return update_state(paths, change)
@@ -452,7 +497,7 @@ def _hold(paths, result) -> None:
 
 def _apply(paths, cfg, resolved, result, started, calls, notifier) -> str:
     """Merge a validated result, under the check lock, with the draft calls of its own turn."""
-    from alfred.watch import check_done
+    from alfred.notify import check_done
 
     store = Store(paths)
     writes = check.draft_writes(resolved, calls)

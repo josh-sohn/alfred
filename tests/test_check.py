@@ -394,21 +394,23 @@ class CheckTest(unittest.TestCase):
             pid = int(next(paths.runs_dir.glob("*-check/fake-pid")).read_text())
             self.assertTrue(process_gone(pid))
 
-    def test_a_double_hangup_while_the_pane_runs_a_check_stops_its_session(self):
-        from test_review_and_watch import ScriptedTerminal
-
-        from alfred import watch
+    def test_a_double_hangup_while_the_app_runs_a_check_stops_its_session(self):
+        from alfred.app.app import App
 
         with TempHome() as home, alfred_signals():
             paths, cfg = setup(home, {"synthetic": True, "steps": [], "sleep": 60})
             write_json(paths.tools_cache, {"harness": "claude", "at": iso(now_utc()),
                                            "tools": fixture("claude-tools.json")["tools"]})
             signal_when(lambda: any(paths.runs_dir.glob("*-check/fake-pid")), signal.SIGHUP, times=2)
-            self.assertEqual(watch.run_watch(paths, cfg, ScriptedTerminal(keys=["c"]),
-                                             notifier=lambda t, b: None), 0)
+            app = App(paths, cfg)
+            app.key("c")
+            with self.assertRaises(KeyboardInterrupt):  # the app's loop, until the pane closes
+                while True:
+                    app.pump(0.1)
+            app.shutdown()  # what closing the app does with an action under way
             pid = int(next(paths.runs_dir.glob("*-check/fake-pid")).read_text())
             self.assertTrue(process_gone(pid))
-            self.assertFalse(paths.watch_lock.exists())
+            self.assertFalse(app.worker.is_alive())
 
     def test_invalid_result_changes_nothing(self):
         with TempHome() as home:

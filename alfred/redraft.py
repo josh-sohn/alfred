@@ -1,7 +1,13 @@
-"""A fresh draft of one reply, only when the person asks for it (`f` in the pane, `alfred redraft`).
+"""Writing a mail draft on the person's request: a fresh draft of one reply (the app's "Change
+the message" for a draft already in the mailbox, `alfred redraft`), and creating the draft the
+app showed them (the app's "Create the draft for you").
 
-A check only ever creates mail drafts. This is the one path that may read or update one, and
-only as Alfred's own code decides, never the model:
+Creating the shown draft is one session that may make exactly one call, the create call, with
+exactly the recipients, subject and text on screen and the message the item answers; the guard
+blocks anything else, and nothing is written if the stored draft changed since it was shown.
+
+A check only ever creates mail drafts. A fresh draft is the one path that may read or update
+one, and only as Alfred's own code decides, never the model:
 
 1. A first session re-reads the conversation and, for mail, fetches the item's draft. It has no
    tool that writes. It returns the new text.
@@ -177,8 +183,8 @@ def _read_session(paths, cfg, adapter, all_tools, item, note, calls, rules, canc
     return result, outcome, ""
 
 
-def _write_session(paths, cfg, adapter, all_tools, tool, args, required):
-    """Run the second session; return (call or None, let_through, interrupt)."""
+def _write_session(paths, cfg, adapter, all_tools, tool, args, required, cancel=None):
+    """Run the session that makes the one write; return (call or None, let_through, interrupt)."""
     run_dir = new_run_dir(paths, "redraft-write")
     _private(run_dir / "WRITE.md", (REPO_DIR / "instructions" / "redraft-write.md").read_text(encoding="utf-8"))
     write_json(run_dir / "payload.json", {"tool": tool, "input": args})
@@ -189,7 +195,7 @@ def _write_session(paths, cfg, adapter, all_tools, tool, args, required):
     allow = _rules(adapter, run_dir, {tool: rule}, structured=False)
     interrupted = None
     try:
-        outcome = _session(adapter, cfg, run_dir, WRITE_PROMPT, allow, all_tools, None, None)
+        outcome = _session(adapter, cfg, run_dir, WRITE_PROMPT, allow, all_tools, None, cancel)
     except KeyboardInterrupt as exc:
         outcome = harness_mod.Outcome(ok=False, error="stopped")
         interrupted = exc
@@ -268,6 +274,8 @@ def _mail(paths, cfg, store, adapter, all_tools, item, found, note, new, cancel)
 
 
 def _settle_mail(store, item, found, mode, args, text, call, through, note):
+    """Record what the write did. note is the person's note for a fresh draft, or None when the
+    draft created is the one they were shown."""
     params = found.server["redraft_params"]
     old_id = (item.get("draft") or {}).get("gmail_draft_id") or ""
     if call is None:
@@ -301,8 +309,9 @@ def _settle_mail(store, item, found, mode, args, text, call, through, note):
             "gmail_draft_id": str(new_id)[:200], "recipients": list(args[spec["to"]]),
             "subject": args[spec["subject"]], "url": str(url or (target.get("draft") or {}).get("url") or "")[:1000],
             "edited": False}
-        target["research"] = merge.without_warnings(target.get("research"))
-        target["redraft"] = {"at": now_iso, "note": note}
+        if note is not None:
+            target["research"] = merge.without_warnings(target.get("research"))
+            target["redraft"] = {"at": now_iso, "note": note}
         target["updated_at"] = now_iso
     store.update_items(change)
     if mode == "beside" and old_id:
@@ -358,6 +367,79 @@ def _chat(paths, cfg, store, adapter, all_tools, item, found, note, cancel):
                                   "was written in %s." % sources_mod.title(item["source"]))
 
 
+def _resolved(paths, cfg, item):
+    """(found, all tools, problem): the item's source as the cached tool list resolves it."""
+    source = sources_mod.load_all(REPO_DIR).get(item["source"])
+    if source is None:
+        return None, [], "Alfred has no source %r" % item["source"]
+    all_tools = (read_json(paths.tools_cache, None) or {}).get("tools") or []
+    found, problems = sources_mod.resolve(source, all_tools, harness_mod.get(cfg.harness),
+                                          cfg.sources[item["source"]].tools
+                                          if item["source"] in cfg.sources else {})
+    return found, all_tools, "; ".join(problems)
+
+
+def shown_mail(item):
+    """What the person approves when they create a mail draft: where it goes, the message it
+    answers, the subject and the exact text."""
+    draft = item.get("draft") or {}
+    return (list(draft.get("recipients") or []), (item.get("refs") or {}).get("message_id") or "",
+            draft.get("subject") or "", draft.get("text") or "")
+
+
+def create(paths, cfg, shown, cancel=None) -> RedraftResult:
+    """Create the mail draft of `shown`, the item exactly as the person saw it when they chose
+    "Create the draft for you", in the mailbox of the source the item came from. On success the
+    item is done: the draft waits in the mailbox for them to send."""
+    store = Store(paths)
+    item = merge.find(store.load_items(), shown["id"])
+    if item is None:
+        return RedraftResult("error", "No item %s." % shown["id"])
+    draft = item.get("draft") or {}
+    where = sources_mod.title(item["source"])
+    if item.get("status") not in merge.OPEN or not merge.in_mailbox(draft) or not draft.get("text"):
+        return RedraftResult("error", "This item has no mail reply to create.")
+    if draft.get("gmail_draft_id"):
+        return RedraftResult("error", "The draft is already in %s." % where)
+    if shown_mail(item) != shown_mail(shown):
+        return RedraftResult("changed", "Not created: the draft changed since it was shown. Here it "
+                                        "is again.")
+    recipients, reply_to, subject, text = shown_mail(item)
+    if has_open_question(text):
+        return RedraftResult("error", "The draft still has a question for you. Change it first.")
+    if not reply_to or not recipients or not all(EMAIL.fullmatch(r) for r in recipients):
+        return RedraftResult("error", "Not created: Alfred does not know whom the reply goes to or "
+                                      "which message it answers. Change the message to fix it.")
+    found, all_tools, problem = _resolved(paths, cfg, item)
+    spec = ((found.server.get("redraft_params") or {}).get("create") if found else None)
+    if not spec or not found.name(spec["tool"]):
+        return RedraftResult("error", "Cannot create the draft: %s. Run `alfred doctor`." % (
+            problem or "the create tool was not found"))
+    args = {spec["reply_to"]: reply_to, spec["to"]: recipients, spec["subject"]: subject,
+            spec["body"]: text}
+    try:
+        lock = DirLock(paths.check_lock, stale_after=cfg.timeout_minutes * 60 + 300).acquire()
+    except Busy:
+        return RedraftResult("error", "A check is running; try again when it finishes.")
+    with lock:
+        try:
+            call, through, interrupted = _write_session(
+                paths, cfg, harness_mod.get(cfg.harness), all_tools, found.name(spec["tool"]), args,
+                spec["reply_to"], cancel)
+            result = _settle_mail(store, item, found, "new", args, text, call, through, None)
+        finally:
+            prune_runs(paths)
+    if result.outcome == "new":
+        now_iso = iso(now_utc())
+        store.update_items(lambda doc: merge.set_status(doc, item["id"], "done", now_iso,
+                                                        reason="draft created"))
+        store.event("draft_created", item=item["id"], source=item["source"])
+        result = RedraftResult("new", "Saved in %s, in the thread. It's off the list." % where)
+    if isinstance(interrupted, Hangup):
+        raise interrupted
+    return result
+
+
 def redraft(paths, cfg, ref, note="", new=False, cancel=None) -> RedraftResult:
     """Write a fresh draft of item ref's reply, as the person asked. new: for mail, write a new
     draft beside the one the item has, without reading it."""
@@ -372,13 +454,10 @@ def redraft(paths, cfg, ref, note="", new=False, cancel=None) -> RedraftResult:
     delivery = sources_mod.delivery(item.get("source"))
     if delivery not in (sources_mod.SENDS, sources_mod.MAILBOX):
         return RedraftResult("error", "Alfred cannot write a fresh draft for %s yet." % item.get("source"))
-    source = sources_mod.load_all(REPO_DIR).get(item["source"])
     adapter = harness_mod.get(cfg.harness)
-    all_tools = (read_json(paths.tools_cache, None) or {}).get("tools") or []
-    found, problems = sources_mod.resolve(source, all_tools, adapter, cfg.sources[item["source"]].tools
-                                          if item["source"] in cfg.sources else {})
+    found, all_tools, problem = _resolved(paths, cfg, item)
     if found is None:
-        return RedraftResult("error", "Cannot write a fresh draft: %s. Run `alfred doctor`." % "; ".join(problems))
+        return RedraftResult("error", "Cannot write a fresh draft: %s. Run `alfred doctor`." % problem)
     note = draft_text(note)[:1000]
     try:
         lock = DirLock(paths.check_lock, stale_after=cfg.timeout_minutes * 60 + 300).acquire()

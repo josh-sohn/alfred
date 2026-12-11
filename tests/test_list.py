@@ -5,11 +5,11 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 import helpers  # noqa: F401
-from helpers import fixture
+from helpers import fixture, item_view
 
 from alfred import merge, notify, sources
 from alfred.harness import claude
-from alfred.render import clean, render_detail, render_list
+from alfred.render import clean, render_list
 from alfred.state import iso
 
 T0 = "2026-01-05T10:00:00Z"
@@ -124,7 +124,7 @@ class MergeTest(unittest.TestCase):
         up["draft"].update(text="Sure, [which day works?]", needs_input=False)
         merge.apply_result(doc, result(up), T0, T0)
         self.assertTrue(doc["items"][0]["draft"]["needs_input"])
-        self.assertIn("needs your input", render_detail(doc["items"][0]))
+        self.assertIn("needs your input", item_view(doc["items"][0]))
 
     def test_draft_is_stored_as_the_screen_shows_it(self):
         doc = {"items": []}
@@ -132,7 +132,9 @@ class MergeTest(unittest.TestCase):
         up["draft"]["text"] = "\nSure,\u200b  Thursday\u202e.\tThanks \n\nSam\n"
         merge.apply_result(doc, result(up), T0, T0)
         self.assertEqual(doc["items"][0]["draft"]["text"], "Sure, Thursday. Thanks\n\nSam")
-        self.assertIn("  Sure, Thursday. Thanks\n  \n  Sam", render_detail(doc["items"][0]))
+        lines = [line.strip(" │") for line in item_view(doc["items"][0]).splitlines()]
+        at = lines.index("Sure, Thursday. Thanks")
+        self.assertEqual(lines[at:at + 3], ["Sure, Thursday. Thanks", "", "Sam"])
 
     def test_a_sent_reply_is_not_offered_again_when_the_thread_moves_on(self):
         doc = {"items": []}
@@ -233,11 +235,10 @@ class RenderTest(unittest.TestCase):
         self.assertIn("1 needs you", text)
         self.assertIn("needs your choice", text)
         self.assertIn("(#example, 24h)", text)
-        detail = render_detail(doc["items"][0])
-        self.assertIn("Sure, Thursday.", detail)
+        self.assertIn("Sure, Thursday.", item_view(doc["items"][0]))
         merge.apply_result(doc, result(upsert(last="2.0", where="#example", refs={
             "channel_id": "C0000000001", "thread_ts": "1.0"})), T1, T1)
-        self.assertIn("Draft, replying in C0000000001, thread 1.0:", render_detail(doc["items"][0]))
+        self.assertIn("DRAFT  →  Slack · #example · in ", item_view(doc["items"][0]))
         empty = render_list({"items": []}, {}, now)
         self.assertIn("Nothing needs you", empty)
 
@@ -268,8 +269,14 @@ class NotifyTest(unittest.TestCase):
 
     def test_command_choice(self):
         which = {"herdr": "/x/herdr", "osascript": "/x/osascript"}.get
-        cmd = notify.command_for("Alfred", "2 new", env={"HERDR_PANE_ID": "p1"}, platform="darwin", which=which)
-        self.assertEqual(cmd[:3], ["herdr", "notification", "show"])
+        herdr_pane = {"HERDR_ENV": "1", "HERDR_BIN_PATH": "/x/herdr-0000", "HERDR_PANE_ID": "p0000"}
+        cmd = notify.command_for("Alfred", "2 new", env=herdr_pane, platform="darwin", which=which)
+        self.assertEqual(cmd, ["/x/herdr-0000", "notification", "show", "Alfred", "--body", "2 new",
+                               "--sound", "none"])
+        # only inside a herdr pane, with all three of herdr's variables
+        cmd = notify.command_for("Alfred", "2 new", env={"HERDR_PANE_ID": "p0000"}, platform="darwin",
+                                 which=which)
+        self.assertEqual(cmd[0], "osascript")
         cmd = notify.command_for("Alfred", 'say "hi"', env={}, platform="darwin", which=which)
         self.assertEqual(cmd[0], "osascript")
         self.assertIn('\\"hi\\"', cmd[2])

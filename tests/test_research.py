@@ -6,12 +6,12 @@ import json
 import unittest
 
 import helpers  # noqa: F401
-from helpers import TempHome, fixture
+from helpers import TempHome, fixture, item_view
 
 from alfred import config as config_mod
 from alfred import research
 from alfred.check import run_check
-from alfred.render import render_detail, render_list
+from alfred.render import render_list
 from alfred.state import Store, now_utc
 from test_check import setup
 
@@ -67,8 +67,8 @@ class ResearchTest(unittest.TestCase):
                           "https://example.com/crm/deal/0000", shown)
             self.assertIn("- The checklist lives in the launch doc. https://example.com/docs/0000", shown)
             self.assertIn("Brief: Asked to approve the renewal price", shown)
-            detail = render_detail(slack, width=160)
-            self.assertIn("What Alfred found:", detail)
+            detail = item_view(slack, width=160)
+            self.assertIn("WHAT I FOUND", detail)
             self.assertIn("https://example.com/crm/deal/0000", detail)
             run_dir = sorted(d for d in paths.runs_dir.iterdir() if d.name.endswith("-check"))[-1]
             self.assertTrue((run_dir / "RESEARCH.md").exists())
