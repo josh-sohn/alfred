@@ -222,10 +222,15 @@ def city(canvas, top_y, base_y, seed=11, aspect=CELL_ASPECT, grid=SEXTANTS) -> N
         tall = max(3, int(span * rnd.uniform(0.28, 0.62)))
         for yy in range(base_y - tall + 1, base_y + 1):
             canvas.put(x, yy, "█" * min(wide, canvas.w - x), "far")
-        if rnd.random() < 0.45:
+        roofed = rnd.random() < 0.45
+        if roofed:
             canvas.put(x, base_y - tall, "▄" * min(wide, canvas.w - x), "far")
-        if rnd.random() < 0.25 and wide >= 5:
-            canvas.put(x + wide // 2, base_y - tall - (1 if rnd.random() < 0.5 else 0), "╻", "far")
+        if rnd.random() < 0.25 and wide >= 5:  # an antenna, standing on a flat top
+            tall_mast = rnd.random() < 0.5
+            if not roofed:
+                canvas.put(x + wide // 2, base_y - tall, "┃" if tall_mast else "╻", "far")
+                if tall_mast:
+                    canvas.put(x + wide // 2, base_y - tall - 1, "╻", "far")
         for _ in range(rnd.randrange(0, 3)):
             wx, wy = x + rnd.randrange(1, max(2, wide - 1)), base_y - rnd.randrange(2, tall)
             if wx < canvas.w:
