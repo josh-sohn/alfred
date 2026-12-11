@@ -1,8 +1,10 @@
 """The list: merging check results, the person's actions, rendering, notifications."""
 
+import io
 import re
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 import helpers  # noqa: F401
 from helpers import fixture, item_view
@@ -298,6 +300,18 @@ class NotifyTest(unittest.TestCase):
         cmd = notify.command_for("Alfred", "x", env={}, platform="linux", which={"notify-send": "/x"}.get)
         self.assertEqual(cmd[0], "notify-send")
         self.assertIsNone(notify.command_for("Alfred", "x", env={}, platform="linux", which=lambda _: None))
+
+    def test_with_no_way_to_notify_the_bell_rings_on_stderr_never_on_stdout(self):
+        # A hook's stdout is the JSON the agent CLI reads, so a bell there would spoil it.
+        def fails(*args, **kwargs):
+            raise OSError("no notifier")
+
+        for command, run in ((None, fails), (["notify-send", "Alfred", "x"], fails)):
+            with mock.patch.object(notify, "command_for", return_value=command), \
+                    mock.patch.object(notify.sys, "stdout", io.StringIO()) as out, \
+                    mock.patch.object(notify.sys, "stderr", io.StringIO()) as err:
+                notify.notify("Alfred", "x", run=run)
+            self.assertEqual((out.getvalue(), err.getvalue()), ("", "\a"))
 
 
 if __name__ == "__main__":

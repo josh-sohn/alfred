@@ -95,12 +95,13 @@ def command_for(title, body, env=None, platform=None, which=shutil.which):
 
 def notify(title, body, run=subprocess.run) -> None:
     command = command_for(title, body)
-    if command is None:
-        sys.stdout.write("\a")
-        sys.stdout.flush()
-        return
-    try:
-        run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
-    except (OSError, subprocess.SubprocessError):
-        sys.stdout.write("\a")
-        sys.stdout.flush()
+    if command is not None:
+        try:
+            run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
+            return
+        except (OSError, subprocess.SubprocessError):
+            pass
+    # With no notifier, the terminal's bell. On stderr: in a hook, stdout is the JSON the agent
+    # CLI reads.
+    sys.stderr.write("\a")
+    sys.stderr.flush()
