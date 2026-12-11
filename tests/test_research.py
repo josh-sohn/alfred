@@ -6,12 +6,12 @@ import json
 import unittest
 
 import helpers  # noqa: F401
-from helpers import TempHome, fixture
+from helpers import TempHome, fixture, item_view
 
 from alfred import config as config_mod
 from alfred import research
 from alfred.check import run_check
-from alfred.render import render_detail, render_list
+from alfred.render import render_list
 from alfred.state import Store, now_utc
 from test_check import setup
 
@@ -22,10 +22,9 @@ FACT = {"text": "The renewal is quoted at $42,000 a year.", "link": "https://exa
         "internal": True, "value": PRICE}
 SEARCH = "mcp__claude_ai_Slack__slack_search_public_and_private"
 DRIVE = "mcp__claude_ai_Google_Drive__search_files"
-CREATE = "mcp__claude_ai_Gmail__create_draft"
 
 
-def researched_check(home, slack_draft, audience=None, mail_to="pat@example.com", mail_body="Thanks."):
+def researched_check(home, slack_draft, audience=None, mail_body="Thanks."):
     """One check where research found an internal price on Drive and in an earlier Slack thread,
     then drafted a Slack reply and a mail reply."""
     script = fixture("check-script.json")
@@ -33,9 +32,7 @@ def researched_check(home, slack_draft, audience=None, mail_to="pat@example.com"
     script["structured"]["upsert"] = [slack, mail]
     script["steps"] = [
         {"tool": SEARCH, "input": {"query": "renewal price"}, "response": "synthetic: an earlier thread"},
-        {"tool": DRIVE, "input": {"query": "name contains 'renewal'"}, "response": "synthetic: a pricing sheet"},
-        {"tool": CREATE, "input": {"replyToMessageId": "m0000001", "to": [mail_to], "body": mail_body},
-         "response": json.dumps({"id": "r0000001", "threadId": "t0000001"})}]
+        {"tool": DRIVE, "input": {"query": "name contains 'renewal'"}, "response": "synthetic: a pricing sheet"}]
     slack["research"] = {"facts": [FACT, {"text": "The checklist lives in the launch doc.",
                                           "link": "https://example.com/docs/0000"}]}
     slack["draft"] = dict(slack["draft"], text=slack_draft)
@@ -67,8 +64,8 @@ class ResearchTest(unittest.TestCase):
                           "https://example.com/crm/deal/0000", shown)
             self.assertIn("- The checklist lives in the launch doc. https://example.com/docs/0000", shown)
             self.assertIn("Brief: Asked to approve the renewal price", shown)
-            detail = render_detail(slack, width=160)
-            self.assertIn("What Alfred found:", detail)
+            detail = item_view(slack, width=160)
+            self.assertIn("WHAT I FOUND", detail)
             self.assertIn("https://example.com/crm/deal/0000", detail)
             run_dir = sorted(d for d in paths.runs_dir.iterdir() if d.name.endswith("-check"))[-1]
             self.assertTrue((run_dir / "RESEARCH.md").exists())
@@ -76,28 +73,15 @@ class ResearchTest(unittest.TestCase):
 
     def test_an_internal_fact_is_kept_out_of_a_draft_for_outsiders(self):
         with TempHome() as home:
-            # a Slack reply not marked internal, and a mail draft to someone outside example.com
+            # a Slack reply and a mail reply, neither marked internal
             paths, items = researched_check(home, "Approved at %s a year." % PRICE,
-                                            mail_to="sam@partner.example.net",
                                             mail_body="We can do %s a year." % PRICE)
-            slack = items["slack"]
-            self.assertNotIn(PRICE, slack["draft"]["text"])
-            self.assertEqual(slack["draft"]["text"], "Approved at %s a year." % research.LEFT_OUT)
-            self.assertTrue(slack["draft"]["needs_input"])  # Alfred will not send it unedited
-            mail = items["gmail"]
-            self.assertEqual(mail["draft"]["recipients"], ["sam@partner.example.net"])
-            self.assertEqual(len(mail["research"]["warnings"]), 1)
-            shown = render_list(Store(paths).load_items(), {}, now_utc(), width=200)
-            self.assertIn("check the draft", shown)
-            self.assertIn("Check: Check the Gmail draft before sending", shown)
+            for source, text in (("slack", "Approved at %s a year."), ("gmail", "We can do %s a year.")):
+                draft = items[source]["draft"]
+                self.assertEqual(draft["text"], text % research.LEFT_OUT)
+                self.assertTrue(draft["needs_input"])  # Alfred will not send or create it unedited
             events = [json.loads(line) for line in paths.events_file.read_text().splitlines()]
             self.assertEqual([e["held_back"] for e in events if e["event"] == "check"], [2])
-
-    def test_mail_inside_the_organization_may_carry_an_internal_fact(self):
-        with TempHome() as home:
-            _, items = researched_check(home, "Approved.", mail_to="Pat <pat@sales.example.com>",
-                                        mail_body="It is %s a year." % PRICE)
-            self.assertIsNone(items["gmail"]["research"].get("warnings") or None)
 
     def test_what_research_could_not_settle_stays_a_bracketed_question(self):
         with TempHome() as home:

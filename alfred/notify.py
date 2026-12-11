@@ -8,7 +8,9 @@ import shutil
 import subprocess
 import sys
 
+from alfred import herdr, merge
 from alfred.render import age, clean, source_label
+from alfred.state import now_utc
 
 
 def _counts(items) -> str:
@@ -52,6 +54,26 @@ def summary_text(new_items, show_titles=False, reminded=(), waiting=None, now=No
     return text
 
 
+def check_done(report, cfg, notifier=None) -> str:
+    """The line a finished check or session turn leaves on screen, which always says what still
+    needs the person, then each warning on an item an action of the person's just took off the
+    list, which they would otherwise not see. A notification goes out only when something is new
+    or due a reminder."""
+    new = report.summary.new if report.summary else []
+    now = now_utc()
+    if notifier is not None and (new or report.reminded):
+        notifier("Alfred", summary_text(new, cfg.notify_titles, report.reminded, report.waiting, now))
+    head = "%d new" % len(new) if new else "nothing new"
+    if report.reminded:
+        head += ", %d reminder%s" % (len(report.reminded), "" if len(report.reminded) == 1 else "s")
+    tail = summary_text([], False, report.reminded, report.waiting, now)
+    warned = ['"%s": %s' % (item.get("title") or item.get("id"), warning)
+              for item, _ in report.actions if item.get("status") in merge.CLOSED
+              for warning in (item.get("research") or {}).get("warnings") or []]
+    return " ".join(["Check done: %s. %s." % (head, tail) if tail else "Check done: %s." % head]
+                    + warned)
+
+
 def _applescript_string(text) -> str:
     return '"%s"' % text.replace("\\", "\\\\").replace('"', '\\"')
 
@@ -60,8 +82,9 @@ def command_for(title, body, env=None, platform=None, which=shutil.which):
     env = os.environ if env is None else env
     platform = platform or sys.platform
     title, body = clean(title, 80), clean(body, 200)
-    if env.get("HERDR_PANE_ID") and which("herdr"):
-        return ["herdr", "notification", "show", title, "--body", body, "--sound", "request"]
+    toast = herdr.notification_command(title, body, env)
+    if toast:
+        return toast
     if platform == "darwin" and which("osascript"):
         return ["osascript", "-e", "display notification %s with title %s"
                 % (_applescript_string(body), _applescript_string(title))]
@@ -72,12 +95,13 @@ def command_for(title, body, env=None, platform=None, which=shutil.which):
 
 def notify(title, body, run=subprocess.run) -> None:
     command = command_for(title, body)
-    if command is None:
-        sys.stdout.write("\a")
-        sys.stdout.flush()
-        return
-    try:
-        run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
-    except (OSError, subprocess.SubprocessError):
-        sys.stdout.write("\a")
-        sys.stdout.flush()
+    if command is not None:
+        try:
+            run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
+            return
+        except (OSError, subprocess.SubprocessError):
+            pass
+    # With no notifier, the terminal's bell. On stderr: in a hook, stdout is the JSON the agent
+    # CLI reads.
+    sys.stderr.write("\a")
+    sys.stderr.flush()

@@ -9,10 +9,10 @@ import helpers  # noqa: F401
 from helpers import FIXTURES, TempHome
 
 from alfred import config as config_mod
-from alfred import merge, notify, remind, watch
+from alfred import merge, notify, remind
 from alfred.check import run_check
 from alfred.paths import REPO_DIR
-from alfred.render import KEYS, render_list
+from alfred.render import render_list
 from alfred.state import Store, iso, now_utc
 
 T0 = datetime(2026, 1, 5, 9, 0, tzinfo=timezone.utc)
@@ -185,23 +185,19 @@ class NoticeTest(unittest.TestCase):
             actions = []  # as check.CheckReport has
 
         notes = []
-        with mock.patch.object(watch, "now_utc", return_value=now):
-            message = watch.check_done(Report, CFG, lambda t, b: notes.append(b))
+        with mock.patch.object(notify, "now_utc", return_value=now):
+            message = notify.check_done(Report, CFG, lambda t, b: notes.append(b))
         self.assertEqual(message, "Check done: nothing new. 1 needs you, oldest 5h.")
         self.assertEqual(notes, [])
         Report.waiting = (0, None)
-        self.assertEqual(watch.check_done(Report, CFG, notes.append), "Check done: nothing new. Nothing needs you.")
+        self.assertEqual(notify.check_done(Report, CFG, notes.append), "Check done: nothing new. Nothing needs you.")
         Report.reminded = remind.remind(doc, T0 + timedelta(days=1), CFG, {"slack"})
         Report.waiting = (1, iso(T0))
-        with mock.patch.object(watch, "now_utc", return_value=T0 + timedelta(days=1)):
-            message = watch.check_done(Report, CFG, lambda t, b: notes.append(b))
+        with mock.patch.object(notify, "now_utc", return_value=T0 + timedelta(days=1)):
+            message = notify.check_done(Report, CFG, lambda t, b: notes.append(b))
         self.assertEqual(message, "Check done: nothing new, 1 reminder. Waiting for your choice: "
                                   "1 Slack. 1 needs you, oldest 24h.")
         self.assertEqual(notes, ["Waiting for your choice: 1 Slack. 1 needs you, oldest 24h"])
-
-    def test_the_key_line_fits_80_columns(self):
-        self.assertLessEqual(len(KEYS), 79)
-
 
 class CheckRemindsTest(unittest.TestCase):
     def test_a_check_reminds_items_due_and_reports_what_waits(self):
@@ -230,7 +226,7 @@ class CheckRemindsTest(unittest.TestCase):
             self.assertTrue(report.ok, report.error)
             self.assertEqual(sorted(i["source"] for i in report.reminded), ["gmail", "slack"])
             self.assertEqual(report.waiting[0], 2)
-            message = watch.check_done(report, cfg)
+            message = notify.check_done(report, cfg)
             self.assertEqual(message, "Check done: nothing new, 2 reminders. Waiting for your choice: "
                                       "1 Slack. No reply from you seen yet: 1 Gmail. 2 need you, oldest 2d.")
             # Checked again at once: nothing is reminded twice.

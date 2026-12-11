@@ -19,8 +19,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
 TOP_LEVEL = {
     ".gitignore", ".githooks", ".github", "AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "LICENSE",
-    "README.md", "SECURITY.md", "alfred", "bin", "instructions", "schemas", "scripts", "sources",
-    "templates", "tests",
+    "README.md", "SECURITY.md", "alfred", "bin", "docs", "instructions", "schemas", "scripts",
+    "sources", "templates", "tests",
 }
 
 TOKEN_PATTERNS = [

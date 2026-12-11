@@ -9,7 +9,7 @@ import hashlib
 from datetime import timedelta
 
 from alfred import sources
-from alfred.state import iso, parse_iso
+from alfred.state import iso, parse_iso, parse_moment
 from alfred.text import draft_text, has_open_question
 
 OPEN = ("open", "awaiting_choice", "waiting_on_you")
@@ -20,7 +20,7 @@ KEEP_CLOSED_DAYS = 14
 STALE_AFTER_DAYS = 14
 ID_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
 LIMITS = {"key": 300, "title": 200, "why": 240, "from": 120, "where": 160, "excerpt": 400,
-          "link": 1000, "asked_at": 40, "last_activity": 120}
+          "link": 1000, "last_activity": 120}
 DRAFT_LIMIT = 6000
 BRIEF_LIMIT = 800
 MAX_FACTS = 8
@@ -43,6 +43,8 @@ def _trim(value, limit):
 
 def clean_upsert(up) -> dict:
     out = {key: _trim(up.get(key), limit) for key, limit in LIMITS.items()}
+    asked = parse_moment(up.get("asked_at"))
+    out["asked_at"] = iso(asked) if asked else ""
     out["source"] = str(up.get("source", ""))
     out["kind"] = up.get("kind")
     out["urgency"] = up.get("urgency")
@@ -210,7 +212,9 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
 
 
 def housekeeping(doc, now) -> bool:
-    """Retire quiet items and drop long-closed ones. Returns True if it changed."""
+    """Retire quiet items, drop long-closed ones, and keep each open item's draft as the screen
+    shows it and its asked time in the one form readers parse, whichever version of Alfred
+    stored it. Returns True if it changed."""
     changed = False
     keep_after = iso(now - timedelta(days=KEEP_CLOSED_DAYS))
     stale_before = iso(now - timedelta(days=STALE_AFTER_DAYS))
@@ -227,6 +231,16 @@ def housekeeping(doc, now) -> bool:
         if item.get("status") in CLOSED and (item.get("closed_at") or now_iso) < keep_after:
             changed = True
             continue
+        draft = item.get("draft") or {}
+        shown = draft_text(draft.get("text"))
+        if item.get("status") in OPEN and shown != (draft.get("text") or ""):
+            draft["text"] = shown
+            changed = True
+        asked = parse_moment(item.get("asked_at"))
+        asked_at = iso(asked) if asked else ""
+        if item.get("status") in OPEN and asked_at != (item.get("asked_at") or ""):
+            item["asked_at"] = asked_at
+            changed = True
         kept.append(item)
     doc["items"] = kept
     return changed
@@ -330,7 +344,7 @@ def visible(doc, include_closed=False):
 
 
 def checklist(doc):
-    """What is open for the person, in the order the session and the pane number it: the open
+    """What is open for the person, in the order the app, the chat and `alfred list` number it: the open
     items in the order they were first shown, so a new or reopened one joins at the end, and
     items shown together in the order the result listed them."""
     return sorted((item for item in doc.get("items", []) if item.get("status") in OPEN),

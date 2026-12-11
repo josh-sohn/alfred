@@ -1,7 +1,9 @@
 """One check: prepare a run folder, start the harness unattended, validate, merge.
 
 The model never writes Alfred's files. It reads copies of what it needs inside its own run
-folder and returns a JSON result, which Alfred validates and merges into the list.
+folder and returns a JSON result, which Alfred validates and merges into the list. A check
+only reads: a mail reply it returns is text, and Alfred creates the draft in the mailbox only
+when the person chooses so.
 """
 
 from __future__ import annotations
@@ -147,17 +149,18 @@ def style_text(paths) -> str:
     return "\n\n".join(parts) or "The person has added no style guides."
 
 
-def prepare(paths, cfg, resolved, lookups, store, now, dry_run, run_dir, extra=None):
+def prepare(paths, cfg, resolved, lookups, store, now, run_dir, roles=("read",), extra=None):
     _private_write(run_dir / "CHECK.md", (REPO_DIR / "instructions" / "check.md").read_text(encoding="utf-8"))
-    return write_context(paths, cfg, resolved, lookups, store, now, dry_run, run_dir, extra)
+    return write_context(paths, cfg, resolved, lookups, store, now, run_dir, roles, extra)
 
 
-def write_context(paths, cfg, resolved, lookups, store, now, dry_run, run_dir, extra=None):
+def write_context(paths, cfg, resolved, lookups, store, now, run_dir, roles=("read",), extra=None):
     """Copy into run_dir what a model needs to judge new activity: the triage and drafting rules,
     the person's preferences and style, each watched source's instructions and each lookup
     source's lookup instructions, and context.json (the time, for each watched source where to
-    look from and its tool names, and for each lookup source its lookup tools, plus any extra
-    fields), with the open items, the standing mail drafts and what was already judged."""
+    look from and the names of its tools in roles, and for each lookup source its lookup tools,
+    plus any extra fields), with the open items, the standing mail drafts and what was already
+    judged."""
     instructions = REPO_DIR / "instructions"
     _private_write(run_dir / "TRIAGE.md", (instructions / "triage.md").read_text(encoding="utf-8"))
     _private_write(run_dir / "DRAFTING.md", (instructions / "drafting.md").read_text(encoding="utf-8"))
@@ -175,8 +178,7 @@ def write_context(paths, cfg, resolved, lookups, store, now, dry_run, run_dir, e
                        found.source.instructions.read_text(encoding="utf-8"))
         since = since_for(seen, name, now, cfg)
         tools = {bare: actual for bare, actual in found.names.items()
-                 if bare in found.server.get("read", []) or
-                 (not dry_run and bare in found.server.get("draft", []))}
+                 if any(bare in found.server.get(role, []) for role in roles)}
         context_sources.append({"name": name, "title": found.source.title, "since": iso(since),
                                 "since_epoch": int(since.timestamp()),
                                 "drafts_to": found.source.drafts_to, "tools": tools})
@@ -188,7 +190,7 @@ def write_context(paths, cfg, resolved, lookups, store, now, dry_run, run_dir, e
     local = now.astimezone()
     context = {
         "now": iso(now), "local_time": local.strftime("%Y-%m-%d %H:%M %Z"),
-        "dry_run": dry_run, "sources": context_sources, "lookups": context_lookups,
+        "sources": context_sources, "lookups": context_lookups,
         "lookups_per_item": cfg.lookups_per_item, "result_schema": "alfred.result.v1",
     }
     context.update(extra or {})
@@ -226,9 +228,9 @@ def _recipients(value):
 
 
 def draft_writes(resolved, calls) -> dict:
-    """What this check's own successful create calls wrote, by the draft id each call's answer
-    gives: the thread, recipients, subject and body. A check never changes a draft after
-    creating it, so this is the full record of the draft."""
+    """What a chat session's own successful create calls wrote, by the draft id each call's
+    answer gives: the thread, recipients, subject and body. A session never changes a draft
+    after creating it, so this is the full record of the draft."""
     writes = {}
     for found in resolved.values():
         spec = found.server.get("draft_write") or {}
@@ -250,10 +252,10 @@ def draft_writes(resolved, calls) -> dict:
 
 def keep_own_drafts(doc, result, writes) -> None:
     """Alfred keeps one of its own drafts per mail thread and round of the conversation, and what
-    the list shows for it is what the mailbox holds. A reported draft is taken only if a create
-    call of this check made it on the item's own thread, and only if the thread has no draft that
-    still stands (see merge.kept_drafts); then its text and recipients are what the call wrote.
-    A standing draft stays as it is, and any other reported id is dropped."""
+    the list shows for it is what the mailbox holds. A reported draft id is taken only if a create
+    call of a chat session made it (writes) on the item's own thread, and only if the thread has
+    no draft that still stands (see merge.kept_drafts); then its text and recipients are what
+    the call wrote. A standing draft stays as it is, and any other reported id is dropped."""
     kept = merge.kept_drafts(doc)
     for up in result["upsert"]:
         draft = up.get("draft") or {}
@@ -270,12 +272,12 @@ def keep_own_drafts(doc, result, writes) -> None:
 
 
 def unshown_drafts(doc, writes) -> dict:
-    """Drafts this check created that are no item's current draft after the merge."""
+    """Drafts a chat session created that are no item's current draft after the merge."""
     shown = {(item.get("draft") or {}).get("gmail_draft_id") for item in doc.get("items", [])}
     return {draft_id: written for draft_id, written in writes.items() if draft_id not in shown}
 
 
-def guard_rules(adapter, run_dir, resolved, lookups, dry_run):
+def guard_rules(adapter, run_dir, resolved, lookups):
     allow = {adapter.READ_TOOL: {"path_prefix": str(run_dir)}}
     structured = getattr(adapter, "STRUCTURED_TOOL", None)
     if structured:
@@ -287,8 +289,6 @@ def guard_rules(adapter, run_dir, resolved, lookups, dry_run):
         allow[adapter.SHELL_TOOL] = {"commands": commands, "allowed_keys": SHELL_KEYS}
     for found in resolved.values():
         allow.update(found.guard_rules("read"))
-        if not dry_run:
-            allow.update(found.guard_rules("draft"))
     return {"allow": allow, "counter_file": str(run_dir / "guard-counts.json"),
             "log_file": str(run_dir / "guard.log")}
 
@@ -366,8 +366,8 @@ def _run(paths, cfg, adapter, store, run_dir, started, dry_run, cancel, report):
         report.sources.append({"name": name, "ok": False, "note": "; ".join(issues)[:300]})
     if not resolved:
         return "no source is ready: run `alfred doctor`"
-    doc = prepare(paths, cfg, resolved, lookups, store, started, dry_run, run_dir)
-    rules = guard_rules(adapter, run_dir, resolved, lookups, dry_run)
+    prepare(paths, cfg, resolved, lookups, store, started, run_dir)
+    rules = guard_rules(adapter, run_dir, resolved, lookups)
     write_json(run_dir / "guard-rules.json", rules)
     structured = getattr(adapter, "STRUCTURED_TOOL", None)
     allow = [tool for tool in sorted(rules["allow"]) if tool != structured]
@@ -377,28 +377,22 @@ def _run(paths, cfg, adapter, store, run_dir, started, dry_run, cancel, report):
                           deny=deny, guard_rules=run_dir / "guard-rules.json", schema=result_schema(),
                           model=cfg.model, timeout=cfg.timeout_minutes * 60, tools=",".join(builtin),
                           cancel=cancel)
-    writes = draft_writes(resolved, outcome.tool_calls)
-    unshown = writes
-    try:
-        if not outcome.ok:
-            return outcome.error or "the check failed"
-        result, error = parse_result(outcome)
-        if error:
-            return error
-        result.pop("actions", None)  # only the person chooses an action, in the session
-        write_json(run_dir / "result.json", result)
-        if dry_run:
-            keep_watched(result, resolved)
-            report.sources.extend(result["sources"])
-            report.dry_items = [merge.clean_upsert(up) for up in result["upsert"]]
-            report.dry_closes = result["close"]
-            report.ok = True
-            return None
-        unshown = apply_checked(store, cfg, resolved, result, started, writes, report,
-                                denials=len(outcome.denials))
+    if not outcome.ok:
+        return outcome.error or "the check failed"
+    result, error = parse_result(outcome)
+    if error:
+        return error
+    result.pop("actions", None)  # only the person chooses an action, in the session
+    write_json(run_dir / "result.json", result)
+    if dry_run:
+        keep_watched(result, resolved)
+        report.sources.extend(result["sources"])
+        report.dry_items = [merge.clean_upsert(up) for up in result["upsert"]]
+        report.dry_closes = result["close"]
+        report.ok = True
         return None
-    finally:
-        name_unshown(store, unshown)
+    apply_checked(store, cfg, resolved, result, started, {}, report, denials=len(outcome.denials))
+    return None
 
 
 def keep_watched(result, resolved) -> None:
@@ -414,8 +408,8 @@ def keep_watched(result, resolved) -> None:
 def apply_checked(store, cfg, resolved, result, started, writes, report, event="check", **fields):
     """Merge a validated result into the list, remind what is due, and record the sources' new
     markers, the status and one event. started is when the reading began: the person's own
-    actions after it win. Returns the drafts the result's session created that the list does
-    not show, for name_unshown."""
+    actions after it win. writes is what the result's session created in the mailbox (nothing,
+    for a check); returns the ones the list does not show, for name_unshown."""
     keep_watched(result, resolved)
     report.sources.extend(result["sources"])
     now = now_utc()

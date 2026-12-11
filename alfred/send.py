@@ -1,8 +1,8 @@
 """Send one approved chat reply on the person's behalf.
 
-Called only from `alfred review` after the person presses `s` for that one message, with the
-item exactly as it was on screen, or from `alfred send <id> --text '...'`, which the session
-runs only after the person approved that exact command, text included, in the agent CLI's
+Called only from Alfred's app after the person presses the key to send that one message, with
+the item exactly as it was on screen, or from `alfred send <id> --text '...'`, which the chat
+session runs only after the person approved that exact command, text included, in the agent CLI's
 prompt; that command sends only if the text equals the item's stored draft. If the stored draft
 or its destination changed since, nothing is sent. The session gets the send tool and nothing else that writes, and the guard blocks any
 call whose destination or text differs from what was approved, and any second send. Before
@@ -103,9 +103,9 @@ def send_item(paths, cfg, shown, cancel=None) -> SendResult:
         return SendResult("error", "This item has no Slack reply waiting for your choice.")
     if approval(item) != approval(shown):
         return SendResult("changed", "Not sent: the draft or where it goes changed since it was "
-                                     "shown. Here it is again.")
+                                     "shown.")
     if has_open_question(draft["text"]):
-        return SendResult("error", "The draft still has a question for you. Edit it first (e).")
+        return SendResult("error", "The draft still has a question for you. Change the message first.")
     adapter = harness_mod.get(cfg.harness)
     cache = read_json(paths.tools_cache, None) or {}
     tools = cache.get("tools") or []

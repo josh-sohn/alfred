@@ -19,6 +19,28 @@ FIXTURES = REPO / "tests" / "fixtures"
 FAKE_CLAUDE = REPO / "tests" / "fakes" / "fake_claude.py"
 
 
+def item_view(item, width=115):
+    """The app's view of one item, as text: what the person reads before choosing."""
+    from alfred.app import views
+
+    return views.detail(item, width - 34).text()
+
+
+def settle(app, wait=60.0):
+    """Let the app's background action finish and handle what it posted."""
+    deadline = time.monotonic() + wait
+    while app.worker is not None and time.monotonic() < deadline:
+        app.pump(0.2)
+    app.pump()
+
+
+def press(app, *keys):
+    """Press keys in the app, each one's background action finished before the next."""
+    for key in keys:
+        app.key(key)
+        settle(app)
+
+
 def fixture(name):
     with open(FIXTURES / name, encoding="utf-8") as handle:
         return json.load(handle)

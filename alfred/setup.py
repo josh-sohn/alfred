@@ -3,14 +3,17 @@ the watcher looks at each watched one, the working days and hours, and the Slack
 ignore or to watch. It lives in config.ini and preferences.md in the private config folder.
 
 The session walks the person through it on first use and changes it later when they ask, but
-the session never writes either file. `alfred setup` does, one change per command, and the
-session can run that command only through the agent CLI's permission prompt, which shows the
-person the exact command for them to approve: the guard puts every run to that prompt, whatever
-the CLI's permission mode. The guard lets the session run nothing else.
+the session never writes either file. `alfred setup` does, one change per command. In the app,
+the session can only propose changes, in out/setup.json; the app shows each as the exact
+command and runs it in its own process only when the person answers y. In the chat, the session
+can run the command only through the agent CLI's permission prompt, which shows the person the
+exact command for them to approve: the guard puts every run to that prompt, whatever the CLI's
+permission mode. The guard lets the session run nothing else.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import shlex
@@ -22,6 +25,10 @@ from alfred.paths import REPO_DIR
 from alfred.state import read_json, write_private
 
 NAME_LIMIT = 60
+PROPOSALS_SCHEMA = "alfred.setup.v1"
+MAX_PROPOSALS = 20
+# What a proposed change's words may hold: the setup command's plain arguments (see guard.py).
+PLAIN_WORD = re.compile(r"[\w .,:#@=+/'-]+")
 IGNORE_HEADING = "Ignore"
 WATCH_HEADING = "Watched channels"
 HEADING = re.compile(r"^\s*##\s+(.*?)\s*$")
@@ -255,6 +262,78 @@ def run(paths, args, out=print) -> int:
     if code == 0:
         session.reconfigure(paths)
     return code
+
+
+# Changes the session proposes in the app, which run only on the person's keypress.
+
+class _Refused(Exception):
+    pass
+
+
+class _Parser(argparse.ArgumentParser):
+    """Parses a proposed change; refuses instead of printing and exiting."""
+
+    def error(self, message):
+        raise _Refused(message)
+
+    def exit(self, status=0, message=None):
+        raise _Refused(message or "help or a version is not a change")
+
+    def _print_message(self, message, file=None):
+        pass
+
+
+class Proposal:
+    """One setup change the session proposed: its words, the command as the person sees it, and
+    the parsed arguments that run it."""
+
+    def __init__(self, words, args):
+        self.words = list(words)
+        self.args = args
+        self.command = "alfred setup " + " ".join(shlex.quote(word) for word in self.words)
+
+
+def proposal(words) -> Proposal:
+    """A proposed change as `alfred setup` would take it, or ValueError saying why not. Only a
+    change: never `show`, and only plain words."""
+    if not isinstance(words, list) or not words or not all(isinstance(w, str) for w in words):
+        raise ValueError("a change is a list of words")
+    if not all(PLAIN_WORD.fullmatch(word) for word in words):
+        raise ValueError("a word holds a character a setup command does not take")
+    parser = _Parser(prog="alfred", add_help=False)
+    add_parser(parser.add_subparsers(dest="command"), None)
+    try:
+        args = parser.parse_args(["setup"] + list(words))
+    except _Refused as exc:
+        raise ValueError(str(exc))
+    if args.action == "show":
+        raise ValueError("show changes nothing")
+    return Proposal(words, args)
+
+
+def read_proposals(path):
+    """The changes out/setup.json proposes, and what was wrong with the rest; the file is
+    removed, so each proposal is shown once."""
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return [], []
+    except ValueError:
+        path.unlink()
+        return [], ["out/setup.json is not JSON"]
+    path.unlink()
+    if not isinstance(doc, dict) or doc.get("schema") != PROPOSALS_SCHEMA or \
+            not isinstance(doc.get("changes"), list):
+        return [], ["out/setup.json is not %s" % PROPOSALS_SCHEMA]
+    found, problems = [], []
+    for words in doc["changes"][:MAX_PROPOSALS]:
+        try:
+            found.append(proposal(words))
+        except ValueError as exc:
+            problems.append("%s: %s" % (" ".join(map(str, words)) if isinstance(words, list) else words, exc))
+    if len(doc["changes"]) > MAX_PROPOSALS:
+        problems.append("only the first %d changes were shown" % MAX_PROPOSALS)
+    return found, problems
 
 
 def add_parser(sub, func) -> None:

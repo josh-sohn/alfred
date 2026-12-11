@@ -1,15 +1,17 @@
 """The list: merging check results, the person's actions, rendering, notifications."""
 
+import io
 import re
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 import helpers  # noqa: F401
-from helpers import fixture
+from helpers import fixture, item_view
 
 from alfred import merge, notify, sources
 from alfred.harness import claude
-from alfred.render import clean, render_detail, render_list
+from alfred.render import clean, render_list
 from alfred.state import iso
 
 T0 = "2026-01-05T10:00:00Z"
@@ -124,15 +126,17 @@ class MergeTest(unittest.TestCase):
         up["draft"].update(text="Sure, [which day works?]", needs_input=False)
         merge.apply_result(doc, result(up), T0, T0)
         self.assertTrue(doc["items"][0]["draft"]["needs_input"])
-        self.assertIn("needs your input", render_detail(doc["items"][0]))
+        self.assertIn("needs your input", item_view(doc["items"][0]))
 
     def test_draft_is_stored_as_the_screen_shows_it(self):
         doc = {"items": []}
         up = upsert()
-        up["draft"]["text"] = "\nSure,\u200b  Thursday\u202e.\tThanks \n\nSam\n"
+        up["draft"]["text"] = "\nSure,\u200b  Thursday\u202e.\tThanks \ufdd0\n\nSam\n"
         merge.apply_result(doc, result(up), T0, T0)
         self.assertEqual(doc["items"][0]["draft"]["text"], "Sure, Thursday. Thanks\n\nSam")
-        self.assertIn("  Sure, Thursday. Thanks\n  \n  Sam", render_detail(doc["items"][0]))
+        lines = [line.strip(" │") for line in item_view(doc["items"][0]).splitlines()]
+        at = lines.index("Sure, Thursday. Thanks")
+        self.assertEqual(lines[at:at + 3], ["Sure, Thursday. Thanks", "", "Sam"])
 
     def test_a_sent_reply_is_not_offered_again_when_the_thread_moves_on(self):
         doc = {"items": []}
@@ -227,19 +231,33 @@ class RenderTest(unittest.TestCase):
 
     def test_list_and_detail(self):
         doc = {"items": []}
-        merge.apply_result(doc, result(upsert(where="#example", asked_at=T0)), T0, T0)
+        merge.apply_result(doc, result(upsert(where="#example", asked_at="2026-01-05T09:00:00.000+01:00")),
+                           T0, T0)
         now = datetime(2026, 1, 6, 10, tzinfo=timezone.utc)
         text = render_list(doc, {"last_result": {"ok": True, "at": T0}}, now)
         self.assertIn("1 needs you", text)
         self.assertIn("needs your choice", text)
-        self.assertIn("(#example, 24h)", text)
-        detail = render_detail(doc["items"][0])
-        self.assertIn("Sure, Thursday.", detail)
-        merge.apply_result(doc, result(upsert(last="2.0", where="#example", refs={
+        self.assertIn("(#example, 26h)", text)
+        self.assertIn("Sure, Thursday.", item_view(doc["items"][0]))
+        merge.apply_result(doc, result(upsert(last="2.0", where="#example", asked_at="yesterday", refs={
             "channel_id": "C0000000001", "thread_ts": "1.0"})), T1, T1)
-        self.assertIn("Draft, replying in C0000000001, thread 1.0:", render_detail(doc["items"][0]))
+        self.assertIn("(#example, 24h)", render_list(doc, {}, now))  # no time it can read: since first seen
+        self.assertIn("DRAFT  →  Slack · #example · in ", item_view(doc["items"][0]))
         empty = render_list({"items": []}, {}, now)
         self.assertIn("Nothing needs you", empty)
+
+    def test_a_time_stored_by_an_older_alfred_is_read(self):
+        # The version before stored asked_at as the model wrote it: valid ISO 8601 UTC with
+        # milliseconds or an offset. Asked 09:00 UTC, now 10:00 UTC: one hour of waiting.
+        now = datetime(2026, 1, 5, 10, tzinfo=timezone.utc)
+        for stamp in ("2026-01-05T09:00:00.123Z", "2026-01-05T09:00:00+00:00",
+                      "2026-01-05T10:00:00+01:00"):
+            doc = {"items": []}
+            merge.apply_result(doc, result(upsert(where="#example")), T0, T0)
+            doc["items"][0]["asked_at"] = stamp
+            self.assertTrue(merge.housekeeping(doc, now))
+            self.assertIn("(#example, 1h)", render_list(doc, {}, now), stamp)
+            self.assertFalse(merge.housekeeping(doc, now))
 
     def test_the_list_shows_each_fact_and_its_link_whole(self):
         # The README promises every fact under its item "with the link it came from", so the
@@ -268,14 +286,32 @@ class NotifyTest(unittest.TestCase):
 
     def test_command_choice(self):
         which = {"herdr": "/x/herdr", "osascript": "/x/osascript"}.get
-        cmd = notify.command_for("Alfred", "2 new", env={"HERDR_PANE_ID": "p1"}, platform="darwin", which=which)
-        self.assertEqual(cmd[:3], ["herdr", "notification", "show"])
+        herdr_pane = {"HERDR_ENV": "1", "HERDR_BIN_PATH": "/x/herdr-0000", "HERDR_PANE_ID": "p0000"}
+        cmd = notify.command_for("Alfred", "2 new", env=herdr_pane, platform="darwin", which=which)
+        self.assertEqual(cmd, ["/x/herdr-0000", "notification", "show", "Alfred", "--body", "2 new",
+                               "--sound", "none"])
+        # only inside a herdr pane, with all three of herdr's variables
+        cmd = notify.command_for("Alfred", "2 new", env={"HERDR_PANE_ID": "p0000"}, platform="darwin",
+                                 which=which)
+        self.assertEqual(cmd[0], "osascript")
         cmd = notify.command_for("Alfred", 'say "hi"', env={}, platform="darwin", which=which)
         self.assertEqual(cmd[0], "osascript")
         self.assertIn('\\"hi\\"', cmd[2])
         cmd = notify.command_for("Alfred", "x", env={}, platform="linux", which={"notify-send": "/x"}.get)
         self.assertEqual(cmd[0], "notify-send")
         self.assertIsNone(notify.command_for("Alfred", "x", env={}, platform="linux", which=lambda _: None))
+
+    def test_with_no_way_to_notify_the_bell_rings_on_stderr_never_on_stdout(self):
+        # A hook's stdout is the JSON the agent CLI reads, so a bell there would spoil it.
+        def fails(*args, **kwargs):
+            raise OSError("no notifier")
+
+        for command, run in ((None, fails), (["notify-send", "Alfred", "x"], fails)):
+            with mock.patch.object(notify, "command_for", return_value=command), \
+                    mock.patch.object(notify.sys, "stdout", io.StringIO()) as out, \
+                    mock.patch.object(notify.sys, "stderr", io.StringIO()) as err:
+                notify.notify("Alfred", "x", run=run)
+            self.assertEqual((out.getvalue(), err.getvalue()), ("", "\a"))
 
 
 if __name__ == "__main__":

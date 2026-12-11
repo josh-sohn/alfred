@@ -18,6 +18,14 @@ FAKE_CLAUDE_SCRIPT  JSON file: {"steps": [{"tool", "input", "response", "error",
                     "sleep" waits that many seconds after the steps, before the final result.
 It writes its argv to fake-argv.json and its pid to fake-pid in the working directory.
 Without a script it answers the doctor's probes (write probe.txt) or replies "ok".
+
+With --input-format stream-json it is the app's session: it reads one message per stdin line
+and answers each as one turn: the script's "turns" entry whose word appears in the message
+({"steps", "text"}), else "ok". It streams the text as partial messages, runs the Stop hooks
+from --settings at the end of each turn (a Stop hook's exit 2 runs them once more, as the real
+CLI sends the model back), reports each hook's output as a hook_response event, then the
+turn's result; on end of input it runs the SessionEnd hooks and exits. Each message it read is
+appended to fake-messages.jsonl in the working directory.
 """
 
 import json
@@ -36,9 +44,11 @@ def parse_args(argv):
     while i < len(argv):
         arg = argv[i]
         nxt = argv[i + 1] if i + 1 < len(argv) else None
-        if arg == "-p":
-            opts["prompt"] = nxt
-            i += 2
+        if arg == "-p":  # a flag; the prompt follows it unless input comes on stdin
+            if nxt is not None and not nxt.startswith("--"):
+                opts["prompt"] = nxt
+                i += 1
+            i += 1
         elif arg == "--tools":
             opts["tools"] = nxt
             i += 2
@@ -54,7 +64,8 @@ def parse_args(argv):
         elif arg == "--json-schema":
             opts["schema"] = json.loads(nxt)
             i += 2
-        elif arg in ("--output-format", "--permission-prompts", "--model"):
+        elif arg in ("--output-format", "--permission-prompts", "--model", "--input-format",
+                     "--session-id", "--resume"):
             opts[arg.lstrip("-")] = nxt
             i += 2
         else:
@@ -95,6 +106,85 @@ def substitute(value, cwd):
     return value
 
 
+def run_event_hooks(settings, name, event):
+    """Run every hook for event name; return [(exit code, stdout, stderr)]."""
+    results = []
+    for entry in ((settings or {}).get("hooks") or {}).get(name) or []:
+        for hook in entry.get("hooks") or []:
+            proc = subprocess.run(hook["command"], shell=True, input=json.dumps(event).encode(),
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            results.append((proc.returncode, proc.stdout.decode(errors="replace"),
+                            proc.stderr.decode(errors="replace")))
+            emit({"type": "system", "subtype": "hook_response", "hook_event": name,
+                  "stdout": proc.stdout.decode(errors="replace"), "exit_code": proc.returncode})
+    return results
+
+
+def run_step(opts, visible, cwd, tool, tool_input, step):
+    """One tool call as the CLI makes it: (result, is_error, denied)."""
+    if tool not in visible:
+        return "No such tool available: %s" % tool, True, True
+    blocked, decision = run_hooks(opts["settings"], tool, tool_input)
+    auto = decision == "allow" or tool in AUTO_ALLOWED or (
+        tool == "Read" and os.path.realpath(tool_input.get("file_path", "")).startswith(cwd))
+    if blocked:
+        return "PreToolUse:%s hook error: %s" % (tool, blocked), True, True
+    if decision == "ask" or (not auto and tool not in opts["allowed"]):
+        return "Permission for this tool use was denied.", True, True
+    if step.get("die"):
+        os._exit(1)
+    time.sleep(float(step.get("pause") or 0))
+    if tool == "Write":
+        with open(tool_input["file_path"], "w") as handle:
+            handle.write(tool_input.get("content", ""))
+        return "File created successfully", False, False
+    if tool == "Read":
+        with open(tool_input["file_path"]) as handle:
+            return handle.read(), False, False
+    if tool == "Bash":
+        proc = subprocess.run(tool_input["command"], shell=True, cwd=cwd,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        return proc.stdout.decode(errors="replace"), proc.returncode != 0, False
+    return step.get("response", "ok"), bool(step.get("error")), False
+
+
+def streaming(opts, visible, cwd, script):
+    """The app's session: one turn per message on stdin, hooks at each turn's end."""
+    session_id = opts.get("session-id") or opts.get("resume") or "fake-session"
+    for line in sys.stdin:
+        try:
+            message = json.loads(line)["message"]["content"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        with open(os.path.join(cwd, "fake-messages.jsonl"), "a") as handle:
+            handle.write(json.dumps(message) + "\n")
+        turn = {}
+        for word, chosen in (script.get("turns") or {}).items():
+            if word in message:
+                turn = substitute(chosen, cwd)
+                break
+        for number, step in enumerate(turn.get("steps") or []):
+            use_id = "toolu_s%04d" % number
+            emit({"type": "stream_event", "event": {"type": "content_block_start", "index": 0,
+                                                    "content_block": {"type": "tool_use", "name": step["tool"]}}})
+            result, error, _ = run_step(opts, visible, cwd, step["tool"], step.get("input") or {}, step)
+            emit({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": use_id, "content": result, "is_error": error}]}})
+        text = turn.get("text", "ok")
+        emit({"type": "stream_event", "event": {"type": "message_start"}})
+        for piece in (text[:len(text) // 2], text[len(text) // 2:]):
+            emit({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0,
+                                                    "delta": {"type": "text_delta", "text": piece}}})
+        stop = {"session_id": session_id, "hook_event_name": "Stop", "stop_hook_active": False}
+        if any(code == 2 for code, _, _ in run_event_hooks(opts["settings"], "Stop", stop)):
+            run_event_hooks(opts["settings"], "Stop", dict(stop, stop_hook_active=True))
+        emit({"type": "result", "subtype": "success", "is_error": False, "result": text,
+              "session_id": session_id})
+    run_event_hooks(opts["settings"], "SessionEnd", {"session_id": session_id,
+                                                     "hook_event_name": "SessionEnd", "reason": "other"})
+    return 0
+
+
 def main():
     opts = parse_args(sys.argv[1:])
     cwd = os.getcwd()
@@ -120,6 +210,8 @@ def main():
             if word in (opts.get("prompt") or ""):
                 script = chosen
                 break
+    if opts.get("input-format") == "stream-json":
+        return streaming(opts, visible, cwd, script)
     steps = list(script.get("steps") or [])
     prompt = opts.get("prompt") or ""
     probe = re.search(r"create the file probe\.txt .* containing exactly: (.*?)\. Do nothing else", prompt)
@@ -137,38 +229,10 @@ def main():
         use_id = "toolu_%04d" % number
         emit({"type": "assistant", "message": {"content": [
             {"type": "tool_use", "id": use_id, "name": tool, "input": tool_input}]}})
-        if tool not in visible:
-            result, error = "No such tool available: %s" % tool, True
-        else:
-            blocked, decision = run_hooks(opts["settings"], tool, tool_input)
-            auto = decision == "allow" or tool in AUTO_ALLOWED or (
-                tool == "Read" and os.path.realpath(tool_input.get("file_path", "")).startswith(cwd))
-            if blocked:
-                result, error = "PreToolUse:%s hook error: %s" % (tool, blocked), True
-                denials.append({"tool_name": tool, "tool_input": tool_input})
-            elif decision == "ask" or (not auto and tool not in opts["allowed"]):
-                result, error = "Permission for this tool use was denied.", True
-                denials.append({"tool_name": tool, "tool_input": tool_input})
-            else:
-                if step.get("die"):
-                    os._exit(1)
-                time.sleep(float(step.get("pause") or 0))
-                error = False
-                if tool == "Write":
-                    with open(tool_input["file_path"], "w") as handle:
-                        handle.write(tool_input.get("content", ""))
-                    result = "File created successfully"
-                elif tool == "Read":
-                    with open(tool_input["file_path"]) as handle:
-                        result = handle.read()
-                elif tool == "Bash":
-                    proc = subprocess.run(tool_input["command"], shell=True, cwd=cwd,
-                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-                    result, error = proc.stdout.decode(errors="replace"), proc.returncode != 0
-                else:
-                    result = step.get("response", "ok")
-                    error = bool(step.get("error"))
-                delivered = delivered or tool == "StructuredOutput"
+        result, error, denied = run_step(opts, visible, cwd, tool, tool_input, step)
+        if denied and tool in visible:
+            denials.append({"tool_name": tool, "tool_input": tool_input})
+        delivered = delivered or (tool == "StructuredOutput" and not denied)
         emit({"type": "user", "message": {"content": [
             {"type": "tool_result", "tool_use_id": use_id, "content": result, "is_error": error}]}})
 

@@ -2,9 +2,10 @@
 source's interval, on the working days and hours in config.ini, and wakes the session only when
 something is new, naming which sources.
 
-It runs as the session's background hook (`alfred hook wake`): the agent CLI starts it after
-each turn and wakes the idle session when it exits 2, with its message. One watcher runs at a
-time; one that finds another already watching leaves. Each look is a small unattended session
+In the app it runs in a thread of the app (alfred/app/watching.py), which hands the news to the
+session when it is idle. In the chat it runs as the session's background hook (`alfred hook
+wake`): the agent CLI starts it after each turn and wakes the idle session when it exits 2,
+with its message. One watcher runs at a time; one that finds another already watching leaves. Each look is a small unattended session
 on a fast model that may call only that source's probe tools and returns a count and the time of
 the newest thing, never text. Alfred keeps only those, in probes.json, and deletes the look's
 run folder.
@@ -20,15 +21,14 @@ from __future__ import annotations
 
 import shutil
 import time
-from datetime import datetime, timedelta, timezone
-from email.utils import parsedate_to_datetime
+from datetime import timedelta
 
 from alfred import check, notify, orchestrator, session
 from alfred import config as config_mod
 from alfred.jsonschema import load_schema, validate
 from alfred.paths import REPO_DIR
-from alfred.state import (Busy, DirLock, Store, iso, now_utc, parse_iso, read_json, same_process,
-                          write_json)
+from alfred.state import (Busy, DirLock, Store, iso, now_utc, parse_iso, parse_moment, read_json,
+                          same_process, write_json)
 
 HOOK_TIMEOUT_SECONDS = 8 * 3600
 HEARTBEAT_AFTER_SECONDS = HOOK_TIMEOUT_SECONDS - 15 * 60
@@ -47,29 +47,6 @@ def in_hours(now_local, days, hours) -> bool:
     """Is it a working day and hour? hours is (start, end) in minutes of the day, end excluded."""
     minute = now_local.hour * 60 + now_local.minute
     return now_local.weekday() in days and hours[0] <= minute < hours[1]
-
-
-def parse_moment(text):
-    """A time as a look reports it: ISO 8601, epoch seconds or milliseconds, or a mail date
-    (RFC 2822). None if none of these."""
-    text = str(text or "").strip()
-    if not text:
-        return None
-    try:
-        number = float(text)
-    except ValueError:
-        try:
-            moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
-        except ValueError:
-            try:
-                moment = parsedate_to_datetime(text)
-            except (TypeError, ValueError, IndexError):
-                return None
-        return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
-    try:
-        return datetime.fromtimestamp(number / 1000 if number > 1e11 else number, timezone.utc)
-    except (OverflowError, OSError, ValueError):
-        return None
 
 
 def probe_schema():
@@ -156,7 +133,10 @@ def watch(paths, cfg, event, clock=None, notifier=notify.notify, look=probe):
 
 
 class Watcher:
-    def __init__(self, paths, cfg, state, clock, notifier, look):
+    """Watches for the session that was open when it started. stop, an optional
+    threading.Event, ends it early (the app quitting)."""
+
+    def __init__(self, paths, cfg, state, clock, notifier, look, stop=None):
         self.paths = paths
         self.cfg = cfg
         self.session_id = state.get("session_id")
@@ -165,6 +145,7 @@ class Watcher:
         self.clock = clock
         self.notifier = notifier
         self.look = look
+        self.stop = stop
 
     def alive(self) -> bool:
         """The session that started this watcher is still the open one."""
@@ -173,8 +154,8 @@ class Watcher:
                 and not state.get("ended_at") and same_process(self.owner, self.owner_started))
 
     def is_set(self) -> bool:
-        """The cancel signal for a look: stop it when the session is gone."""
-        return not self.alive()
+        """The cancel signal for a look: stop it when the session is gone or the app quits."""
+        return (self.stop is not None and self.stop.is_set()) or not self.alive()
 
     def run(self):
         while self.alive():
@@ -216,7 +197,7 @@ class Watcher:
             entry = looks.setdefault(name, {})
             interval = cfg.sources[name].interval_minutes or found.source.interval_minutes
             tried = max(parse_iso(entry.get("tried_at")) or started, started)
-            if tried + timedelta(minutes=interval) > now or not self.alive():
+            if tried + timedelta(minutes=interval) > now or self.is_set():
                 continue
             since = max(parse_iso(entry.get("looked_at")) or started, started) - \
                 timedelta(minutes=OVERLAP_MINUTES)

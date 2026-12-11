@@ -70,6 +70,9 @@
               "to": {"type": "string", "minLength": 1, "description": "the source the reply goes through (its drafts_to says how), or none"},
               "audience": {"type": "string", "enum": ["internal", "external"]},
               "based_on": {"type": "string"},
+              "recipients": {"type": "array", "items": {"type": "string"},
+                             "description": "a mail reply's recipients; for one not yet in the mailbox, who Alfred addresses it to when the person chooses to create it"},
+              "subject": {"type": "string"},
               "gmail_draft_id": {"type": "string"},
               "url": {"type": "string"}
             }

@@ -13,7 +13,7 @@ import helpers  # noqa: F401
 from helpers import REPO, TempHome, fixture
 
 from alfred import config as config_mod
-from alfred import session, state, watcher
+from alfred import merge, session, state, watcher
 from alfred.render import render_list
 from alfred.state import DirLock, Store, now_utc
 
@@ -99,11 +99,50 @@ def write_result(paths, result):
     (paths.session_work / "out" / "result.json").write_text(json.dumps(result))
 
 
-def record_create(paths, draft_id="r0000001", thread="t0000001"):
+def record_create(paths, draft_id="r0000001", thread="t0000001", answer=None, **args):
     session.on_record(paths, None, event(
         paths, tool_name=CREATE,
-        tool_input={"replyToMessageId": "m0000001", "to": ["pat@example.com"], "body": "Thursday at 10 works."},
-        tool_response=[{"type": "text", "text": json.dumps({"id": draft_id, "threadId": thread})}]))
+        tool_input=dict({"replyToMessageId": "m0000001", "to": ["pat@example.com"],
+                         "body": "Thursday at 10 works."}, **args),
+        tool_response=[{"type": "text", "text": json.dumps(dict({"id": draft_id, "threadId": thread},
+                                                                **(answer or {})))}]))
+
+
+class AppSessionTest(unittest.TestCase):
+    """The session behind the app: the app's own code makes every write, so the session can run
+    no setup or send command and call no draft tool; only the lookup commands the person named."""
+
+    def test_the_guard_allows_lookups_only(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            reader = home.root / "reader-0000"
+            with open(paths.config_file, "a") as handle:
+                handle.write("\n[source.attio]\nmode = lookup\ncommand = %s\nsubcommands = search\n" % reader)
+            plan = session.plan_start(paths, session.APP, out=lambda line: None)
+            self.assertEqual(plan.command[plan.command.index("--tools") + 1], "Read,Write,Bash")
+            self.assertEqual(guard_answer(paths, "Bash", {"command": "%s search 'Example Co'" % reader}),
+                             (0, "allow"))
+            for command in (session.setup.command_prefix() + "ignore '#example-noise'",
+                            "%s 7f8 --text 'hi'" % session.send_command(), "%s record x" % reader):
+                self.assertEqual(guard(paths, "Bash", {"command": command}), 2, command)
+            self.assertEqual(guard(paths, CREATE, {"replyToMessageId": "m0000001", "body": "x"}), 2)
+            self.assertEqual(guard(paths, SEND, {"channel_id": "C0000000001", "message": "hi"}), 2)
+            self.assertEqual(guard(paths, "Write", {"file_path": str(paths.session_work / "out" / "setup.json")}), 0)
+
+
+    def test_a_result_cannot_close_an_item_in_the_app(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            session.plan_start(paths, session.APP, out=lambda line: None)
+            full = fixture("check-script.json")["structured"]
+            slack = full["upsert"][0]
+            write_result(paths, dict(full, upsert=[slack]))
+            self.assertEqual(session.on_stop(paths, cfg, event(paths))[0], 0)
+            write_result(paths, dict(full, upsert=[], close=[], skip=[], sources=[],
+                                     actions=[{"key": slack["key"], "action": "acknowledge"}]))
+            self.assertEqual(session.on_stop(paths, cfg, event(paths))[0], 0)
+            item = merge.find(Store(paths).load_items(), slack["key"])
+            self.assertEqual(item["status"], "awaiting_choice")
 
 
 class StartTest(unittest.TestCase):
@@ -166,7 +205,12 @@ class StartTest(unittest.TestCase):
             self.assertEqual(guard(paths, SEND, {"channel_id": "C0000000001", "message": "hi"}), 2)
             self.assertEqual(guard(paths, "Bash", {"command": "true"}), 2)
             self.assertEqual(guard(paths, CREATE, {"to": ["pat@example.com"], "body": "x"}), 2)
-            self.assertEqual(guard(paths, CREATE, {"replyToMessageId": "m0000001", "body": "x"}), 0)
+            reply = {"replyToMessageId": "m0000001", "to": ["pat@example.com"], "subject": "Re: Sync", "body": "x"}
+            self.assertEqual(guard(paths, CREATE, reply), 0)
+            for extra in ({"bcc": ["someone@example.com"]}, {"cc": ["someone@example.com"]},
+                          {"htmlBody": "<p>x</p>"}, {"attachments": ["synthetic.pdf"]},
+                          {"includeSignature": True}):
+                self.assertEqual(guard(paths, CREATE, dict(reply, **extra)), 2)
 
     def test_a_second_start_the_same_day_resumes_the_conversation(self):
         with TempHome() as home:
@@ -436,14 +480,62 @@ class HookTest(unittest.TestCase):
             self.assertEqual(gmail_draft(paths), "r0000001")
             self.assertEqual(unshown(paths), [])
 
+    def claimed_draft(self, paths, cfg, claimed="r0000001", **item):
+        """End a turn whose result claims a mail draft id; return the mail item as listed."""
+        result = fixture("check-script.json")["structured"]
+        result["upsert"][1].update(item)
+        result["upsert"][1]["draft"]["gmail_draft_id"] = claimed
+        write_result(paths, result)
+        self.assertEqual(session.on_stop(paths, cfg, event(paths))[0], 0)
+        return merge.find(Store(paths).load_items(), "gmail:t0000001")
+
     def test_a_draft_id_no_create_call_of_the_session_made_is_not_shown(self):
         with TempHome() as home:
             paths, cfg = setup(home)
             started(paths)
-            write_result(paths, fixture("check-script.json")["structured"])
-            self.assertEqual(session.on_stop(paths, cfg, event(paths))[0], 0)
-            gmail = [i for i in Store(paths).load_items()["items"] if i["source"] == "gmail"][0]
-            self.assertEqual(gmail["draft"]["gmail_draft_id"], "")
+            self.assertEqual(self.claimed_draft(paths, cfg)["draft"]["gmail_draft_id"], "")
+            # nor is one created on another thread, or an id only the answer's text holds
+            record_create(paths, "r0000002", "t0000099")
+            self.assertEqual(self.claimed_draft(paths, cfg, "r0000002")["draft"]["gmail_draft_id"], "")
+            self.assertEqual(unshown(paths), ["r0000002"])
+            record_create(paths, answer={"message": {"body": "Thursday works. r0000077"}})
+            self.assertEqual(self.claimed_draft(paths, cfg, "r0000077")["draft"]["gmail_draft_id"], "")
+
+    def test_the_list_shows_the_mail_draft_the_create_call_wrote(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            started(paths)
+            record_create(paths, to=["pat@example.com", "sam@example.com"], subject="Re: Sync",
+                          body="Thursday at 10 works. Bringing the numbers.")
+            draft = self.claimed_draft(paths, cfg)["draft"]
+            self.assertEqual((draft["gmail_draft_id"], draft["text"], draft["subject"]),
+                             ("r0000001", "Thursday at 10 works. Bringing the numbers.", "Re: Sync"))
+            shown = render_list(Store(paths).load_items(), {}, now_utc())
+            self.assertTrue(any(line.endswith("draft in Gmail") for line in shown.splitlines()), shown)
+            self.assertIn("Gmail draft to pat@example.com, sam@example.com\n", shown + "\n")
+
+    def test_a_second_draft_where_one_stands_is_recorded_not_dropped(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            started(paths)
+            record_create(paths)
+            self.claimed_draft(paths, cfg)
+            record_create(paths, "r0000002", body="A second reply.")
+            item = self.claimed_draft(paths, cfg, "r0000002", last_activity="m0000002")
+            self.assertEqual(item["draft"]["gmail_draft_id"], "r0000001")
+            self.assertEqual(unshown(paths), ["r0000002"])
+
+    def test_a_draft_for_an_item_dismissed_during_the_turn_is_recorded(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            started(paths)
+            item = self.claimed_draft(paths, cfg, "")
+            record_create(paths)
+            Store(paths).update_items(
+                lambda doc: merge.set_status(doc, item["id"], "dismissed", "2999-01-01T00:00:00Z"))
+            item = self.claimed_draft(paths, cfg, last_activity="m0000002")
+            self.assertEqual((item["status"], item["draft"]["gmail_draft_id"]), ("dismissed", ""))
+            self.assertEqual(unshown(paths), ["r0000001"])
 
     def test_a_result_that_does_not_validate_goes_back_once(self):
         with TempHome() as home:

@@ -10,8 +10,8 @@ still carries the exact words of an internal fact, found now or in an earlier re
 same item, Alfred takes them out of the stored draft, leaving a bracketed question, or, for a
 mail draft already in the mailbox, which Alfred never changes, warns about it.
 
-This is a best-effort hint on the drafts a check or the session returns. A redraft written
-from the pane or `alfred redraft` is not checked again; it only drops the old warnings. The
+This is a best-effort hint on the drafts a check or the session returns. A fresh draft written
+by Alfred's own step (redraft.py) is not checked again; it only drops the old warnings. The
 real safeguard is that nothing goes anywhere without the person seeing the exact text first:
 a chat reply is sent only after their yes for that text, and a mail draft stays in their
 mailbox until they send it themselves.

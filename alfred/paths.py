@@ -91,8 +91,9 @@ class Paths:
         return self.state_dir / "state.lock"
 
     @property
-    def watch_lock(self) -> Path:
-        return self.state_dir / "watch.lock"
+    def app_lock(self) -> Path:
+        """Held by the app while it runs, so one app watches and acts at a time."""
+        return self.state_dir / "app.lock"
 
     # The session the person starts with `alfred start`. Only work/ is the model's folder.
     @property

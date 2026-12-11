@@ -10,11 +10,11 @@ import unittest
 from unittest import mock
 
 import helpers  # noqa: F401
-from helpers import FIXTURES, REPO, TempHome, alfred_signals, process_gone, signal_when
+from helpers import FIXTURES, REPO, TempHome, alfred_signals, item_view, press, process_gone, signal_when
 
 from alfred import config as config_mod
-from alfred import merge, review
-from alfred.render import render_detail, render_list
+from alfred import merge
+from alfred.render import render_list
 from alfred.send import send_item
 from alfred.state import Store, iso, now_utc, write_json
 
@@ -94,6 +94,10 @@ from alfred.state import Store
 paths = Paths.from_env()
 send_item(paths, config.load(paths.config_file), Store(paths).load_items()["items"][0])
 """
+
+
+def awaiting_choice(store):
+    return [item for item in merge.visible(store.load_items()) if item["status"] == "awaiting_choice"]
 
 
 def events(paths, kind):
@@ -239,7 +243,7 @@ class SendTest(unittest.TestCase):
             item = store.load_items()["items"][0]
             self.assertEqual(item["status"], "waiting_on_you")
             self.assertIs(item["sent"]["confirmed"], False)
-            self.assertEqual(review.pending(store.load_items()), [])
+            self.assertEqual(awaiting_choice(store), [])
             again = send_item(paths, cfg, item)
             self.assertIn("may already have gone", again.message)
             self.assertEqual(len(send_runs(paths)), 1)
@@ -313,12 +317,12 @@ class SendTest(unittest.TestCase):
             self.assertIn("may have been sent", result.message)
             item = store.load_items()["items"][0]
             self.assertEqual(item["status"], "waiting_on_you")
-            self.assertEqual(review.pending(store.load_items()), [])
+            self.assertEqual(awaiting_choice(store), [])
             self.assertEqual(len(events(paths, "send_unknown")), 1)
             doc = store.load_items()
             self.assertIn("may have been sent", render_list(doc, {}, now_utc()))
             self.assertNotIn("you're sending it", render_list(doc, {}, now_utc()))
-            self.assertIn("may have been sent, check first", render_detail(doc["items"][0]))
+            self.assertIn("may have been sent already", item_view(doc["items"][0]))
 
             # Offered again later (say a check reopened it): s must not send it blindly.
             store.update_items(lambda d: d["items"][0].update(status="awaiting_choice"))
@@ -329,31 +333,52 @@ class SendTest(unittest.TestCase):
             self.assertEqual(events(paths, "sent"), [])
 
 
-class ReviewSendTest(unittest.TestCase):
-    def test_send_key_sends_what_was_shown_and_reshows_a_changed_draft(self):
-        from test_review_and_watch import FakeActions, ScriptedTerminal
+class AppSendTest(unittest.TestCase):
+    def test_option_1_sends_what_was_shown_and_reshows_a_changed_draft(self):
+        from alfred.app.app import App, Effects
 
         new_text = "Thursday works, thanks."
         with TempHome() as home:
             paths, cfg, store, item = seed(home)
             script(home, [READ, send_step(new_text)], "sent")
 
-            class Actions(FakeActions):
-                shown = []
+            class Shown(Effects):
+                texts = []
 
                 @classmethod
-                def send(cls, paths_, cfg_, shown):
-                    cls.shown.append(shown["draft"]["text"])
-                    if len(cls.shown) == 1:  # a check merges a new draft while the person reads
+                def send(cls, paths_, cfg_, shown, cancel):
+                    cls.texts.append(shown["draft"]["text"])
+                    if len(cls.texts) == 1:  # a check merges a new draft while the person reads
                         change_draft(store, item, text=new_text)
-                    return send_item(paths_, cfg_, shown)
+                    return Effects.send(paths_, cfg_, shown, cancel)
 
-            term = ScriptedTerminal(keys=["s", "s"])
-            self.assertEqual(review.run_review(paths, cfg, term, Actions), 1)
-            self.assertEqual(Actions.shown, [TEXT, new_text])
-            self.assertTrue(any("changed since it was shown" in line for line in term.output))
+            app = App(paths, cfg, effects=Shown)
+            press(app, "enter", "r", "1")
+            self.assertEqual((app.screen, app.toast[1]), ("respond", "warn"))
+            self.assertIn("changed since it was shown", app.toast[0])
+            self.assertIn(new_text, " ".join(app.render(115, 30).text().split()))
+            press(app, "1")
+            self.assertEqual(Shown.texts, [TEXT, new_text])
             self.assertEqual(len(send_runs(paths)), 1)
             self.assertEqual([e["text"] for e in events(paths, "sent")], [new_text])
+            self.assertEqual(store.load_items()["items"][0]["status"], "sent")
+            self.assertEqual((app.screen, app.rows), ("list", []))
+            self.assertIn("off the list", app.toast[0])
+
+    def test_a_draft_stored_by_an_older_alfred_is_sent_as_the_screen_shows_it(self):
+        from alfred.app.app import App
+
+        # The version before kept characters this Python cannot name, which the screen hides.
+        stored = TEXT.replace("review", "\ufdd0 review") + " \ufdd0"
+        with TempHome() as home:
+            paths, cfg, store, item = seed(home)
+            change_draft(store, item, text=stored)
+            script(home, [READ, send_step(stored), send_step(TEXT)], "sent")
+            app = App(paths, cfg)
+            press(app, "enter", "r")
+            self.assertIn(TEXT, " ".join(app.render(115, 30).text().split()))
+            press(app, "1")
+            self.assertEqual([e["text"] for e in events(paths, "sent")], [TEXT])
             self.assertEqual(store.load_items()["items"][0]["status"], "sent")
 
 
