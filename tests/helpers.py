@@ -22,9 +22,8 @@ FAKE_CLAUDE = REPO / "tests" / "fakes" / "fake_claude.py"
 def item_view(item, width=115):
     """The app's view of one item, as text: what the person reads before choosing."""
     from alfred.app import views
-    from alfred.state import now_utc
 
-    return views.detail(item, width - 34, now_utc()).text()
+    return views.detail(item, width - 34).text()
 
 
 def settle(app, wait=60.0):

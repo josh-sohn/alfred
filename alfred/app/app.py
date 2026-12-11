@@ -125,6 +125,7 @@ class App:
         self.now = self.now_fn()
         canvas = views.draw(self, cols, rows)
         self.scroll = min(self.scroll, canvas.scroll_limit)
+        self.talk_scroll = min(self.talk_scroll, canvas.talk_scroll_limit)
         return canvas
 
     # The list.
@@ -565,6 +566,8 @@ class App:
         elif name == "exited":
             self.exited = value or "it stopped"
             self.watching = False
+            self.redrafting = None
+            self.talking = None
             self.say("Alfred's session ended: %s" % self.exited, "warn")
         elif name == "watch_news":
             self.add("note", value.replace("Alfred watcher: ", "").split(". Read")[0])

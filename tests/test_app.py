@@ -16,7 +16,7 @@ from helpers import FIXTURES, REPO, TempHome, press, settle
 
 from alfred import config as config_mod
 from alfred import herdr, merge, session
-from alfred.app import actions, art, model, views
+from alfred.app import actions, art, model, terminal, views
 from alfred.app.app import App, Effects
 from alfred.app.conversation import Conversation
 from alfred.app.watching import WatchThread
@@ -351,6 +351,58 @@ class ChangeTest(unittest.TestCase):
             press(app, "1")
             self.assertEqual(Recording.sent, ["Signing off Friday."])
 
+    def test_a_key_acts_on_the_screen_drawn_before_it_not_on_a_draft_that_came_after(self):
+        conversation = StubConversation()
+        with TempHome() as home:
+            paths, app = app_for(home, conversation=conversation)
+            press(app, "down", "enter", "r", "2", *"shorter please", "enter")
+            drawn = []
+
+            class Screen:
+                keys = iter(["1", "esc", "q"])
+
+                def getmaxyx(self):
+                    return 26, 115
+
+                def keypad(self, flag):
+                    pass
+
+                def timeout(self, ms):
+                    pass
+
+                def addstr(self, y, x, text, attr):
+                    drawn[-1].append(text)
+
+                def noutrefresh(self):
+                    drawn.append([])
+
+                def get_wch(self):
+                    key = next(self.keys)
+                    if key == "1":  # the new draft lands while the person presses 1 on the old one
+                        Store(paths).update_items(
+                            lambda doc: merge.find(doc, SLACK)["draft"].update(text="Signing off Friday."))
+                        app.events.put(("turn_end", ("change", True, "Made it shorter.")))
+                    return key
+
+            drawn.append([])
+            with mock.patch.object(terminal.curses, "curs_set"), \
+                    mock.patch.object(terminal.curses, "has_colors", return_value=False), \
+                    mock.patch.object(terminal.curses, "doupdate"):
+                terminal._loop(Screen(), app, None)
+            settle(app)
+            self.assertEqual(Recording.sent, [])
+            self.assertIn("Signing off Friday.", " ".join(" ".join(frame) for frame in drawn))
+
+    def test_a_session_that_ends_during_a_change_leaves_the_item_answerable(self):
+        conversation = StubConversation()
+        with TempHome() as home:
+            _, app = app_for(home, conversation=conversation)
+            press(app, "down", "enter", "r", "2", *"shorter please", "enter")
+            app.handle(("exited", "it stopped"))
+            press(app, "1")
+            self.assertNotIn("still redrafting", app.toast[0])
+            self.assertEqual(Recording.sent, [CHAT_TEXT])
+
     def test_an_unchanged_draft_says_so(self):
         conversation = StubConversation()
         with TempHome() as home:
@@ -383,6 +435,22 @@ class TalkTest(unittest.TestCase):
             self.assertIn("Sam Rivera", text)  # the list stays above
             press(app, "esc")
             self.assertEqual(app.screen, "list")
+
+    def test_scrolling_back_stops_at_the_first_line_and_comes_back_at_once(self):
+        with TempHome() as home:
+            _, app = app_for(home, conversation=StubConversation())
+            for number in range(40):
+                app.add("alfred", "line %02d" % number)
+            press(app, "t", *["pgup"] * 30)
+            text = screen(app)
+            self.assertIn("alfred  line 00", text)
+            self.assertIn("Ask Alfred anything", text)  # the input row is not drawn over
+            top = app.talk_scroll
+            self.assertLess(top, 30 * 5)
+            press(app, "pgdn")
+            screen(app)
+            self.assertEqual(app.talk_scroll, top - 5)
+            self.assertNotIn("alfred  line 00", screen(app))
 
     def test_without_a_session_talk_says_where_alfred_runs(self):
         with TempHome() as home:

@@ -127,6 +127,7 @@ def _loop(screen, app, base_bg) -> None:
         curses.use_default_colors()
     palette = Palette(theme.styles(base_bg), base_bg)
     while True:
+        app.pump()
         rows, cols = screen.getmaxyx()
         app.aspect = cell_aspect() or app.aspect
         paint(screen, app.render(cols, rows), palette)
@@ -134,7 +135,6 @@ def _loop(screen, app, base_bg) -> None:
             raw = screen.get_wch()
         except curses.error:
             raw = None  # no key within the tick
-        app.pump()
         name = key_name(raw) if raw is not None else None
         if name is not None and not app.key(name):
             return

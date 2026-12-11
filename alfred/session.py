@@ -378,6 +378,8 @@ def on_stop(paths, cfg, event, notifier=None):
     result, code, message = _read_result(paths, out / "result.json", event)
     if code == 2:
         return code, message
+    if result is not None and mode(paths) == APP:
+        result.pop("actions", None)
     said = [message]
     if result is not None or _held(paths):
         try:

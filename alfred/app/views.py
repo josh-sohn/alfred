@@ -32,6 +32,7 @@ def draw(state, cols, rows) -> Canvas:
     """The whole screen for the app's state."""
     canvas = Canvas(cols, rows)
     canvas.scroll_limit = 0  # how far the open item's pane can scroll, for the app to clamp to
+    canvas.talk_scroll_limit = 0  # how far back the talk drawer can scroll
     if cols < MIN_COLS or rows < MIN_ROWS:
         canvas.put(1, 0, cut("Alfred needs at least %dx%d; this pane is %dx%d." % (
             MIN_COLS, MIN_ROWS, cols, rows), cols - 2), "accent")
@@ -516,7 +517,8 @@ def talk_about(canvas, state, row, x, y, pane_w) -> None:
     canvas.put(left + 2, drawer, " TALK ABOUT #%d " % row.number, "drawer_a")
     shown = item_transcript(state, row, canvas.w - left).canvas()
     space = canvas.h - 3 - drawer
-    blit(canvas, shown, left, drawer + 1, max(0, shown.h - space - state.talk_scroll), space)
+    limit = canvas.talk_scroll_limit = max(0, shown.h - space)
+    blit(canvas, shown, left, drawer + 1, limit - min(state.talk_scroll, limit), space)
     input_line(canvas, state, x, "Ask about this item")
     pairs = [("↵", "send")]
     if state.talk_redraft == row.id and not state.talk_input:
@@ -578,7 +580,9 @@ def talk(canvas, state) -> None:
     canvas.put(2, drawer, " TALK ", "drawer_a")
     lines = transcript_lines(state, canvas.w)
     space = canvas.h - 3 - (drawer + 1)
-    shown = lines[max(0, len(lines) - space - state.talk_scroll):len(lines) - state.talk_scroll or None]
+    canvas.talk_scroll_limit = max(0, len(lines) - space)
+    end = len(lines) - min(state.talk_scroll, canvas.talk_scroll_limit)
+    shown = lines[max(0, end - space):end]
     y = drawer + 1
     for runs in shown:
         canvas.runs(0, y, runs)

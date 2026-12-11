@@ -13,7 +13,7 @@ import helpers  # noqa: F401
 from helpers import REPO, TempHome, fixture
 
 from alfred import config as config_mod
-from alfred import session, state, watcher
+from alfred import merge, session, state, watcher
 from alfred.render import render_list
 from alfred.state import DirLock, Store, now_utc
 
@@ -126,6 +126,21 @@ class AppSessionTest(unittest.TestCase):
             self.assertEqual(guard(paths, CREATE, {"replyToMessageId": "m0000001", "body": "x"}), 2)
             self.assertEqual(guard(paths, SEND, {"channel_id": "C0000000001", "message": "hi"}), 2)
             self.assertEqual(guard(paths, "Write", {"file_path": str(paths.session_work / "out" / "setup.json")}), 0)
+
+
+    def test_a_result_cannot_close_an_item_in_the_app(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            session.plan_start(paths, session.APP, out=lambda line: None)
+            full = fixture("check-script.json")["structured"]
+            slack = full["upsert"][0]
+            write_result(paths, dict(full, upsert=[slack]))
+            self.assertEqual(session.on_stop(paths, cfg, event(paths))[0], 0)
+            write_result(paths, dict(full, upsert=[], close=[], skip=[], sources=[],
+                                     actions=[{"key": slack["key"], "action": "acknowledge"}]))
+            self.assertEqual(session.on_stop(paths, cfg, event(paths))[0], 0)
+            item = merge.find(Store(paths).load_items(), slack["key"])
+            self.assertEqual(item["status"], "awaiting_choice")
 
 
 class StartTest(unittest.TestCase):

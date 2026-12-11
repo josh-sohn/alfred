@@ -38,8 +38,12 @@ def run(paths, popup=False) -> int:
     base_bg = None if reporter.active else theme.CHARCOAL
     if popup:
         app = App(paths, config_mod.load(paths.config_file), reporter=herdr.Herdr(env={}), popup=True)
-        terminal.run(app, base_bg)
-        app.shutdown()
+        try:
+            terminal.run(app, base_bg)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            app.shutdown()
         return 0
     try:
         lock = DirLock(paths.app_lock, stale_after=10 ** 9).acquire()
