@@ -57,7 +57,7 @@ def local_hhmm(stamp) -> str:
 
 
 def header(doc, status, watching, checking) -> str:
-    count = len(merge.visible(doc))
+    count = len(merge.checklist(doc))
     parts = ["Alfred", "%d %s you" % (count, "needs" if count == 1 else "need")]
     last = status.get("last_result") or {}
     if checking:
@@ -85,12 +85,13 @@ def _middle(title, where, waited, room) -> str:
     return clean(title, max(8, room - len(suffix))) + suffix
 
 
-def row(item, now, width) -> str:
+def row(item, now, width, number) -> str:
     label = source_label(item.get("source"))
     waited = age(item.get("asked_at") or item.get("first_seen_at"), now)
     if merge.reminded(item):
         waited = ", ".join(p for p in (waited, "reminded %dx" % merge.reminded(item)) if p)
-    left = "%-5s %-4s %-6s %-7s " % (item.get("urgency", ""), item["id"], label, item.get("kind", ""))
+    left = "%2d) %-5s %-4s %-6s %-7s " % (number, item.get("urgency", ""), item["id"], label,
+                                          item.get("kind", ""))
     room = max(20, width - len(left) - NOTE_WIDTH - 2)
     middle = _middle(clean(item.get("title")), clean(item.get("where"), 30), waited, room)
     line = ("%s%-*s  %s" % (left, room, middle[:room], note(item))).rstrip()
@@ -127,11 +128,11 @@ KEYS = "r:review o:open d:done x:dismiss f:redraft c:check p:prefs q:quit"
 
 def render_list(doc, status, now, width=100, watching=None, checking=None, message="") -> str:
     lines = [header(doc, status, watching, checking), ""]
-    items = merge.visible(doc)
+    items = merge.checklist(doc)
     if not items:
         lines.append("Nothing needs you right now.")
-    for item in items:
-        lines.append(row(item, now, width))
+    for number, item in enumerate(items, 1):
+        lines.append(row(item, now, width, number))
     error = status.get("last_error")
     if error and not (status.get("last_result") or {}).get("ok", True):
         lines += ["", "Last check failed: %s" % clean(error, width - 20)]

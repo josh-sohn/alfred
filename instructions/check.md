@@ -79,5 +79,6 @@ Return one JSON object matching `alfred.result.v1`; the schema is enforced.
   `audience`, `based_on`, and for mail `gmail_draft_id` and `url`).
 - `close`: `key` and `reason` (`answered`, `answered_by_other` or `gone`).
 - `skip`: `key` and `last_activity`.
+- `actions`: leave it out. Only the person chooses an action, in the session.
 
 If nothing needs the person, return empty lists. Write nothing outside the JSON.

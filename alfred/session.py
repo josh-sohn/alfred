@@ -110,7 +110,9 @@ def guard_rules(adapter, paths, resolved, lookups) -> dict:
         allow.update(found.lookup_rules())
     for found in resolved.values():
         allow.update(found.guard_rules("read"))
-        allow.update(found.guard_rules("draft"))
+        for tool, rule in found.guard_rules("draft").items():
+            # a draft in the mailbox only once the person chose to respond, with their yes
+            allow[tool] = dict(rule, decision="ask")
     return {"allow": allow, "counter_file": str(paths.session_dir / "guard-counts.json"),
             "log_file": str(paths.session_dir / "guard.log")}
 
@@ -222,11 +224,14 @@ def plan_start(paths, out=print):
         "record": (hook_command("record"), recorded_tools(reachable)),
         "end": (hook_command("end"), END_TIMEOUT_SECONDS),
     })
-    allow = set(rules["allow"]) - {adapter.SHELL_TOOL}
+    allow = {tool for tool, rule in rules["allow"].items() if tool != adapter.SHELL_TOOL
+             and (rule or {}).get("decision") != "ask"}
+    drafts = set()  # neither allowed nor removed: each call asks the person
     for name, found in reachable.items():
         if name not in cfg.sources or not cfg.sources[name].command:  # else read through its command
-            allow.update(found.tools("read") + found.tools("draft"))
-    deny = sorted(t for t in tools if adapter.is_connection_tool(t) and t not in allow)
+            allow.update(found.tools("read"))
+            drafts.update(found.tools("draft"))
+    deny = sorted(t for t in tools if adapter.is_connection_tool(t) and t not in allow | drafts)
     hhmm = now.astimezone().strftime("%H:%M")
     command = adapter.session_command(
         (RESUME_PROMPT if state["resumed"] else START_PROMPT) % hhmm,

@@ -37,6 +37,7 @@ class CheckReport:
         self.waiting = None
         self.dry_items = []
         self.dry_closes = []
+        self.actions = []  # (item, what Alfred did) for each action the person chose in the session
         self.sources = []
         self.run_dir = None
 
@@ -384,6 +385,7 @@ def _run(paths, cfg, adapter, store, run_dir, started, dry_run, cancel, report):
         result, error = parse_result(outcome)
         if error:
             return error
+        result.pop("actions", None)  # only the person chooses an action, in the session
         write_json(run_dir / "result.json", result)
         if dry_run:
             keep_watched(result, resolved)
@@ -429,6 +431,7 @@ def apply_checked(store, cfg, resolved, result, started, writes, report, event="
         summary = merge.apply_result(doc, result, iso(started), now_iso)
         for item in summary.new:
             item["asked"]["last_told_at"] = now_iso
+        report.actions = merge.apply_actions(doc, result.get("actions") or [], now_iso)
         reminded = remind.remind(doc, now, cfg, read_ok)
         return summary, unshown_drafts(doc, writes), reminded, remind.waiting(doc)
     report.summary, unshown, report.reminded, report.waiting = store.update_items(apply)

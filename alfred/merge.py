@@ -303,6 +303,41 @@ def visible(doc, include_closed=False):
         item.get("asked_at") or item.get("first_seen_at") or ""))
 
 
+def checklist(doc):
+    """What is open for the person, in the order the session and the pane number it: the open
+    items, oldest first, so a new one joins at the end, and items first seen together in the
+    order the result listed them."""
+    return sorted((item for item in doc.get("items", []) if item.get("status") in OPEN),
+                  key=lambda item: item.get("first_seen_at") or "")
+
+
+def apply_actions(doc, actions, now_iso) -> list:
+    """Apply the actions the person chose in the session; each closes its item, which leaves the
+    checklist and is not reminded again. acknowledge: nothing to do, dismissed. respond: done;
+    a mail reply only once its draft is in the mailbox, a Slack reply only once sent (else it
+    stays). myself: they write and send it themselves, done. Returns (item, what Alfred did)."""
+    done = []
+    for action in actions:
+        item = find(doc, action.get("key"))
+        if item is None or item.get("status") not in OPEN:
+            continue
+        draft = item.get("draft") or {}
+        if action.get("action") == "acknowledge":
+            set_status(doc, item["key"], "dismissed", now_iso, reason="acknowledged")
+            done.append((item, "acknowledged"))
+        elif action.get("action") == "myself":
+            set_status(doc, item["key"], "done", now_iso, reason="you send it yourself")
+            done.append((item, "yours to send"))
+        elif draft.get("to") == "gmail" and not draft.get("gmail_draft_id"):
+            done.append((item, "kept: no mail draft was written"))
+        elif draft.get("to") == "slack":
+            done.append((item, "kept: not sent"))
+        else:
+            set_status(doc, item["key"], "done", now_iso, reason="responded")
+            done.append((item, "responded"))
+    return done
+
+
 def kept_drafts(doc):
     """Threads whose Alfred mail draft still stands: key -> draft id. A thread gets a new draft
     only when its item was closed as answered, done or sent, which ends that round of the
@@ -312,7 +347,9 @@ def kept_drafts(doc):
 
 
 def open_snapshot(doc):
-    """What a check needs to know about items already on the list."""
+    """What a check needs to know about items already on the list, with each one's number on
+    the person's checklist (None once they chose an action for it)."""
+    numbers = {item["key"]: number for number, item in enumerate(checklist(doc), 1)}
     snapshot = []
     for item in doc.get("items", []):
         if item.get("status") in CLOSED:
@@ -320,6 +357,8 @@ def open_snapshot(doc):
         draft = item.get("draft") or {}
         snapshot.append({
             "id": item["id"], "key": item["key"], "source": item["source"], "kind": item["kind"],
+            "number": numbers.get(item["key"]), "urgency": item.get("urgency"),
+            "from": item.get("from", ""), "where": item.get("where", ""),
             "status": item["status"], "title": item.get("title", ""),
             "last_activity": item.get("last_activity", ""), "refs": item.get("refs") or {},
             "draft": {"to": draft.get("to"), "text": draft.get("text", ""),

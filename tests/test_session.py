@@ -14,6 +14,7 @@ from helpers import REPO, TempHome, fixture
 
 from alfred import config as config_mod
 from alfred import session, state, watcher
+from alfred.render import render_list
 from alfred.state import DirLock, Store, now_utc
 
 CREATE = "mcp__claude_ai_Gmail__create_draft"
@@ -115,7 +116,12 @@ class StartTest(unittest.TestCase):
             allowed = option(command, "--allowedTools").split(",")
             self.assertNotIn("Bash", allowed)  # every command asks the person
             denied = option(command, "--disallowedTools").split(",")
-            self.assertIn(CREATE, allowed)
+            # a mail draft is written only once the person chose to respond: each call asks them
+            self.assertNotIn(CREATE, allowed)
+            self.assertNotIn(CREATE, denied)
+            self.assertEqual(guard_answer(paths, CREATE, {"replyToMessageId": "m0000001",
+                                                          "to": ["pat@example.com"], "body": "Synthetic."}),
+                             (0, "ask"))
             self.assertIn("mcp__claude_ai_Slack__slack_list_user_channels", allowed)
             for tool in (SEND, "mcp__claude_ai_Gmail__send_message", "mcp__claude_ai_Gmail__update_draft",
                          "mcp__claude_ai_Gmail__delete_draft", "mcp__claude_ai_Notes__search"):
@@ -266,6 +272,56 @@ class HookTest(unittest.TestCase):
             self.assertEqual(set(seen["sources"]), {"slack", "gmail"})
             state = session.load_state(paths)
             self.assertEqual((state["turns"], state["calls_seen"]), (1, 1))
+
+    def test_an_item_leaves_the_checklist_after_each_action_and_mail_waits_for_respond(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            started(paths)
+            full = fixture("check-script.json")["structured"]
+            slack, mail = full["upsert"][:2]
+            other = dict(slack, key="slack:C0000000003:1700000000.000300", title="Synthetic third")
+            prepared = dict(mail, draft={"text": "Thursday at 10 works.", "to": "gmail"})  # no draft yet
+            write_result(paths, dict(full, upsert=[slack, prepared, other]))
+            self.assertEqual(session.on_stop(paths, cfg, event(paths))[0], 0)
+
+            def checklist():
+                snapshot = json.loads((paths.session_work / "open-items.json").read_text())
+                return [entry["key"] for entry in sorted(snapshot, key=lambda e: e["number"] or 99)
+                        if entry["number"]]
+            self.assertEqual(checklist(), [slack["key"], mail["key"], other["key"]])
+            shown = render_list(Store(paths).load_items(), {}, now_utc())
+            self.assertIn(" 1) ", shown)
+            self.assertIn("3 need you", shown)
+            self.assertNotIn("draft in Gmail", shown)  # the session wrote no mail draft
+            no_actions = dict(full, upsert=[], close=[], skip=[], sources=[])
+
+            # respond to the mail without the draft having been written: it stays
+            write_result(paths, dict(no_actions, actions=[{"key": mail["key"], "action": "respond"}]))
+            session.on_stop(paths, cfg, event(paths))
+            self.assertEqual(checklist(), [slack["key"], mail["key"], other["key"]])
+
+            # acknowledge
+            write_result(paths, dict(no_actions, actions=[{"key": slack["key"], "action": "acknowledge"}]))
+            session.on_stop(paths, cfg, event(paths))
+            self.assertEqual(checklist(), [mail["key"], other["key"]])
+
+            # respond to the mail once its draft is written, with the person's yes
+            record_create(paths)
+            write_result(paths, dict(no_actions, upsert=[mail], actions=[{"key": mail["key"], "action": "respond"}]))
+            session.on_stop(paths, cfg, event(paths))
+            self.assertEqual(checklist(), [other["key"]])
+
+            # they send it themselves
+            write_result(paths, dict(no_actions, actions=[{"key": other["key"], "action": "myself"}]))
+            session.on_stop(paths, cfg, event(paths))
+            self.assertEqual(checklist(), [])
+            items = {item["key"]: item for item in Store(paths).load_items()["items"]}
+            self.assertEqual([(items[key]["status"], items[key]["close_reason"]) for key in
+                              (slack["key"], mail["key"], other["key"])],
+                             [("dismissed", "acknowledged"), ("done", "responded"),
+                              ("done", "you send it yourself")])
+            self.assertEqual(items[mail["key"]]["draft"]["gmail_draft_id"], "r0000001")
+            self.assertIn("Nothing needs you right now.", render_list(Store(paths).load_items(), {}, now_utc()))
 
     def test_turns_that_end_while_a_check_runs_are_merged_later_with_their_own_start(self):
         with TempHome() as home:

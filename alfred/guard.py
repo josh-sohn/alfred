@@ -6,8 +6,9 @@ The harness passes the pending call as JSON on stdin ({"tool_name": ..., "tool_i
 Exit 2 blocks it and the message on stderr goes back to the model. Exit 0 lets it proceed: through
 the harness's own permission rules, or, for a command its rule gives a decision, with that
 decision printed on stdout ("ask": the person approves this one call in the CLI's permission
-prompt, whatever its permission mode; "allow": it runs without a prompt). Any tool without a
-rule is blocked, so a session can only call what Alfred listed for it.
+prompt, whatever its permission mode; "allow": it runs without a prompt). A rule gives a decision
+for its tool with "decision", or for each command with "commands". Any tool without a rule is
+blocked, so a session can only call what Alfred listed for it.
 
 This file is deliberately standalone (standard library only, no package imports) because the
 harness runs it with `python3 -I`, which ignores the environment and the current directory.
@@ -111,7 +112,9 @@ def check(rules, event):
         if not real or not (real == base or real.startswith(base + os.sep)):
             return _block("%s may only use files inside %s" % (tool, base)), None
 
-    decision = None
+    decision = rule.get("decision")
+    if decision is not None and decision not in DECISIONS:
+        return _block("%s: its rule has no decision Alfred knows" % tool), None
     commands = rule.get("commands")
     if commands is not None:
         decision = _decision(commands, args.get("command") or "")

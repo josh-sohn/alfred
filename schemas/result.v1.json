@@ -89,6 +89,18 @@
         }
       }
     },
+    "actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["key", "action"],
+        "additionalProperties": false,
+        "properties": {
+          "key": {"type": "string"},
+          "action": {"type": "string", "enum": ["acknowledge", "respond", "myself"]}
+        }
+      }
+    },
     "skip": {
       "type": "array",
       "items": {

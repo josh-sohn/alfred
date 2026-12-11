@@ -514,6 +514,20 @@ class CheckTest(unittest.TestCase):
             self.assertTrue(results[1]["is_error"])  # notes is not one of its subcommands
             self.assertTrue(results[2]["is_error"])  # nor is its connector used
 
+    def test_an_unattended_check_acts_for_nobody(self):
+        with TempHome() as home:
+            script = fixture("check-script.json")
+            script["structured"]["actions"] = [{"key": script["structured"]["upsert"][0]["key"],
+                                                "action": "acknowledge"}]
+            paths, cfg = setup(home, script)
+            report = run_check(paths, cfg)
+            self.assertTrue(report.ok, report.error)
+            item = Store(paths).load_items()["items"][0]
+            self.assertEqual(item["status"], "awaiting_choice")  # only the person acts, in the session
+            # and a check still writes its mail draft without a prompt, as before
+            rules = json.loads((last_run(paths) / "guard-rules.json").read_text())["allow"]
+            self.assertNotIn("decision", rules[CREATE])
+
     def test_missing_connection_is_reported(self):
         with TempHome() as home:
             tools = home.root / "tools.json"

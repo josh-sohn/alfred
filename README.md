@@ -201,6 +201,17 @@ replies wait in the list for your choice. Ask it about anything on the list or i
 Started again on the same day, it picks up that day's conversation, so a follow-up in a thread
 it saw earlier has that thread in mind.
 
+Every answer the session gives ends with what is open for you, as a numbered checklist, one
+line per item: how urgent, where, who, and the ask. The pane and `alfred list` show the same
+numbers. Alfred then offers to go through the items one by one: for each, what is asked and what
+its research found, with links, and your choice. Acknowledge closes it (nothing to do).
+Respond shows the draft; for mail, Alfred writes the draft to your mailbox only now, and your
+agent CLI asks you to approve that write. "I'll send it myself" shows the text to copy and
+closes the item. An item you chose for leaves the checklist at once and is not reminded again;
+the others keep their reminders. New items that arrive meanwhile join the end of the checklist.
+The session prepares research and draft text ahead of time, so a choice is quick, but it writes
+no mail draft until you choose respond; an unattended `alfred check` still writes its drafts.
+
 The session has no tool that sends. The commands it can run are `alfred setup`, and your
 agent CLI asks you to approve each run, and any read-only lookup commands you named in
 `config.ini`. It can read only its own folder and write only its `out/` folder; the guard

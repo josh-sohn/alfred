@@ -154,7 +154,8 @@ class BackoffTest(unittest.TestCase):
         self.assertEqual([i["key"] for i in merge.visible(doc)],
                          ["slack:C0000000001:2.0", SLACK])
         shown = render_list(doc, {}, T0 + timedelta(hours=2))
-        self.assertIn("reminded 1x)", shown.splitlines()[2])
+        reminded_id = merge.find(doc, "slack:C0000000001:2.0")["id"]
+        self.assertIn("reminded 1x)", [line for line in shown.splitlines() if reminded_id in line][0])
 
 
 class NoticeTest(unittest.TestCase):
