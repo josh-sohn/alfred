@@ -546,9 +546,9 @@ class App:
         here = self.open_id == row.id and self.screen in views.ITEM_SCREENS
         self.reload()
         if not here:
-            number = next((r.number for r in self.rows if r.id == row.id), row.number)
-            message = "#%d: %s" % (number, done.message)
+            message = "%s: %s" % (row.who, done.message)  # list numbers shift once an item leaves
             if done.changed:
+                number = next((r.number for r in self.rows if r.id == row.id), row.number)
                 message += " Open #%d to see the new text." % number
             self.say(message, "ok" if done.closed else "warn")
             return

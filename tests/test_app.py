@@ -349,7 +349,8 @@ class ItemFlowTest(unittest.TestCase):
             settle(app)
             self.assertEqual(Recording.sent, [CHAT_TEXT])
             self.assertEqual((app.screen, app.open_id, app.note), ("change", mail_id, "abc"))
-            self.assertTrue(app.toast[0].startswith("#2: "), app.toast[0])
+            # The sent item left the list and Dana's mail is #2 now, so the toast names the sender.
+            self.assertTrue(app.toast[0].startswith("Sam Rivera: "), app.toast[0])
             self.assertIn("off the list", app.toast[0])
 
     def test_a_draft_that_changed_while_the_person_moved_on_is_named_not_reopened(self):
@@ -370,7 +371,7 @@ class ItemFlowTest(unittest.TestCase):
             release.set()
             settle(app)
             self.assertEqual((app.screen, app.open_id, app.note), ("change", mail_id, "abc"))
-            self.assertEqual(app.toast[0], "#2: Not sent: the draft or where it goes changed since it was "
+            self.assertEqual(app.toast[0], "Sam Rivera: Not sent: the draft or where it goes changed since it was "
                                            "shown. Open #2 to see the new text.")
 
 
