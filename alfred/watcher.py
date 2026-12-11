@@ -21,15 +21,14 @@ from __future__ import annotations
 
 import shutil
 import time
-from datetime import datetime, timedelta, timezone
-from email.utils import parsedate_to_datetime
+from datetime import timedelta
 
 from alfred import check, notify, orchestrator, session
 from alfred import config as config_mod
 from alfred.jsonschema import load_schema, validate
 from alfred.paths import REPO_DIR
-from alfred.state import (Busy, DirLock, Store, iso, now_utc, parse_iso, read_json, same_process,
-                          write_json)
+from alfred.state import (Busy, DirLock, Store, iso, now_utc, parse_iso, parse_moment, read_json,
+                          same_process, write_json)
 
 HOOK_TIMEOUT_SECONDS = 8 * 3600
 HEARTBEAT_AFTER_SECONDS = HOOK_TIMEOUT_SECONDS - 15 * 60
@@ -48,29 +47,6 @@ def in_hours(now_local, days, hours) -> bool:
     """Is it a working day and hour? hours is (start, end) in minutes of the day, end excluded."""
     minute = now_local.hour * 60 + now_local.minute
     return now_local.weekday() in days and hours[0] <= minute < hours[1]
-
-
-def parse_moment(text):
-    """A time as a look reports it: ISO 8601, epoch seconds or milliseconds, or a mail date
-    (RFC 2822). None if none of these."""
-    text = str(text or "").strip()
-    if not text:
-        return None
-    try:
-        number = float(text)
-    except ValueError:
-        try:
-            moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
-        except ValueError:
-            try:
-                moment = parsedate_to_datetime(text)
-            except (TypeError, ValueError, IndexError):
-                return None
-        return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
-    try:
-        return datetime.fromtimestamp(number / 1000 if number > 1e11 else number, timezone.utc)
-    except (OverflowError, OSError, ValueError):
-        return None
 
 
 def probe_schema():

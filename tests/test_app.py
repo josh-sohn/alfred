@@ -1,6 +1,7 @@
 """Alfred's app: its screens, its keys, the session behind it and herdr, on the fake harness with
 synthetic data. No test starts a real agent session, opens a terminal or talks to herdr."""
 
+import curses
 import json
 import os
 import stat
@@ -80,6 +81,42 @@ class StubConversation:
 
     def send(self, kind, text):
         self.sent.append((kind, text))
+
+
+class FakeScreen:
+    """A curses screen: each burst is one key or paste, what the terminal sends at once, with a
+    pause after it. frames holds the text drawn each time."""
+
+    def __init__(self, *bursts):
+        self.waiting = [raw for burst in bursts for raw in (*burst, None)]
+        self.frames = [[]]
+
+    def getmaxyx(self):
+        return 26, 115
+
+    def keypad(self, flag):
+        pass
+
+    def timeout(self, ms):
+        pass
+
+    def addstr(self, y, x, text, attr):
+        self.frames[-1].append(text)
+
+    def noutrefresh(self):
+        self.frames.append([])
+
+    def get_wch(self):
+        raw = self.waiting.pop(0)
+        if raw is None:
+            raise curses.error("no input")
+        return raw
+
+    def run(self, app):
+        with mock.patch.object(terminal.curses, "curs_set"), \
+                mock.patch.object(terminal.curses, "has_colors", return_value=False), \
+                mock.patch.object(terminal.curses, "doupdate"):
+            terminal._loop(self, app, None)
 
 
 class Recording(Effects):
@@ -560,42 +597,42 @@ class ChangeTest(unittest.TestCase):
         with TempHome() as home:
             paths, app = app_for(home, conversation=conversation)
             press(app, "down", "enter", "r", "2", *"shorter please", "enter")
-            drawn = []
 
-            class Screen:
-                keys = iter(["1", "esc", "q"])
-
-                def getmaxyx(self):
-                    return 26, 115
-
-                def keypad(self, flag):
-                    pass
-
-                def timeout(self, ms):
-                    pass
-
-                def addstr(self, y, x, text, attr):
-                    drawn[-1].append(text)
-
-                def noutrefresh(self):
-                    drawn.append([])
-
+            class Screen(FakeScreen):
                 def get_wch(self):
-                    key = next(self.keys)
+                    key = super().get_wch()
                     if key == "1":  # the new draft lands while the person presses 1 on the old one
                         Store(paths).update_items(
                             lambda doc: merge.find(doc, SLACK)["draft"].update(text="Signing off Friday."))
                         app.events.put(("turn_end", ("change", True, "Made it shorter.")))
                     return key
 
-            drawn.append([])
-            with mock.patch.object(terminal.curses, "curs_set"), \
-                    mock.patch.object(terminal.curses, "has_colors", return_value=False), \
-                    mock.patch.object(terminal.curses, "doupdate"):
-                terminal._loop(Screen(), app, None)
+            pane = Screen("1", "\x1b", "q")
+            pane.run(app)
             settle(app)
             self.assertEqual(Recording.sent, [])
-            self.assertIn("Signing off Friday.", " ".join(" ".join(frame) for frame in drawn))
+            self.assertIn("Signing off Friday.", " ".join(" ".join(frame) for frame in pane.frames))
+
+    def test_an_editing_key_sent_as_several_characters_never_runs_as_commands(self):
+        for sequence in ("\x1b\x7f", "\x1bb", "\x1b[1;9D", "\x1b[13;2u", "\x1b[H", "\x1b[1~"):
+            with self.subTest(sequence), TempHome() as home:
+                _, app = app_for(home)
+                FakeScreen([curses.KEY_DOWN], "\r", "r", "2", *"note", sequence, *"1a3",
+                           "\x1b", "\x1b", "q").run(app)
+                settle(app)
+                self.assertEqual(app.note, "note1a3")
+                self.assertEqual((Recording.sent, len(app.rows)), ([], 3))
+
+    def test_a_pasted_line_break_is_text_and_enter_still_submits(self):
+        conversation = StubConversation()
+        with TempHome() as home:
+            _, app = app_for(home, conversation=conversation)
+            FakeScreen([curses.KEY_DOWN], "\r", "r", "2", "shorter\r1 line\nplease", "\r",
+                       "\x1b", "q").run(app)
+            settle(app)
+            self.assertEqual(Recording.sent, [])
+            self.assertEqual([text.split(": ", 1)[1].split(": ", 1)[1] for _, text in conversation.sent],
+                             ["shorter 1 line please"])
 
     def test_a_session_that_ends_during_a_change_leaves_the_item_answerable(self):
         conversation = StubConversation()

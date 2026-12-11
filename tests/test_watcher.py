@@ -13,7 +13,7 @@ from helpers import FIXTURES, TempHome
 from alfred import config as config_mod
 from alfred import session, watcher
 from alfred.harness import claude
-from alfred.state import DirLock, iso, read_json
+from alfred.state import DirLock, iso, parse_moment, read_json
 
 T0 = datetime(2026, 1, 5, 9, 0, tzinfo=timezone.utc)  # a Monday
 ALWAYS = "[schedule]\ndays = mon, tue, wed, thu, fri, sat, sun\nhours = 00:00-24:00\n"
@@ -235,9 +235,9 @@ class TimeTest(unittest.TestCase):
         for text in ("2026-01-05T09:00:00Z", "2026-01-05T10:00:00+01:00", "1767603600",
                      "1767603600000", "2026-01-05T09:00:00", "Mon, 05 Jan 2026 09:00:00 +0000",
                      "Mon, 05 Jan 2026 10:00:00 +0100", "5 Jan 2026 09:00:00 GMT"):
-            self.assertEqual(watcher.parse_moment(text), expected, text)
+            self.assertEqual(parse_moment(text), expected, text)
         for text in ("", "soon", None, "Mon, 99 Foo 2026"):
-            self.assertIsNone(watcher.parse_moment(text))
+            self.assertIsNone(parse_moment(text))
 
 
 if __name__ == "__main__":

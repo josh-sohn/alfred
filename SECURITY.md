@@ -5,8 +5,8 @@ to steer that model. Alfred's answer is structural: neither a check nor the sess
 has a tool that sends anything, and in Alfred's app (`alfred start`) neither can write anywhere
 but its own folder.
 
-In the app, three things write outside Alfred's own files, and each happens only on your
-keypress, in Alfred's own code:
+In the app, apart from an orchestrator you set up (below), three things write outside Alfred's own
+files, and each happens only on your keypress, in Alfred's own code:
 
 - **Sending a chat reply** ("Send on behalf of you"). A separate session starts for that one
   message, with the send tool and the two tools that re-read the conversation and nothing else
@@ -28,6 +28,10 @@ keypress, in Alfred's own code:
   `alfred setup source` command of its own, for the source you highlighted, and shows the
   command it ran. Neither can set the command a source is read through: only you can, by
   editing `config.ini`.
+
+If you set an orchestrator in `config.ini` (none is set by default), Alfred also sends it
+questions by itself, with no keypress. Each carries the question in Alfred's own words and the
+item's source and link, and the message's excerpt only if you turn `include_text` on.
 
 The session you talk to has no send tool, no draft tool and no setup or send command: the agent
 CLI runs with no permission prompt, the guard allows only reading its own folder, writing its

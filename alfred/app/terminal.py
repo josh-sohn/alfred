@@ -14,6 +14,7 @@ import termios
 from alfred.app import theme
 
 TICK_MS = 250
+BURST_MS = 25  # one key's or one paste's characters arrive closer together than this
 KEYS = {curses.KEY_UP: "up", curses.KEY_DOWN: "down", curses.KEY_LEFT: "left",
         curses.KEY_RIGHT: "right", curses.KEY_PPAGE: "pgup", curses.KEY_NPAGE: "pgdn",
         curses.KEY_ENTER: "enter", curses.KEY_BACKSPACE: "backspace", curses.KEY_DC: "backspace",
@@ -31,6 +32,44 @@ def key_name(raw):
     if raw in CHARACTERS:
         return CHARACTERS[raw]
     return raw if raw.isprintable() else None
+
+
+class Keys:
+    """The person's keys, one at a time. A terminal sends some keys as several characters, and a
+    paste as many at once."""
+
+    def __init__(self, screen):
+        self.screen = screen
+        self.ahead = None
+
+    def _get(self, wait_ms):
+        raw, self.ahead = self.ahead, None
+        if raw is None:
+            self.screen.timeout(wait_ms)
+            try:
+                raw = self.screen.get_wch()
+            except curses.error:
+                pass  # no key within the wait
+        return raw
+
+    def next(self, typing):
+        """The next key's name, or None: no key within the tick, or one the app does not use.
+        Only an ESC by itself is "esc". In a text box, a line break with more text right behind it
+        is pasted, so it is a space there."""
+        raw = self._get(TICK_MS)
+        name = key_name(raw) if raw is not None else None
+        if name == "esc":
+            rest = self._get(BURST_MS)
+            if rest is None:
+                return name
+            while rest is not None:
+                rest = self._get(BURST_MS)
+            return None
+        if name == "enter" and typing:
+            self.ahead = self._get(BURST_MS)
+            if isinstance(self.ahead, str):
+                return "space"
+        return name
 
 
 def rgb(index):
@@ -121,20 +160,16 @@ def run(app, base_bg) -> None:
 def _loop(screen, app, base_bg) -> None:
     curses.curs_set(0)
     screen.keypad(True)
-    screen.timeout(TICK_MS)
     if curses.has_colors():
         curses.start_color()
         curses.use_default_colors()
     palette = Palette(theme.styles(base_bg), base_bg)
+    keys = Keys(screen)
     while True:
         app.pump()
         rows, cols = screen.getmaxyx()
         app.aspect = cell_aspect() or app.aspect
         paint(screen, app.render(cols, rows), palette)
-        try:
-            raw = screen.get_wch()
-        except curses.error:
-            raw = None  # no key within the tick
-        name = key_name(raw) if raw is not None else None
+        name = keys.next(app.typing())
         if name is not None and not app.key(name):
             return

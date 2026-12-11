@@ -17,6 +17,7 @@ colour, charcoal or herdr's.
 
 from __future__ import annotations
 
+import functools
 import random
 
 LIGHT = 221  # the oval of light
@@ -91,12 +92,14 @@ def shape(rows_tall, ratio, aspect, grid, lit, colour) -> dict:
     return found
 
 
+@functools.lru_cache(maxsize=8)
 def emblem(rows_tall, aspect=CELL_ASPECT, grid=SEXTANTS) -> dict:
     """The signal's pixels: the oval of light, with the bat left dark in it."""
     return shape(rows_tall, OVAL, aspect, grid,
                  lambda x, y: x * x + y * y <= 1 and not inside(BAT, x, y), LIGHT)
 
 
+@functools.lru_cache(maxsize=8)
 def crescent(rows_tall, aspect=CELL_ASPECT, grid=SEXTANTS) -> dict:
     """The moon's pixels: a full disc less a second one over its upper right."""
     return shape(rows_tall, 1.0, aspect, grid,

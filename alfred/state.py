@@ -8,6 +8,7 @@ import socket
 import subprocess
 import time
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 ITEMS_SCHEMA = "alfred.items.v1"
@@ -27,6 +28,29 @@ def parse_iso(text):
     try:
         return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except ValueError:
+        return None
+
+
+def parse_moment(text):
+    """A time as a service reports it: ISO 8601, epoch seconds or milliseconds, or a mail date
+    (RFC 2822). None if none of these."""
+    text = str(text or "").strip()
+    if not text:
+        return None
+    try:
+        number = float(text)
+    except ValueError:
+        try:
+            moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            try:
+                moment = parsedate_to_datetime(text)
+            except (TypeError, ValueError, IndexError):
+                return None
+        return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+    try:
+        return datetime.fromtimestamp(number / 1000 if number > 1e11 else number, timezone.utc)
+    except (OverflowError, OSError, ValueError):
         return None
 
 

@@ -229,15 +229,17 @@ class RenderTest(unittest.TestCase):
 
     def test_list_and_detail(self):
         doc = {"items": []}
-        merge.apply_result(doc, result(upsert(where="#example", asked_at=T0)), T0, T0)
+        merge.apply_result(doc, result(upsert(where="#example", asked_at="2026-01-05T09:00:00.000+01:00")),
+                           T0, T0)
         now = datetime(2026, 1, 6, 10, tzinfo=timezone.utc)
         text = render_list(doc, {"last_result": {"ok": True, "at": T0}}, now)
         self.assertIn("1 needs you", text)
         self.assertIn("needs your choice", text)
-        self.assertIn("(#example, 24h)", text)
+        self.assertIn("(#example, 26h)", text)
         self.assertIn("Sure, Thursday.", item_view(doc["items"][0]))
-        merge.apply_result(doc, result(upsert(last="2.0", where="#example", refs={
+        merge.apply_result(doc, result(upsert(last="2.0", where="#example", asked_at="yesterday", refs={
             "channel_id": "C0000000001", "thread_ts": "1.0"})), T1, T1)
+        self.assertIn("(#example, 24h)", render_list(doc, {}, now))  # no time it can read: since first seen
         self.assertIn("DRAFT  →  Slack · #example · in ", item_view(doc["items"][0]))
         empty = render_list({"items": []}, {}, now)
         self.assertIn("Nothing needs you", empty)

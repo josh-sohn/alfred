@@ -9,7 +9,7 @@ import hashlib
 from datetime import timedelta
 
 from alfred import sources
-from alfred.state import iso, parse_iso
+from alfred.state import iso, parse_iso, parse_moment
 from alfred.text import draft_text, has_open_question
 
 OPEN = ("open", "awaiting_choice", "waiting_on_you")
@@ -20,7 +20,7 @@ KEEP_CLOSED_DAYS = 14
 STALE_AFTER_DAYS = 14
 ID_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
 LIMITS = {"key": 300, "title": 200, "why": 240, "from": 120, "where": 160, "excerpt": 400,
-          "link": 1000, "asked_at": 40, "last_activity": 120}
+          "link": 1000, "last_activity": 120}
 DRAFT_LIMIT = 6000
 BRIEF_LIMIT = 800
 MAX_FACTS = 8
@@ -43,6 +43,8 @@ def _trim(value, limit):
 
 def clean_upsert(up) -> dict:
     out = {key: _trim(up.get(key), limit) for key, limit in LIMITS.items()}
+    asked = parse_moment(up.get("asked_at"))
+    out["asked_at"] = iso(asked) if asked else ""
     out["source"] = str(up.get("source", ""))
     out["kind"] = up.get("kind")
     out["urgency"] = up.get("urgency")
