@@ -5,10 +5,10 @@ The signal and the moon are solid: each cell is split into a grid of pixels, 2 a
 down (the sextant block characters, U+1FB00 on), or 2 by 2 (the quadrant blocks) where the
 terminal is known not to draw sextants, and takes two colours. Terminals that draw block
 characters themselves, as WezTerm, kitty and Ghostty do, fill each pixel edge to edge, so
-nothing shows between them. Their size comes from the pane's height and the shape of the
-terminal's cells (`aspect`, a cell's width over its height), never from the pane's width, so
-they keep their proportions on any screen; they come in whole rows, a smaller one where a
-larger does not fit, and none where the smallest does not. They are drawn on blank cells
+nothing shows between them. Their size comes from the shape of the terminal's cells (`aspect`, a
+cell's width over its height), never from the pane's width, so they keep their proportions on
+any screen; they come in whole rows, a smaller one where a larger does not fit beside the text,
+and none where the smallest does not. They are drawn on blank cells
 only, so they pass behind text and never cover it, and they are still: nothing moves or
 redraws on a timer. A pixel's colour becomes a style named "px:<foreground>:<background>",
 which theme.py resolves; "base" is the screen's own background, so the bat shows the pane's
@@ -28,8 +28,7 @@ SEXTANTS, QUADRANTS = (2, 3), (2, 2)  # pixels across and down a cell
 QUADRANT_GLYPHS = {1: "▘", 2: "▝", 3: "▀", 4: "▖", 5: "▌", 6: "▞", 7: "▛", 8: "▗", 9: "▚",
                    10: "▐", 11: "▜", 12: "▄", 13: "▙", 14: "▟", 15: "█"}
 OVAL = 1.7  # the oval's width over its height, as seen on screen
-SIGNAL_MOST, SIGNAL_LEAST = 7, 3  # rows tall
-LIST_ROWS = 15  # the rows the checklist keeps below a signal taller than 4 rows
+SIGNAL_MOST, SIGNAL_LEAST = 5, 3  # rows tall
 CLEARANCE = 6  # cells between the text and the oval
 SAMPLES = 4  # samples a pixel takes across and down, to decide its colour
 
@@ -139,11 +138,11 @@ def signal_width(rows_tall, aspect=CELL_ASPECT) -> int:
     return (pixels_wide(rows_tall, OVAL, aspect) + 1) // 2
 
 
-def signal_rows(width, height, text_widths, aspect=CELL_ASPECT):
-    """How many rows tall the signal is on a screen this size beside text this wide (counted
-    from column 0), or None when none fits. It grows past 4 rows only while the checklist keeps
-    LIST_ROWS rows below it, and shrinks to leave the text its room."""
-    most = max(4, min(SIGNAL_MOST, height - 5 - LIST_ROWS))
+def signal_rows(width, text_widths, aspect=CELL_ASPECT):
+    """How many rows tall the signal is on a screen this wide beside text this wide (counted
+    from column 0): SIGNAL_MOST, or a smaller step where the text leaves too little room, or
+    None when none fits."""
+    most = SIGNAL_MOST
     for rows_tall in range(most, SIGNAL_LEAST - 1, -1):
         if width - 3 - signal_width(rows_tall, aspect) > max(text_widths or [0]) + CLEARANCE:
             return rows_tall

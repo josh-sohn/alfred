@@ -111,7 +111,7 @@ def heading(canvas, state) -> int:
     first = cut(state.wording.opening(), canvas.w - 4)
 
     def rows(line):
-        return art.signal_rows(canvas.w, canvas.h, [2 + width(first), 2 + width(line)], state.aspect) or 0
+        return art.signal_rows(canvas.w, [2 + width(first), 2 + width(line)], state.aspect) or 0
 
     best = max([rows(line) for line in state.wording.count_lines(len(state.rows))] + [0])
     line = cut(state.count_line(lambda candidate: rows(candidate) == best), canvas.w - 4)

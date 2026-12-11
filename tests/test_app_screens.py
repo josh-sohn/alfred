@@ -39,13 +39,13 @@ class SignalTest(unittest.TestCase):
                     tall = max([y for _, y in signal_cells(canvas)] + [0])
                     self.assertEqual(header, [max(4, tall) + 1])  # the table starts below the signal
 
-    def test_his_pane_gets_a_six_row_signal_and_still_shows_every_item(self):
+    def test_his_pane_gets_a_five_row_signal_and_still_shows_every_item(self):
         extra = [dict(upserts(now_utc())[1], key="slack:C0000000001:9.0", last_activity="9.0",
                       title="Still on for the 2pm design review?", **{"from": "Jordan Lee"})]
         with TempHome() as home:
             _, app = app_for(home, extra=extra)
             canvas = app.render(115, 26)
-            self.assertEqual(sorted({y for _, y in signal_cells(canvas)}), [1, 2, 3, 4, 5, 6])
+            self.assertEqual(sorted({y for _, y in signal_cells(canvas)}), [1, 2, 3, 4, 5])
             text = canvas.text()
             self.assertNotIn("more below", text)
             self.assertIn("Jordan Lee", text)
@@ -64,14 +64,16 @@ class SignalTest(unittest.TestCase):
                 shapes.add(frozenset((right - x, y) for x, y in cells))
             self.assertEqual(len(shapes), 1)
 
-    def test_it_grows_with_the_panes_height_in_whole_rows_and_is_left_out_where_none_fits(self):
-        self.assertEqual(art.signal_rows(115, 26, [44, 44]), 6)
-        self.assertEqual(art.signal_rows(115, 40, [44, 44]), 7)
-        self.assertEqual(art.signal_rows(115, 22, [44, 44]), 4)
-        self.assertEqual(art.signal_rows(74, 26, [44, 44]), 5)  # narrower: a smaller step
-        self.assertEqual(art.signal_rows(64, 26, [44, 44]), 3)
-        self.assertIsNone(art.signal_rows(62, 26, [44, 44]))
-        self.assertGreater(art.signal_width(6, 0.4), art.signal_width(6, 0.5))  # it follows the cell's shape
+    def test_it_is_five_rows_with_smaller_steps_only_where_five_do_not_fit(self):
+        with TempHome() as home:
+            _, app = app_for(home)
+            for rows in (20, 26, 40, 60):
+                self.assertEqual(sorted({y for _, y in signal_cells(app.render(115, rows))}), [1, 2, 3, 4, 5])
+        self.assertEqual(art.signal_rows(71, [44, 44]), 5)
+        self.assertEqual(art.signal_rows(70, [44, 44]), 4)  # narrower: a smaller step
+        self.assertEqual(art.signal_rows(64, [44, 44]), 3)
+        self.assertIsNone(art.signal_rows(62, [44, 44]))
+        self.assertGreater(art.signal_width(5, 0.4), art.signal_width(5, 0.5))  # it follows the cell's shape
         lit = art.emblem(4)
         self.assertEqual(max(y for _, y in lit) + 1, 12)  # 3 pixels down a cell
         self.assertNotIn((13, 6), lit)  # the bat is dark in the middle of the oval
