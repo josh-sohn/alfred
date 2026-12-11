@@ -2,6 +2,7 @@
 synthetic data. Nothing here starts a real agent session."""
 
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -12,8 +13,8 @@ import helpers  # noqa: F401
 from helpers import REPO, TempHome, fixture
 
 from alfred import config as config_mod
-from alfred import session
-from alfred.state import DirLock, Store
+from alfred import session, state, watcher
+from alfred.state import DirLock, Store, now_utc
 
 CREATE = "mcp__claude_ai_Gmail__create_draft"
 SEND = "mcp__claude_ai_Slack__slack_send_message"
@@ -43,6 +44,30 @@ def closed(paths):
     proc = subprocess.Popen([sys.executable, "-c", ""])
     proc.wait()
     session.update_state(paths, lambda state: state.update(pid=proc.pid))
+
+
+def hold_a_gmail_turn(paths, cfg):
+    """A turn that created a mail draft and ended while a check held the list."""
+    full = fixture("check-script.json")["structured"]
+    record_create(paths)
+    write_result(paths, dict(full, sources=[{"name": "gmail", "ok": True}],
+                             upsert=[u for u in full["upsert"] if u["key"] == "gmail:t0000001"], skip=[]))
+    with DirLock(paths.check_lock).acquire(), mock.patch.object(session, "LOCK_WAIT_SECONDS", 0):
+        code, message = session.on_stop(paths, cfg, event(paths))
+    assert code == 0 and "as soon as the check finishes" in message, message
+
+
+def gmail_draft(paths):
+    """The draft id the list shows for the synthetic mail item, or None when it is not listed."""
+    items = [i for i in Store(paths).load_items()["items"] if i["key"] == "gmail:t0000001"]
+    return items[0]["draft"]["gmail_draft_id"] if items else None
+
+
+def unshown(paths):
+    if not paths.events_file.exists():
+        return []
+    return [e.get("draft") for e in map(json.loads, paths.events_file.read_text().splitlines())
+            if e["event"] == "unshown_draft"]
 
 
 def option(command, name):
@@ -175,6 +200,18 @@ class StartTest(unittest.TestCase):
             with mock.patch("alfred.state.process_started", return_value=None):
                 self.assertTrue(session.is_open(paths))
 
+    def test_ps_confirms_a_process_at_most_every_half_minute(self):
+        state._confirmed.clear()
+        with mock.patch("alfred.state.process_started", return_value="Mon Jan  5 10:00:00 2026") as ps:
+            for _ in range(5):
+                self.assertTrue(state.same_process(os.getpid(), "Mon Jan  5 10:00:00 2026"))
+            self.assertEqual(ps.call_count, 1)
+            self.assertFalse(state.same_process(os.getpid(), "Thu Jan  1 00:00:00 1970"))
+            self.assertEqual(ps.call_count, 2)
+            with mock.patch("alfred.state.time.monotonic", return_value=10 ** 9):
+                self.assertTrue(state.same_process(os.getpid(), "Mon Jan  5 10:00:00 2026"))
+            self.assertEqual(ps.call_count, 3)
+
     def test_with_no_source_ready_the_session_still_starts_for_the_setup(self):
         with TempHome() as home:
             paths, cfg = setup(home)
@@ -254,6 +291,48 @@ class HookTest(unittest.TestCase):
             self.assertEqual(items["gmail"]["draft"]["gmail_draft_id"], "r0000001")
             cursors = {name: entry["cursor"] for name, entry in Store(paths).load_seen()["sources"].items()}
             self.assertEqual(cursors, {"gmail": first_start, "slack": second_start})
+
+    def test_the_watcher_merges_a_held_turn_once_the_check_finishes(self):
+        from test_watcher import FakeClock, FakeLook
+
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            started(paths)
+            hold_a_gmail_turn(paths, cfg)
+            self.assertIsNone(gmail_draft(paths))
+            code, _ = watcher.watch(paths, cfg, event(paths), clock=FakeClock(paths, start=now_utc()),
+                                    notifier=lambda title, body: None, look=FakeLook())
+            self.assertEqual(code, 0)
+            self.assertEqual(gmail_draft(paths), "r0000001")
+            snapshot = json.loads((paths.session_work / "open-items.json").read_text())
+            self.assertIn("gmail:t0000001", {entry["key"] for entry in snapshot})
+            self.assertEqual(list(paths.session_held.iterdir()), [])
+
+    def test_the_end_merges_a_held_turn_when_the_check_has_finished(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            started(paths)
+            hold_a_gmail_turn(paths, cfg)
+            session.on_end(paths, cfg, event(paths, reason="prompt_input_exit"))
+            self.assertEqual(gmail_draft(paths), "r0000001")
+            self.assertEqual(unshown(paths), [])
+
+    def test_a_turn_still_held_at_the_end_is_merged_by_the_next_start(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            started(paths)
+            hold_a_gmail_turn(paths, cfg)
+            with DirLock(paths.check_lock).acquire(), mock.patch.object(session, "END_LOCK_WAIT_SECONDS", 0):
+                session.on_end(paths, cfg, event(paths, reason="prompt_input_exit"))
+                said = []
+                self.assertEqual(session.start(paths, execute=lambda *a: None, out=said.append), 0)
+                self.assertTrue(any("as soon as it finishes" in line for line in said), said)
+            self.assertIsNone(gmail_draft(paths))
+            self.assertEqual(unshown(paths), [])
+            closed(paths)
+            started(paths)
+            self.assertEqual(gmail_draft(paths), "r0000001")
+            self.assertEqual(unshown(paths), [])
 
     def test_a_draft_id_no_create_call_of_the_session_made_is_not_shown(self):
         with TempHome() as home:

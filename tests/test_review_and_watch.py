@@ -136,6 +136,20 @@ class ReviewTest(unittest.TestCase):
 
 
 class WatchTest(unittest.TestCase):
+    def test_the_pane_looks_up_the_session_at_most_every_few_seconds(self):
+        with TempHome() as home:
+            paths = home.paths()
+            seed(paths)
+            cfg = config_mod.load(paths.config_file)
+            w = watch.Watch(paths, cfg, ScriptedTerminal())
+            with mock.patch.object(watch.session, "is_open", return_value=True) as is_open:
+                for _ in range(3):
+                    self.assertNotIn("not watching", w.screen().splitlines()[0])
+                self.assertEqual(is_open.call_count, 1)
+                w.watching_at -= watch.WATCHING_EVERY_SECONDS
+                w.screen()
+                self.assertEqual(is_open.call_count, 2)
+
     def test_c_starts_a_check_and_the_tick_reports_new_items(self):
         with TempHome() as home:
             paths = home.paths()

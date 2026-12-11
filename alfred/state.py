@@ -87,12 +87,24 @@ def process_started(pid):
     return proc.stdout.decode("utf-8", errors="replace").strip() or None
 
 
+CONFIRMED_SECONDS = 30
+_confirmed = {}  # (pid, start) -> when ps last confirmed it, on the monotonic clock
+
+
 def same_process(pid, started) -> bool:
     """Is pid alive and still the process that started at `started` (process_started's answer
-    then)? A reused pid is not. Without a recorded start, or when ps cannot say, alive is enough."""
+    then)? A reused pid is not. Without a recorded start, or when ps cannot say, alive is enough.
+    A confirmed identity is trusted for CONFIRMED_SECONDS, so ps runs at most that often."""
     if not pid_alive(pid):
         return False
-    now = process_started(pid) if started else None
+    if not started:
+        return True
+    key = (pid, started)
+    if time.monotonic() - _confirmed.get(key, float("-inf")) < CONFIRMED_SECONDS:
+        return True
+    now = process_started(pid)
+    if now == started:
+        _confirmed[key] = time.monotonic()
     return now is None or now == started
 
 

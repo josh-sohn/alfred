@@ -88,7 +88,7 @@ def session_settings(rules_path, hooks) -> str:
                                    ended in an API error; exit 2 wakes the idle session with
                                    the message on stderr
       "record": (command, tools)   after each call to one of tools, with the call and its answer
-      "end": command               when the session closes"""
+      "end": (command, timeout)    when the session closes"""
     settings = _guard_hooks(rules_path)
     if "record" in hooks and hooks["record"][1]:
         command, tools = hooks["record"]
@@ -103,7 +103,8 @@ def session_settings(rules_path, hooks) -> str:
         settings.setdefault("Stop", [{"hooks": []}])[0]["hooks"].append(wake)
         settings["StopFailure"] = [{"hooks": [dict(wake)]}]
     if "end" in hooks:
-        settings["SessionEnd"] = [{"hooks": [{"type": "command", "command": hooks["end"], "timeout": 60}]}]
+        command, timeout = hooks["end"]
+        settings["SessionEnd"] = [{"hooks": [{"type": "command", "command": command, "timeout": timeout}]}]
     return json.dumps({"hooks": settings})
 
 

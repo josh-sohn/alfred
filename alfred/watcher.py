@@ -26,7 +26,8 @@ from alfred import check, notify, orchestrator, session
 from alfred import config as config_mod
 from alfred.jsonschema import load_schema, validate
 from alfred.paths import REPO_DIR
-from alfred.state import Busy, DirLock, iso, now_utc, parse_iso, read_json, same_process, write_json
+from alfred.state import (Busy, DirLock, Store, iso, now_utc, parse_iso, read_json, same_process,
+                          write_json)
 
 HOOK_TIMEOUT_SECONDS = 8 * 3600
 HEARTBEAT_AFTER_SECONDS = HOOK_TIMEOUT_SECONDS - 15 * 60
@@ -172,6 +173,7 @@ class Watcher:
 
     def run(self):
         while self.alive():
+            self.merge_held()
             news = self.look_round()
             answered = orchestrator.collect(self.paths, self.cfg, self.clock.now())
             if news or answered:
@@ -180,6 +182,12 @@ class Watcher:
                 return 2, HEARTBEAT
             self.clock.sleep(TICK_SECONDS)
         return 0, ""
+
+    def merge_held(self):
+        """Merge what a turn left held once the check that held it has finished."""
+        if session.merge_held(self.paths, self.cfg, 0, self.notifier):
+            resolved = session.resolve_cached(self.paths, self.cfg)[2]
+            session.refresh(self.paths, self.cfg, resolved, Store(self.paths), self.clock.now())
 
     def reload(self):
         try:

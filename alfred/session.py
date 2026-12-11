@@ -39,6 +39,9 @@ RESUME_PROMPT = ("Alfred: the session was opened again at %s. Do what \"When the
                  "in your instructions says.")
 LOCK_WAIT_SECONDS = 300
 STOP_TIMEOUT_SECONDS = LOCK_WAIT_SECONDS + 120
+END_LOCK_WAIT_SECONDS = 30
+END_TIMEOUT_SECONDS = END_LOCK_WAIT_SECONDS + 90
+HELD_WAITS = "A check is running; Alfred merges this turn's result as soon as the check finishes."
 
 
 class Unready(Exception):
@@ -185,6 +188,11 @@ def plan_start(paths, out=print):
     for name, issues in sorted(problems.items()):
         out("%s is not ready: %s" % (name, "; ".join(issues)))
     reachable = setup.connected(cfg, tools, adapter)
+    merged = merge_held(paths, cfg, 0)
+    for line in merged if merged is not None else [
+            "A check is running; Alfred merges what the last session left as soon as it finishes."]:
+        if line:
+            out(line)
     name_left_drafts(paths, store, reachable)  # a session that ended without its end hook
     now = now_utc()
     state = _begin(paths, now)
@@ -196,7 +204,7 @@ def plan_start(paths, out=print):
         "stop": (hook_command("stop"), STOP_TIMEOUT_SECONDS),
         "wake": (hook_command("wake"), HOOK_TIMEOUT_SECONDS),
         "record": (hook_command("record"), recorded_tools(reachable)),
-        "end": hook_command("end"),
+        "end": (hook_command("end"), END_TIMEOUT_SECONDS),
     })
     allow = set(rules["allow"]) - {adapter.SHELL_TOOL}
     for found in reachable.values():
@@ -279,8 +287,9 @@ def on_stop(paths, cfg, event, notifier=None):
     result or questions Alfred cannot use send the model back once to fix them.
 
     While a check holds the list, the turn's result and questions move to held/ with the turn's
-    start and its own draft calls, so the model's folder is empty for its next turn. Each later
-    turn end merges the held turns first, oldest first, then sends their questions."""
+    start and its own draft calls, so the model's folder is empty for its next turn. Held turns
+    merge, oldest first, as soon as the check lock is free: at a turn end, a watcher tick, the
+    session's end or the next `alfred start` (merge_held)."""
     if not ours(paths, event):
         return 0, ""
     counts = paths.session_dir / "guard-counts.json"
@@ -292,26 +301,19 @@ def on_stop(paths, cfg, event, notifier=None):
     if code == 2:
         return code, message
     said = [message]
-    held = sorted(paths.session_held.iterdir()) if paths.session_held.exists() else []
-    if result is not None or held:
+    if result is not None or _held(paths):
         try:
-            lock = DirLock(paths.check_lock, stale_after=cfg.timeout_minutes * 60 + 300).acquire(
-                wait=LOCK_WAIT_SECONDS)
+            lock = _check_lock(paths, cfg, LOCK_WAIT_SECONDS)
         except Busy:
             _hold(paths, result)
-            said.append("A check is running; Alfred merges the session's result when it is done.")
+            said.append(HELD_WAITS)
             return _turn_over(paths, cfg, resolved, said)
         with lock:
-            for entry in held:
-                said.append(_merge_held(paths, cfg, resolved, entry, notifier))
+            said.extend(_merge_all_held(paths, cfg, resolved, notifier))
             if result is not None:
                 said.append(_merge(paths, cfg, resolved, result, notifier))
     from alfred import orchestrator
 
-    for entry in held:
-        if (entry / "ask.json").exists():
-            said.append(orchestrator.send(paths, cfg, entry / "ask.json", retry_allowed=False)[1])
-        shutil.rmtree(str(entry), ignore_errors=True)
     if (out / "ask.json").exists():
         code, message = orchestrator.send(paths, cfg, out / "ask.json",
                                           retry_allowed=not event.get("stop_hook_active"))
@@ -319,6 +321,40 @@ def on_stop(paths, cfg, event, notifier=None):
             return code, message
         said.append(message)
     return _turn_over(paths, cfg, resolved, said)
+
+
+def _held(paths) -> list:
+    return sorted(paths.session_held.iterdir()) if paths.session_held.exists() else []
+
+
+def _check_lock(paths, cfg, wait):
+    return DirLock(paths.check_lock, stale_after=cfg.timeout_minutes * 60 + 300).acquire(wait=wait)
+
+
+def merge_held(paths, cfg, wait, notifier=None):
+    """Merge the held turns once the check lock is free, waiting for it at most wait seconds.
+    Returns what each merge said, or None while a check still holds the lock."""
+    if not _held(paths):
+        return []
+    try:
+        lock = _check_lock(paths, cfg, wait)
+    except Busy:
+        return None
+    with lock:
+        return _merge_all_held(paths, cfg, resolve_cached(paths, cfg)[2], notifier)
+
+
+def _merge_all_held(paths, cfg, resolved, notifier) -> list:
+    """Under the check lock: merge each held turn, oldest first, and send its questions."""
+    from alfred import orchestrator
+
+    said = []
+    for entry in _held(paths):
+        said.append(_merge_held(paths, cfg, resolved, entry, notifier))
+        if (entry / "ask.json").exists():
+            said.append(orchestrator.send(paths, cfg, entry / "ask.json", retry_allowed=False)[1])
+        shutil.rmtree(str(entry), ignore_errors=True)
+    return said
 
 
 def _turn_over(paths, cfg, resolved, said):
@@ -414,10 +450,12 @@ def _merge_held(paths, cfg, resolved, entry, notifier) -> str:
         turn_file.unlink()
 
 
-def on_end(paths, cfg, event):
-    """When the session closes: name any draft it created that no result put on the list."""
+def on_end(paths, cfg, event, notifier=None):
+    """When the session closes: merge what is held if a check lets it in time (else the next
+    `alfred start` does), and name any draft it created that no result put on the list."""
     if not ours(paths, event):
         return 0, ""
+    merge_held(paths, cfg, END_LOCK_WAIT_SECONDS, notifier)
     adapter = harness_mod.get(cfg.harness)
     tools = (read_json(paths.tools_cache, None) or {}).get("tools") or []
     store = Store(paths)

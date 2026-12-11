@@ -15,6 +15,8 @@ from alfred.check import run_check
 from alfred.render import render_list
 from alfred.state import Busy, DirLock, Store, iso, now_utc
 
+WATCHING_EVERY_SECONDS = 5
+
 
 class CheckRunner(threading.Thread):
     def __init__(self, paths, cfg):
@@ -71,6 +73,8 @@ class Watch:
         self.store = Store(paths)
         self.runner = None
         self.message = ""
+        self.watching = False
+        self.watching_at = None
 
     def start_check(self):
         self.runner = CheckRunner(self.paths, self.cfg)
@@ -88,8 +92,15 @@ class Watch:
     def screen(self) -> str:
         return render_list(
             self.store.load_items(), self.store.load_status(), now_utc(), self.term.width(),
-            watching=session.is_open(self.paths),
+            watching=self.session_open(),
             checking=self.runner.started_hhmm if self.runner else None, message=self.message)
+
+    def session_open(self) -> bool:
+        """Whether a session is open, looked up at most every WATCHING_EVERY_SECONDS."""
+        now = time.monotonic()
+        if self.watching_at is None or now - self.watching_at >= WATCHING_EVERY_SECONDS:
+            self.watching, self.watching_at = session.is_open(self.paths), now
+        return self.watching
 
     def act(self, key) -> bool:
         """Handle one key. Returns False to quit."""

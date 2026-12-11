@@ -122,7 +122,7 @@ def cmd_hook(args, paths):
         event = json.load(sys.stdin)
         cfg = _load(paths)
         handler = session.HOOKS[args.event]
-        if args.event == "stop":
+        if args.event in ("stop", "end"):
             code, message = handler(paths, cfg, event, notify.notify)
         else:
             code, message = handler(paths, cfg, event)
