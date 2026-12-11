@@ -7,8 +7,9 @@ tab: what Alfred watches and how often), "item" (one item with the list as a rai
 item; space goes through them one by one from the first, opening the next by itself after each
 action; n skips ahead; esc goes back to the checklist; tab switches between the two tabs. A key
 is the person's yes for exactly what the screen shows: the action gets the item as it was
-drawn, and refuses if it changed since. In a text box ("change", "talk" and "talk_item") every
-character is text, and only esc or enter leaves it: an event never moves the person off one.
+drawn, and refuses if it changed since; in a pane too small to draw, only q acts. In a text
+box ("change", "talk" and "talk_item") every character is text, and only esc or enter leaves
+it: an event never moves the person off one.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ import queue
 import time
 
 from alfred import config as config_mod
-from alfred import desktop, herdr, merge, redraft, setup
+from alfred import desktop, herdr, merge, redraft, session, setup
 from alfred.app import actions, art, model, views
 from alfred.state import Store, iso, now_utc
 
@@ -34,6 +35,11 @@ def typed(text, key) -> str:
     if len(key) == 1 and key.isprintable() and len(text) < PRINTABLE_LIMIT:
         return text + key
     return text
+
+
+def unused_result(said) -> list:
+    """Of what Alfred's hooks said in a turn, the lines saying its result was rejected or held."""
+    return [line for line in said if line.startswith((session.RESULT_REJECTED, session.HELD_WAITS))]
 
 
 class Effects:
@@ -94,6 +100,7 @@ class App:
         self.source_cursor = 0
         self.aspect = art.CELL_ASPECT  # a terminal cell's width over its height; terminal.py sets it
         self.grid = art.grid_for(os.environ)  # the block characters the pictures are drawn with
+        self.too_small = False  # the pane, when last drawn: nothing but a line saying so shows
         self.reload()
 
     # What the views read.
@@ -129,6 +136,7 @@ class App:
     def render(self, cols, rows):
         self.now = self.now_fn()
         canvas = views.draw(self, cols, rows)
+        self.too_small = canvas.too_small
         self.scroll = min(self.scroll, canvas.scroll_limit)
         self.talk_scroll = min(self.talk_scroll, canvas.talk_scroll_limit)
         return canvas
@@ -192,6 +200,8 @@ class App:
         if key == "resize":
             return True
         typing = self.typing()
+        if self.too_small:
+            return key != "q" or typing
         if self.confirm is not None and not typing:
             question, label, action, item_id = self.confirm
             if key == "esc" or (key in ("y", "n") and self.answerable()):
@@ -702,7 +712,7 @@ class App:
             self.item_says(turn["id"], "redraft", copy.deepcopy(row.item))
             self.talk_redraft = row.id
         else:
-            for line in said:
+            for line in unused_result(said):
                 self.item_says(turn["id"], "note", line)
         self.take_proposals()
 
@@ -720,7 +730,7 @@ class App:
         if not ok:
             self.say("Alfred could not finish that: %s" % (text or "the turn failed")[:200], "warn")
         elif kind == "change":
-            self.redrafted(" ".join(said) or text)
+            self.redrafted(" ".join(unused_result(said)) or text)
         elif kind in ("start", "watcher") and self.screen != "talk":
             line = (text.strip().split("\n") or [""])[0] or (said[-1] if said else "")
             if line:

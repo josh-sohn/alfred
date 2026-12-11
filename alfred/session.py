@@ -51,6 +51,7 @@ LOCK_WAIT_SECONDS = 300
 STOP_TIMEOUT_SECONDS = LOCK_WAIT_SECONDS + 120
 END_LOCK_WAIT_SECONDS = 30
 END_TIMEOUT_SECONDS = END_LOCK_WAIT_SECONDS + 90
+RESULT_REJECTED = "Alfred could not use the session's result: "
 HELD_WAITS = "A check is running; Alfred merges this turn's result as soon as the check finishes."
 
 
@@ -386,7 +387,8 @@ def on_stop(paths, cfg, event, notifier=None):
             lock = _check_lock(paths, cfg, LOCK_WAIT_SECONDS)
         except Busy:
             _hold(paths, result)
-            said.append(HELD_WAITS)
+            if result is not None:
+                said.append(HELD_WAITS)
             return _turn_over(paths, cfg, resolved, said)
         with lock:
             said.extend(_merge_all_held(paths, cfg, resolved, notifier))
@@ -468,7 +470,7 @@ def _read_result(paths, result_path, event):
         return None, 2, "Alfred could not use out/result.json: %s. Fix it and write it again." % error
     os.replace(str(result_path), str(paths.session_dir / "rejected-result.json"))
     Store(paths).event("session_result_rejected", error=error[:300])
-    return None, 0, "Alfred could not use the session's result: %s" % error
+    return None, 0, RESULT_REJECTED + error
 
 
 def _hold(paths, result) -> None:

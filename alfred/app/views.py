@@ -34,7 +34,8 @@ def draw(state, cols, rows) -> Canvas:
     canvas = Canvas(cols, rows)
     canvas.scroll_limit = 0  # how far the open item's pane can scroll, for the app to clamp to
     canvas.talk_scroll_limit = 0  # how far back the talk drawer can scroll
-    if cols < MIN_COLS or rows < MIN_ROWS:
+    canvas.too_small = cols < MIN_COLS or rows < MIN_ROWS
+    if canvas.too_small:
         canvas.put(1, 0, cut("Alfred needs at least %dx%d; this pane is %dx%d." % (
             MIN_COLS, MIN_ROWS, cols, rows), cols - 2), "accent")
         return canvas

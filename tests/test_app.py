@@ -203,6 +203,46 @@ class ChecklistViewTest(unittest.TestCase):
         with TempHome() as home:
             _, app = app_for(home)
             self.assertIn("needs at least 80x20", screen(app, 60, 20))
+            self.assertFalse(app.key("q"))
+
+    @mock.patch("alfred.app.app.ANSWER_SECONDS", 0)
+    def test_a_pane_too_small_to_show_an_item_acts_on_no_key(self):
+        def offer(paths, app):
+            app.confirm = ("Write a new draft?", "writing",
+                           lambda cancel: Recording.created.append("offer") or actions.Done("Written."), None)
+
+        def propose(paths, app):
+            SetupProposalTest.propose(None, paths, [["source", "gmail", "--mode", "off"]])
+            app.handle(("turn_end", ("person", True, "One setup change.")))
+
+        for where, keys, happens, pressed in (
+                ("item", ("down", "enter"), None, ("a",)),
+                ("respond", ("down", "enter", "r"), None, ("3", "1")),
+                ("respond", ("down", "down", "enter", "r"), None, ("3", "1")),
+                ("list", (), offer, ("y",)),
+                ("talk", ("t",), propose, ("y", "enter", "q")),
+                ("sources", ("tab",), None, ("+", "right"))):
+            with self.subTest(where=where, pressed=pressed), TempHome() as home:
+                conversation = StubConversation()
+                paths, app = app_for(home, conversation=conversation)
+                config = paths.config_file.read_text()
+                press(app, *keys)
+                if happens:
+                    happens(paths, app)
+
+                def state():
+                    return (app.screen, Recording.sent, Recording.created, Recording.copied, Recording.opened,
+                            paths.config_file.read_text(), conversation.sent,
+                            [i["key"] for i in merge.checklist(Store(paths).load_items())])
+                untouched = (where, [], [], [], [], config, [], [LINEAR, SLACK, MAIL])
+                app.render(60, 20)
+                for key in pressed:
+                    self.assertTrue(app.key(key))
+                    settle(app)
+                self.assertEqual(state(), untouched)
+                app.render(115, 26)
+                press(app, pressed[0], *pressed[1:2])  # the same keys act once the pane shows it
+                self.assertNotEqual(state(), untouched)
 
 
 class EscapeCodesTest(unittest.TestCase):
@@ -574,6 +614,10 @@ class ChangeTest(unittest.TestCase):
             press(app, "down", "enter", "r", "2", *"x", "enter")
             app.handle(("turn_end", ("change", True, "I could not find a better way.")))
             self.assertEqual(app.toast, ("The draft did not change. I could not find a better way.", "warn", None, None))
+            press(app, "2", *"x", "enter")
+            app.handle(("said", "Check done: nothing new. 3 need you."))  # about the list, not why
+            app.handle(("turn_end", ("change", True, "Which Friday do you mean?")))
+            self.assertEqual(app.toast[0], "The draft did not change. Which Friday do you mean?")
             press(app, "2", *"x", "enter")
             app.handle(("said", "Alfred could not use the session's result: upsert is missing."))
             app.handle(("turn_end", ("change", True, "Made it shorter.")))
