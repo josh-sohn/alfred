@@ -539,7 +539,11 @@ class App:
     def after(self, done, row) -> None:
         """After an action on row's item: it left the list, or must be shown again, or stays."""
         position = self.rows.index(row) if row in self.rows else self.cursor
+        here = self.open_id == row.id and self.screen in views.ITEM_SCREENS
         self.reload()
+        if not here:
+            self.say(done.message, "ok" if done.closed else "warn")
+            return
         if done.changed and self.open_row() is not None:
             self.open(row.id, "respond")
             self.say(done.message, "warn")

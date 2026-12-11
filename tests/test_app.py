@@ -331,6 +331,27 @@ class ItemFlowTest(unittest.TestCase):
             self.assertEqual((Recording.sent, Recording.copied), ([CHAT_TEXT], []))
 
 
+    def test_a_finished_send_leaves_the_person_where_they_moved_to(self):
+        with TempHome() as home:
+            _, app = app_for(home)
+            release = threading.Event()
+
+            class Slow(Recording):
+                @classmethod
+                def send(cls, paths, cfg, shown, cancel):
+                    release.wait(5)
+                    return Recording.send(paths, cfg, shown, cancel)
+            app.effects = Slow
+            for key in ("down", "enter", "r", "1", "esc", "n", "r", "2", *"abc"):
+                app.key(key)
+            mail_id = app.open_id
+            release.set()
+            settle(app)
+            self.assertEqual(Recording.sent, [CHAT_TEXT])
+            self.assertEqual((app.screen, app.open_id, app.note), ("change", mail_id, "abc"))
+            self.assertIn("off the list", app.toast[0])
+
+
 class ChangeTest(unittest.TestCase):
     def test_the_note_goes_to_the_session_and_the_new_draft_is_shown_before_anything_goes(self):
         conversation = StubConversation()
