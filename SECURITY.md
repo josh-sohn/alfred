@@ -1,12 +1,12 @@
 # Security
 
 Alfred reads messages that other people wrote and gives them to a model, so a message can try
-to steer that model. Alfred's answer is structural: no model Alfred runs has a tool that sends
-anything, and in Alfred's app (`alfred start`) nothing the model does can write anywhere but its
-own folder.
+to steer that model. Alfred's answer is structural: neither a check nor the session you talk to
+has a tool that sends anything, and in Alfred's app (`alfred start`) that session cannot write
+anywhere but its own folder.
 
-In the app, three things write outside Alfred's own files, and each happens only on your
-keypress, in Alfred's own code, with the exact text the screen shows right above the choice:
+In the app, four things write outside Alfred's own files, and each happens only on your
+keypress. The first three happen in Alfred's own code, with the exact text the screen shows:
 
 - **Sending a chat reply** ("Send on behalf of you"). A separate session starts for that one
   message, with the send tool and the two tools that re-read the conversation and nothing else
@@ -25,6 +25,11 @@ keypress, in Alfred's own code, with the exact text the screen shows right above
   `alfred setup source` command of its own, for the source you highlighted, and shows the
   command it ran. Neither can set the command a source is read through: only you can, by
   editing `config.ini`.
+- **Mail drafts you read afterwards**. A full check (c, or `alfred check` in a shell) saves the
+  mail replies it writes as drafts in your mailbox. Its guard allows only a plain reply: no cc,
+  bcc or attachment, and no change to a draft already there. "Change the message" on a draft in
+  your mailbox updates it when it is still exactly as Alfred wrote it, and otherwise writes a
+  new one beside it.
 
 The session you talk to has no send tool, no draft tool and no setup or send command: the agent
 CLI runs with no permission prompt, the guard allows only reading its own folder, writing its

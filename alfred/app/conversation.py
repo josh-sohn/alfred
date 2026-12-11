@@ -8,7 +8,7 @@ thread reads the session's stdout and posts what it means to the app's event que
   ("tool", (kind, name))       a tool call starting, so the app can say Alfred is working
   ("turn_end", (kind, ok, text))   a turn ended; its result is merged by then
   ("exited", str)              the session ended, with the end of what it wrote on stderr
-kind is who the turn answers: "start", "person", "watcher", "change" or "setup".
+kind is who the turn answers: "start", "person", "item", "watcher", "change" or "setup".
 """
 
 from __future__ import annotations

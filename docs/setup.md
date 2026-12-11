@@ -39,12 +39,13 @@ Otherwise call it by its full path; every command below is `alfred <command>`.
 ## 4. Check the connections
 
 ```sh
+alfred init
 alfred doctor
 ```
 
-It checks Claude Code, the connectors Alfred can use, and Alfred's private folders, and says
-what to fix. `alfred doctor --probe` also runs a few small, content-free sessions that prove
-the tool rules hold.
+`alfred init` makes Alfred's private folders and settings. `alfred doctor` checks Claude Code,
+the connectors Alfred can use, and those folders, and says what to fix. `alfred doctor --probe`
+also runs a few small, content-free sessions that prove the tool rules hold.
 
 ## 5. Start Alfred
 
@@ -100,8 +101,8 @@ write. Alfred reads them on every check, and its drafts follow your style.
 
 ## 9. Try a check
 
-Press **c** in the app to check every watched source now, or preview from a shell without
-saving anything or writing any draft:
+Press **c** in the app to check every watched source now; mail replies are saved as drafts in
+your mailbox. Or preview from a shell without saving anything or writing any draft:
 
 ```sh
 alfred check --dry-run

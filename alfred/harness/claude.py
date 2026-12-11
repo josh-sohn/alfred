@@ -23,9 +23,9 @@ The chat session (`alfred start --chat`) is interactive and uses:
   --restricted                user and project settings ignored, file tools confined to the
                               session folder, bypassPermissions refused, and no tool that runs
                               commands except the one --tools names (the guard lets it run only
-                              `alfred setup`, and answers "ask" for each run, so the person
-                              approves it in the prompt even in auto mode, whose classifier
-                              never decides a hook's "ask")
+                              `alfred setup` and `alfred send`, answering "ask" for each run, so
+                              the person approves it in the prompt even in auto mode, whose
+                              classifier never decides a hook's "ask", and the lookup commands)
   --tools / --allowedTools / --disallowedTools / --settings
                               as above, with Alfred's own hooks added to the guard
   --append-system-prompt      Alfred's session instructions
