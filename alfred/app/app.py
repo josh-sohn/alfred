@@ -1,11 +1,13 @@
 """The app's state, and what each key and each event changes. No curses here: terminal.py feeds
 keys in and draws what views.draw makes of this state, so the whole flow is testable.
 
-Screens: "list" (the checklist, or the quiet city when nothing is open), "item" (one item with
-the list as a rail), "respond", "change" and "talk". Enter opens the highlighted item; space
-goes through them one by one from the first, opening the next by itself after each action; n
-skips ahead; esc goes back to the checklist. A key is the person's yes for exactly what the
-screen shows: the action gets the item as it was drawn, and refuses if it changed since.
+Screens: "list" (the checklist, or the quiet city when nothing is open), "sources" (the other
+tab: what Alfred watches and how often), "item" (one item with the list as a rail), "respond",
+"change", "talk_item" (talking about the open item) and "talk". Enter opens the highlighted
+item; space goes through them one by one from the first, opening the next by itself after each
+action; n skips ahead; esc goes back to the checklist; tab switches between the two tabs. A key
+is the person's yes for exactly what the screen shows: the action gets the item as it was
+drawn, and refuses if it changed since.
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ import queue
 
 from alfred import config as config_mod
 from alfred import desktop, herdr, merge, setup
-from alfred.app import actions, model, views
+from alfred.app import actions, art, model, views
 from alfred.state import Store, iso, now_utc
 
 TRANSCRIPT_LIMIT = 200
@@ -66,12 +68,15 @@ class App:
         self.talk_input = ""
         self.talk_scroll = 0
         self.transcript = []
+        self.item_talk = {}  # item id -> what you and Alfred said about it: (who, text or item)
+        self.talking = None  # the turn about an item that is running: see talk_about
+        self.talk_redraft = None  # the item whose draft the talk about it last changed
         self.streaming = None  # the transcript entry Alfred's reply is being written into
         self.said = []  # what Alfred's hooks said during the running turn
         self.proposal = None
         self.proposals = []
         self.answered = []  # what became of each setup change, for the session
-        self.toast = None  # (text, "ok" | "warn")
+        self.toast = None  # (text, "ok" | "warn", the command it ran or None)
         self.confirm = None  # (question, label, action) waiting for y or n
         self.worker = None
         self.redrafting = None  # (item id, the draft text before) while the session redrafts
@@ -79,7 +84,9 @@ class App:
         self.watching = conversation is not None
         self.witty_turn = 0
         self._count = None
-        self.watch_rows = []
+        self.source_rows = []
+        self.source_cursor = 0
+        self.aspect = art.CELL_ASPECT  # a terminal cell's width over its height; terminal.py sets it
         self.reload()
 
     # What the views read.
@@ -88,15 +95,11 @@ class App:
     def watched_titles(self):
         return model.watched_titles(self.cfg)
 
-    @property
-    def lookup_titles(self):
-        return model.lookup_titles(self.cfg)
-
     def clock(self) -> str:
         return self.now.astimezone().strftime("%H:%M")
 
-    def count_line(self) -> str:
-        return self.wording.count_line(len(self.rows), self.witty_turn)
+    def count_line(self, fits=None) -> str:
+        return self.wording.count_line(len(self.rows), self.witty_turn, fits)
 
     def open_row(self):
         return next((row for row in self.rows if row.id == self.open_id), None)
@@ -140,17 +143,18 @@ class App:
             self._count = len(self.rows)
         if self.open_id is not None and self.open_id not in ids:
             self.open_id = None
-            if self.screen in ("item", "respond", "change"):
+            if self.screen in ("item", "respond", "change", "talk_item"):
                 self.screen = "list"
-        self.watch_rows = model.watched(self.paths, self.cfg, self.now)
+        self.source_rows = model.sources_tab(self.paths, self.cfg, self.now)
+        self.source_cursor = min(self.source_cursor, max(0, len(self.source_rows) - 1))
         self.report()
 
     def report(self) -> None:
         busy = self.activity() is not None
         self.reporter.report(herdr.state(len(self.rows), busy), herdr.label(len(self.rows)))
 
-    def say(self, text, kind="ok") -> None:
-        self.toast = (text, kind)
+    def say(self, text, kind="ok", command=None) -> None:
+        self.toast = (text, kind, command)
 
     # Keys. Each returns False to quit.
 
@@ -165,8 +169,9 @@ class App:
                     self.run(label, self.open_id, action)
             return True
         self.toast = None
-        handler = {"list": self._list_key, "item": self._item_key, "respond": self._respond_key,
-                   "change": self._change_key, "talk": self._talk_key}[self.screen]
+        handler = {"list": self._list_key, "sources": self._sources_key, "item": self._item_key,
+                   "respond": self._respond_key, "change": self._change_key, "talk": self._talk_key,
+                   "talk_item": self._talk_item_key}[self.screen]
         result = handler(key)
         self.report()
         return result is not False
@@ -186,7 +191,59 @@ class App:
             self.open_talk()
         elif key == "c":
             self.start_check()
+        elif key == "tab":
+            self.screen = "sources"
         return True
+
+    # The sources tab: each change is one `alfred setup source` command, run on its key.
+
+    def _sources_key(self, key):
+        if key == "q":
+            return False
+        if key in ("tab", "esc"):
+            self.screen = "list"
+        elif key == "t":
+            self.open_talk()
+        elif not self.source_rows:
+            pass
+        elif key in ("up", "down"):
+            step = 1 if key == "down" else -1
+            self.source_cursor = max(0, min(len(self.source_rows) - 1, self.source_cursor + step))
+        elif key in ("left", "right"):
+            row = self.source_rows[self.source_cursor]
+            at = row.modes.index(row.mode) if row.mode in row.modes else 0
+            to = at + (1 if key == "right" else -1)
+            if 0 <= to < len(row.modes):
+                self.set_source(row, ["--mode", row.modes[to]])
+        elif key in ("-", "+", "="):
+            row = self.source_rows[self.source_cursor]
+            if row.mode != config_mod.WATCHED:
+                self.say("%s is not watched, so it has no interval. Press → or ← to watch it." % row.title,
+                         "warn")
+                return True
+            minutes = model.step(row.interval, key != "-")
+            if minutes != row.interval:
+                self.set_source(row, ["--interval", str(minutes)])
+        return True
+
+    def set_source(self, row, words) -> None:
+        """Run `alfred setup source <name> <words>`, exactly as the person would, and say so."""
+        change = setup.proposal(["source", row.name] + words)
+        said = []
+        if setup.run(self.paths, change.args, out=said.append) != 0:
+            self.say(" ".join(said) or "Not changed.", "warn", change.command)
+            return
+        self.cfg = config_mod.load(self.paths.config_file)
+        self.reload()
+        now = next((r for r in self.source_rows if r.name == row.name), None)
+        if now is None or now.mode != config_mod.WATCHED:
+            text = "%s is now %s." % (row.title, {config_mod.LOOKUP: "looked up when an item names it",
+                                                   config_mod.OFF: "off"}.get(now.mode if now else "", "changed"))
+        else:
+            when = {"now": "Next look now.", "off hours": "Next look when the watching hours start."}.get(
+                now.next, "Next look at %s." % now.next)
+            text = "%s is now looked at every %s. %s" % (row.title, model.every(now.interval), when)
+        self.say(text, "ok", change.command)
 
     def open(self, item_id, screen="item") -> None:
         self.open_id = item_id
@@ -224,7 +281,8 @@ class App:
             if not self.effects.open(row.item.get("link", "")):
                 self.say("This item has no link to open.", "warn")
         elif key == "t":
-            self.open_talk()
+            self.screen = "talk_item"
+            self.talk_scroll = 0
         elif key == "q":
             return False
         return True
@@ -233,6 +291,7 @@ class App:
         row = self.open_row()
         if key == "esc" or row is None:
             self.screen = "item" if row else "list"
+            self.talk_redraft = None
             return True
         if self._scroll(key):
             return True
@@ -286,6 +345,7 @@ class App:
         """Change the message: the session redrafts with the note, unless the draft is already in
         the mailbox or there is no session; then Alfred's own fresh-draft step does it."""
         note = " ".join(self.note.split())
+        self.talk_redraft = None  # the draft is the person's note's now, not the talk's
         if not note:
             self.say("Say what should change, then press enter.", "warn")
             return
@@ -319,7 +379,7 @@ class App:
 
     def _talk_key(self, key):
         if key == "esc":
-            self.screen = self.back_to if (self.back_to == "list" or self.open_row()) else "list"
+            self.screen = self.back_to if (self.back_to in ("list", "sources") or self.open_row()) else "list"
         elif self.proposal is not None:
             if key in ("y", "n"):
                 self.decide(key == "y")
@@ -348,6 +408,54 @@ class App:
         self.talk_scroll = 0
         self.add("you", text)
         self.conversation.send("person", text)
+
+    # Talking about the open item: its own conversation, under the item.
+
+    def _talk_item_key(self, key):
+        row = self.open_row()
+        if key == "esc" or row is None:
+            self.screen = "item" if row else "list"
+        elif key == "r" and not self.talk_input and self.talk_redraft == row.id:
+            self.screen = "respond"
+            self.scroll = 0
+        elif key == "pgup":
+            self.talk_scroll += 5
+        elif key == "pgdn":
+            self.talk_scroll = max(0, self.talk_scroll - 5)
+        elif key == "enter":
+            self.talk_about(row)
+        elif key == "backspace":
+            self.talk_input = self.talk_input[:-1]
+        elif key == "clear":
+            self.talk_input = ""
+        else:
+            self.talk_input = typed(self.talk_input, key)
+        return True
+
+    def talk_about(self, row) -> None:
+        """Ask Alfred about the open item: the session researches it, answers, and may redraft."""
+        text = " ".join(self.talk_input.split())
+        if not text:
+            return
+        if not self.session_ready():
+            self.say(self.session_note(), "warn")
+            return
+        if self.talking is not None:
+            self.say("Alfred is still answering about #%d." % self.talking["number"], "warn")
+            return
+        self.talk_input = ""
+        self.talk_scroll = 0
+        self.item_says(row.id, "you", text)
+        self.talking = {"id": row.id, "number": row.number, "tools": [], "looked": None, "reply": None,
+                        "before": (row.item.get("draft") or {}).get("text") or ""}
+        self.conversation.send("item", "Alfred app: talk about item %s (%s), #%d on the checklist: %s" % (
+            row.id, row.item["key"], row.number, text))
+
+    def item_says(self, item_id, who, value) -> int:
+        said = self.item_talk.setdefault(item_id, [])
+        said.append((who, value))
+        del said[:-TRANSCRIPT_LIMIT]
+        return len(said) - 1
 
     def add(self, who, text) -> None:
         self.transcript.append((who, text))
@@ -440,7 +548,9 @@ class App:
 
     def handle(self, event) -> None:
         name, value = event
-        if name == "text":
+        if name in ("text", "tool") and value[0] == "item" and self.talking is not None:
+            self.item_event(name, value[1])
+        elif name == "text":
             if self.streaming is None:
                 self.add("alfred", "")
                 self.streaming = len(self.transcript) - 1
@@ -478,7 +588,50 @@ class App:
             else:
                 self.after(done, row)
 
+    def item_event(self, name, value) -> None:
+        """Alfred's reply about an item as it streams, under a line saying where it looked."""
+        turn = self.talking
+        said = self.item_talk.setdefault(turn["id"], [])
+        if name == "tool":
+            turn["tools"].append(value)
+            where = model.looked_in(turn["tools"])
+            if not where:
+                return
+            if turn["looked"] is not None and turn["looked"] < len(said) and said[turn["looked"]][0] == "looked":
+                said[turn["looked"]] = ("looked", where)
+            else:
+                turn["looked"] = self.item_says(turn["id"], "looked", where)
+                turn["reply"] = None
+            return
+        if turn["reply"] is None:
+            turn["reply"] = self.item_says(turn["id"], "alfred", "")
+        who, text = said[turn["reply"]]
+        said[turn["reply"]] = (who, (text + value).lstrip("\n"))
+
+    def item_turn_end(self, ok, text) -> None:
+        turn, self.talking = self.talking, None
+        said = self.item_talk.setdefault(turn["id"], [])
+        if turn["reply"] is None and text:
+            self.item_says(turn["id"], "alfred", text)
+        elif turn["reply"] is not None and not said[turn["reply"]][1] and text:
+            said[turn["reply"]] = ("alfred", text)
+        heard, self.said = self.said, []
+        for line in heard:
+            self.item_says(turn["id"], "note", line)
+        self.reload()
+        if not ok:
+            self.item_says(turn["id"], "note", "Alfred could not finish that: %s" % (
+                text or "the turn failed")[:200])
+        row = next((r for r in self.rows if r.id == turn["id"]), None)
+        if row is not None and ((row.item.get("draft") or {}).get("text") or "") != turn["before"]:
+            self.item_says(turn["id"], "redraft", copy.deepcopy(row.item))
+            self.talk_redraft = row.id
+        self.take_proposals()
+
     def turn_end(self, kind, ok, text) -> None:
+        if kind == "item" and self.talking is not None:
+            self.item_turn_end(ok, text)
+            return
         if self.streaming is None and text:
             self.add("alfred", text)
         elif self.streaming is not None and not self.transcript[self.streaming][1] and text:

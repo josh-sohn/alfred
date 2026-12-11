@@ -10,6 +10,7 @@ BAR = 236
 RAIL = 235
 YELLOW = 221
 URGENCY = {"now": 203, "today": 215, "later": 244}
+SOURCE_MODES = {"src_watched": YELLOW, "src_lookup": 110, "src_off": 240}
 
 
 def styles(base_bg=CHARCOAL) -> dict:
@@ -34,11 +35,27 @@ def styles(base_bg=CHARCOAL) -> dict:
         "drawer_r": (238, RAIL, ()),
         "input": (255, BAR, ()), "cursor": (BAR, YELLOW, ()), "placeholder": (242, BAR, ()),
         "opt_n": (CHARCOAL, YELLOW, ("bold",)), "opt_t": (255, base_bg, ("bold",)),
-        "city": (236, base_bg, ()), "city2": (237, base_bg, ()), "star": (240, base_bg, ()),
-        "win": (94, 236, ()), "win2": (94, 237, ()),
+        "tab_on": (YELLOW, BAR, ("bold", "underline")), "tab_off": (245, BAR, ()),
+        "tab_sep": (239, BAR, ()), "bar_d": (243, BAR, ()),
+        "drawer_box": (YELLOW, RAIL, ()), "drawer_box_t": (YELLOW, RAIL, ("bold",)),
+        "seg_on": (CHARCOAL, YELLOW, ("bold",)), "seg_off": (246, base_bg, ()), "seg_off_sel": (246, BAR, ()),
+        "ink_sel": (YELLOW, BAR, ("bold",)),
+        "far": (235, base_bg, ()), "near": (236, base_bg, ()), "near2": (237, base_bg, ()),
+        "near_on_far": (236, 235, ()), "near2_on_far": (237, 235, ()),
+        "lit": (136, 236, ()), "lit2": (94, 236, ()), "lit_n2": (94, 237, ()), "lit_far": (94, 235, ()),
+        "star0": (239, base_bg, ()), "star1": (241, base_bg, ()), "star2": (243, base_bg, ()),
+        "star3": (246, base_bg, ()),
     }
-    for urgency, colour in URGENCY.items():
-        s[urgency] = (colour, base_bg, ("bold",))
-        s[urgency + "_sel"] = (colour, BAR, ("bold",))
-        s[urgency + "_rail"] = (colour, RAIL, ("bold",))
+    for name, colour in list(URGENCY.items()) + list(SOURCE_MODES.items()):
+        s[name] = (colour, base_bg, ("bold",) if name in URGENCY else ())
+        s[name + "_sel"] = (colour, BAR, s[name][2])
+        s[name + "_rail"] = (colour, RAIL, s[name][2])
     return s
+
+
+def resolve(styles, name, base_bg):
+    """A style by name; "px:<fg>:<bg>" is a pixel of art.py, "base" as the screen's background."""
+    if name.startswith("px:"):
+        fg, bg = name[3:].split(":")
+        return (int(fg) if fg != "base" else base_bg, int(bg) if bg != "base" else base_bg, ())
+    return styles.get(name, styles["base"])

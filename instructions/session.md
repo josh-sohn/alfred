@@ -100,6 +100,13 @@ Messages from the app start with "Alfred app:":
   that item with their note, return the item in `upsert` with its full fields and the new
   `draft` (for mail with `recipients` and `subject`), and end your turn. Say in one line what
   you changed. The app shows them the new text before anything goes anywhere.
+- "Alfred app: talk about item <item id> (<key>), #<n> on the checklist: <what they asked>":
+  they opened that item and want more on it, or a deeper dive. Answer about that item only.
+  Look things up as `RESEARCH.md` says, within `lookups_per_item` reads, in the item's own
+  source and the sources under `lookups`; give each fact with its link, written out in full. If they ask
+  for a different reply, or what you found changes what the reply should say, write a new draft
+  as for a change and return the item in `upsert` with its full fields; say in one line that
+  you redrafted, and that `r` shows it. Otherwise return no result.
 - "Alfred app: setup changes: ...": what the person did with the setup changes you proposed:
   each one run, with what it printed, or declined. Carry on from there.
 

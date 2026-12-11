@@ -5,7 +5,11 @@ drawn as the nearest of the eight basic ones."""
 from __future__ import annotations
 
 import curses
+import fcntl
 import os
+import struct
+import sys
+import termios
 
 from alfred.app import theme
 
@@ -15,7 +19,7 @@ KEYS = {curses.KEY_UP: "up", curses.KEY_DOWN: "down", curses.KEY_LEFT: "left",
         curses.KEY_ENTER: "enter", curses.KEY_BACKSPACE: "backspace", curses.KEY_DC: "backspace",
         curses.KEY_RESIZE: "resize"}
 CHARACTERS = {"\n": "enter", "\r": "enter", "\x1b": "esc", "\x7f": "backspace", "\b": "backspace",
-              " ": "space", "\x15": "clear"}
+              " ": "space", "\x15": "clear", "\t": "tab"}
 BASIC = [(0, 0, 0), (205, 0, 0), (0, 205, 0), (205, 205, 0), (0, 0, 238), (205, 0, 205),
          (0, 205, 205), (229, 229, 229)]
 
@@ -46,8 +50,9 @@ def nearest_basic(index) -> int:
 class Palette:
     """Style name -> curses attribute, a colour pair made the first time a style is used."""
 
-    def __init__(self, styles):
+    def __init__(self, styles, base_bg):
         self.styles = styles
+        self.base_bg = base_bg
         self.pairs = {}
         self.attrs = {}
         self.colours = curses.COLORS if curses.has_colors() else 0
@@ -60,7 +65,7 @@ class Palette:
     def attr(self, name):
         if name in self.attrs:
             return self.attrs[name]
-        fg, bg, flags = self.styles.get(name, self.styles["base"])
+        fg, bg, flags = theme.resolve(self.styles, name, self.base_bg)
         value = 0
         if self.colours:
             key = (self.colour(fg), self.colour(bg))
@@ -92,6 +97,21 @@ def paint(screen, canvas, palette) -> None:
     curses.doupdate()
 
 
+def cell_aspect(fd=None):
+    """A cell's width over its height, from the size in pixels the terminal reports for its
+    window, or None when it reports none."""
+    try:
+        fd = sys.stdout.fileno() if fd is None else fd
+        rows, cols, x_pixels, y_pixels = struct.unpack(
+            "HHHH", fcntl.ioctl(fd, termios.TIOCGWINSZ, struct.pack("HHHH", 0, 0, 0, 0)))
+    except (OSError, ValueError):
+        return None
+    if not (rows and cols and x_pixels and y_pixels):
+        return None
+    aspect = (x_pixels / float(cols)) / (y_pixels / float(rows))
+    return aspect if 0.3 <= aspect <= 0.8 else None
+
+
 def run(app, base_bg) -> None:
     """Run the app in the terminal until the person quits. Ctrl-C quits too."""
     os.environ.setdefault("ESCDELAY", "25")
@@ -105,9 +125,10 @@ def _loop(screen, app, base_bg) -> None:
     if curses.has_colors():
         curses.start_color()
         curses.use_default_colors()
-    palette = Palette(theme.styles(base_bg))
+    palette = Palette(theme.styles(base_bg), base_bg)
     while True:
         rows, cols = screen.getmaxyx()
+        app.aspect = cell_aspect() or app.aspect
         paint(screen, app.render(cols, rows), palette)
         try:
             raw = screen.get_wch()

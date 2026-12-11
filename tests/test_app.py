@@ -16,7 +16,7 @@ from helpers import FIXTURES, REPO, TempHome, press, settle
 
 from alfred import config as config_mod
 from alfred import herdr, merge, session
-from alfred.app import actions, model, views
+from alfred.app import actions, art, model, views
 from alfred.app.app import App, Effects
 from alfred.app.conversation import Conversation
 from alfred.app.watching import WatchThread
@@ -177,14 +177,22 @@ class ChecklistViewTest(unittest.TestCase):
             self.assertNotEqual(app.count_line(), first)
             self.assertIn("2", app.count_line())
 
-    def test_nothing_open_is_the_quiet_city_with_what_alfred_watches(self):
+    def test_nothing_open_is_the_city_under_the_moon_filling_the_pane(self):
         with TempHome() as home:
             _, app = app_for(home, items=0)
-            text = screen(app, 115, 40)
-            self.assertIn("Nothing needs your attention for once, Master Rowan. Gotham is quiet right now.", text)
-            self.assertIn("█", text)
-            self.assertIn("Lookups only, never watched:  Notion", text)
-            self.assertIn("Slack     15 min", text)
+            for rows in (26, 50):
+                canvas = app.render(115, rows)
+                text = canvas.text()
+                self.assertIn("Nothing needs your attention for once, Master Rowan. Gotham is quiet right now.",
+                              text)
+                lines = text.splitlines()
+                self.assertIn("█", lines[-2])  # the city reaches down to the key bar
+                self.assertIn("tab  sources", lines[-1])
+                self.assertNotIn("SOURCE", text)  # what Alfred watches is in its own tab now
+                moon = [(x, y) for y, row in enumerate(canvas.cells) for x, (_, style) in enumerate(row)
+                        if style.startswith("px:%d:" % art.MOON)]
+                self.assertTrue(moon)
+                self.assertLess(max(y for _, y in moon), rows // 2)  # high in the sky
 
     def test_without_a_name_the_lines_leave_it_out(self):
         with TempHome() as home:
@@ -214,7 +222,7 @@ class EscapeCodesTest(unittest.TestCase):
                         self.assertFalse(any(ord(c) < 32 or 0x7f <= ord(c) < 0xa0 or c == "\u202e"
                                              for c in char), repr(char))
             self.assertIn("Wants ]0;owneda reply[2J now please",
-                          words(views.detail(app.rows[0].item, 80, now_utc()).text()))
+                          words(views.detail(app.rows[0].item, 80).text()))
 
 
 class ItemFlowTest(unittest.TestCase):
@@ -252,7 +260,7 @@ class ItemFlowTest(unittest.TestCase):
             _, app = app_for(home)
             press(app, "down", "enter", "a")
             self.assertEqual(app.screen, "list")
-            self.assertEqual(app.toast, ("Acknowledged. It's off the list.", "ok"))
+            self.assertEqual(app.toast, ("Acknowledged. It's off the list.", "ok", None))
             self.assertIn("✓  Acknowledged. It's off the list.", screen(app))
             self.assertEqual(len(app.rows), 2)
             press(app, "down")
@@ -349,7 +357,7 @@ class ChangeTest(unittest.TestCase):
             _, app = app_for(home, conversation=conversation)
             press(app, "down", "enter", "r", "2", *"x", "enter")
             app.handle(("turn_end", ("change", True, "I could not find a better way.")))
-            self.assertEqual(app.toast, ("The draft did not change. I could not find a better way.", "warn"))
+            self.assertEqual(app.toast, ("The draft did not change. I could not find a better way.", "warn", None))
 
     def test_an_empty_note_asks_for_one(self):
         with TempHome() as home:
@@ -537,7 +545,7 @@ class WatchThreadTest(unittest.TestCase):
             self.assertFalse(thread.is_alive())
             news = [value for name, value in posted if name == "watch_news"]
             self.assertIn("Alfred watcher: new in", news[0])
-            rows = model.watched(paths, cfg, now_utc())
+            rows = model.sources_tab(paths, cfg, now_utc())
             self.assertIn("2 new", [row.since for row in rows])
 
 

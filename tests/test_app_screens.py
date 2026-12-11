@@ -1,0 +1,252 @@
+"""Alfred's app, the screens of the second round: the bat signal and the moon, the sources tab,
+one item with the rail beside its body, and talking about one item. Synthetic data only."""
+
+import unittest
+from argparse import Namespace
+from unittest import mock
+
+import helpers  # noqa: F401
+from helpers import TempHome, press
+from test_app import SLACK, StubConversation, app_for, screen, seed
+
+from alfred import config as config_mod
+from alfred import merge, setup
+from alfred.app import art, model, views
+from alfred.state import Store
+
+
+def signal_cells(canvas):
+    return [(x, y) for y, row in enumerate(canvas.cells) for x, (_, style) in enumerate(row)
+            if style.startswith("px:%d:" % art.LIGHT)]
+
+
+class SignalTest(unittest.TestCase):
+    def test_the_signal_never_covers_text_or_moves_the_table(self):
+        with TempHome() as home:
+            _, app = app_for(home, name="R" * setup.NAME_LIMIT)
+            for cols in (80, 90, 100, 115, 160):
+                for turn in range(len(app.wording.lines["count"])):
+                    app.witty_turn = turn
+                    canvas = app.render(cols, 26)
+                    with mock.patch.object(views.art, "bat_signal", return_value=False):
+                        plain = app.render(cols, 26)
+                    for y, row in enumerate(canvas.cells):
+                        for x, cell in enumerate(row):
+                            if cell != plain.cells[y][x]:
+                                self.assertEqual(plain.cells[y][x], [" ", "base"], (cols, turn, x, y))
+                                self.assertTrue(cell[1].startswith("px:"), (cols, turn, x, y))
+                    header = [y for y, line in enumerate(canvas.text().splitlines()) if "WHAT THEY NEED" in line]
+                    self.assertEqual(header, [5])
+
+    def test_it_keeps_its_size_and_shape_whatever_the_width(self):
+        with TempHome() as home:
+            _, app = app_for(home)
+            shapes = set()
+            for cols in (80, 115, 160, 220):
+                cells = signal_cells(app.render(cols, 26))
+                self.assertTrue(cells, cols)
+                right = cols - 3
+                shapes.add(frozenset((right - x, y) for x, y in cells))
+            self.assertEqual(len(shapes), 1)
+
+    def test_it_follows_the_cells_shape_in_whole_sizes_and_is_left_out_where_none_fits(self):
+        self.assertEqual(art.signal_width(4, 0.5), 14)
+        self.assertGreater(art.signal_width(4, 0.4), art.signal_width(4, 0.5))
+        self.assertEqual(art.signal_fits(115, [0, 44, 44, 0]), 4)
+        self.assertEqual(art.signal_fits(66, [0, 44, 44, 0]), 3)
+        self.assertIsNone(art.signal_fits(62, [0, 44, 44, 0]))
+        lit = art.emblem(4)
+        self.assertEqual(max(y for _, y in lit) + 1, 16)
+        middle = 13  # the bat is dark in the middle of the oval, the light around it
+        self.assertNotIn((middle, 8), lit)
+        self.assertIn((middle, 1), lit)
+
+    def test_talk_from_the_list_keeps_the_signal(self):
+        with TempHome() as home:
+            _, app = app_for(home, conversation=StubConversation())
+            press(app, "t")
+            self.assertTrue(signal_cells(app.render(115, 26)))
+
+
+class CellAspectTest(unittest.TestCase):
+    def test_the_cells_shape_comes_from_the_size_the_terminal_reports(self):
+        import fcntl
+        import os
+        import struct
+        import termios
+
+        from alfred.app import terminal
+
+        main, follower = os.openpty()
+        try:
+            fcntl.ioctl(follower, termios.TIOCSWINSZ, struct.pack("HHHH", 26, 115, 1035, 468))
+            self.assertAlmostEqual(terminal.cell_aspect(follower), (1035 / 115) / (468 / 26))
+            fcntl.ioctl(follower, termios.TIOCSWINSZ, struct.pack("HHHH", 26, 115, 0, 0))
+            self.assertIsNone(terminal.cell_aspect(follower))  # no pixels reported: the default holds
+        finally:
+            os.close(main)
+            os.close(follower)
+
+
+class SourcesTabTest(unittest.TestCase):
+    def open_tab(self, home, extra=""):
+        paths, cfg = seed(home)
+        if extra:
+            paths.config_file.write_text(paths.config_file.read_text() + extra)
+        from alfred.app.app import App
+        app = App(paths, config_mod.load(paths.config_file))
+        press(app, "tab")
+        return paths, app
+
+    def test_tab_switches_between_the_checklist_and_the_sources(self):
+        with TempHome() as home:
+            _, app = self.open_tab(home)
+            text = screen(app)
+            self.assertEqual(app.screen, "sources")
+            self.assertIn("What I watch for you, sir, and how often I look.", text)
+            for column in ("SOURCE", "MODE", "EVERY", "LAST LOOK", "NEXT LOOK", "SINCE YOU LOOKED"):
+                self.assertIn(column, text)
+            self.assertIn("Looks Mon-Fri, 08:00-18:00.", text)
+            narrow = screen(app, 80, 26)
+            self.assertNotIn("LAST LOOK", narrow)
+            self.assertIn("NEXT", narrow)
+            self.assertTrue(all(len(line) <= 80 for line in narrow.splitlines()))
+            press(app, "tab")
+            self.assertEqual(app.screen, "list")
+
+    def test_each_key_writes_exactly_what_alfred_setup_source_writes(self):
+        with TempHome() as home, TempHome() as other:
+            paths, app = self.open_tab(home)
+            twin, _ = seed(other)
+            names = [row.name for row in app.source_rows]
+            app.source_cursor = names.index("linear")
+            press(app, "+")
+            interval = app.cfg.sources["linear"].interval_minutes
+            self.assertEqual(app.toast[2], "alfred setup source linear --interval %d" % interval)
+            self.assertIn("Linear is now looked at every", app.toast[0])
+            setup.run(twin, Namespace(action="source", name="linear", mode=None, interval=interval), out=lambda _: None)
+            self.assertEqual(paths.config_file.read_text(), twin.config_file.read_text())
+            app.source_cursor = [row.name for row in app.source_rows].index("notion")
+            press(app, "right")
+            self.assertEqual(app.toast[2], "alfred setup source notion --mode off")
+            setup.run(twin, Namespace(action="source", name="notion", mode="off", interval=None), out=lambda _: None)
+            self.assertEqual(paths.config_file.read_text(), twin.config_file.read_text())
+            self.assertEqual(app.cfg.sources["notion"].mode, "off")
+
+    def test_a_source_read_through_a_command_is_never_offered_watched(self):
+        extra = "\n[source.attio]\nmode = lookup\ncommand = /opt/example/reader\nsubcommands = search\n"
+        with TempHome() as home:
+            paths, app = self.open_tab(home, extra)
+            row = next(r for r in app.source_rows if r.name == "attio")
+            self.assertNotIn("watched", row.modes)
+            self.assertIn("through reader, set by hand", row.since)
+            app.source_cursor = app.source_rows.index(row)
+            before = paths.config_file.read_text()
+            press(app, "left")  # lookup is its first mode: nothing further left
+            self.assertEqual(paths.config_file.read_text(), before)
+            press(app, "+")
+            self.assertIn("is not watched", app.toast[0])
+            self.assertEqual(paths.config_file.read_text(), before)
+
+    def test_a_refused_change_leaves_config_ini_as_it_was(self):
+        with TempHome() as home:
+            paths, app = self.open_tab(home)
+            row = next(r for r in app.source_rows if r.name == "slack")
+            before = paths.config_file.read_text()
+            app.set_source(row, ["--interval", "1"])
+            self.assertEqual(paths.config_file.read_text(), before)
+            self.assertEqual(app.toast[1], "warn")
+            self.assertIn("Not changed", app.toast[0])
+            app.source_cursor = app.source_rows.index(row)
+            while model.step(app.source_rows[app.source_cursor].interval, False) != \
+                    app.source_rows[app.source_cursor].interval:
+                press(app, "-")
+            before = paths.config_file.read_text()
+            press(app, "-")  # at the shortest interval already: nothing to write
+            self.assertEqual(paths.config_file.read_text(), before)
+
+
+class ItemBodyTest(unittest.TestCase):
+    def test_the_rail_says_who_and_where_and_the_body_starts_with_the_summary(self):
+        with TempHome() as home:
+            _, app = app_for(home)
+            press(app, "down", "enter")
+            lines = screen(app).splitlines()
+            rail = [line[:30] for line in lines]
+            body = [line[32:] for line in lines]
+            self.assertTrue(any("Sam Rivera" in part for part in rail))
+            self.assertTrue(any("#example-launch" in part for part in rail))
+            self.assertFalse(any("sign-off" in part for part in rail))  # the summary is in the body
+            self.assertTrue(body[2].startswith("Wants your sign-off on the launch checklist by Friday."))
+            self.assertNotIn("NOW", "\n".join(body))
+            self.assertIn("THE ASK", body[4])
+
+    def test_a_blank_row_separates_what_i_found_from_the_draft(self):
+        with TempHome() as home:
+            _, app = app_for(home)
+            press(app, "down", "enter")
+            for cols, x in ((115, 32), (80, 3)):
+                lines = screen(app, cols, 30).splitlines()
+                frame = next(y for y, line in enumerate(lines) if "╭─ DRAFT" in line)
+                self.assertEqual(lines[frame - 1][x:].strip(), "")
+                self.assertIn("https://example.com/doc/0000", lines[frame - 2])
+
+    def test_at_80_columns_the_rail_folds_into_one_line(self):
+        with TempHome() as home:
+            _, app = app_for(home)
+            press(app, "down", "enter")
+            lines = screen(app, 80, 26).splitlines()
+            self.assertRegex(lines[1], r"●  2   Slack · #example-launch · \d\d:\d\d   Sam Rivera")
+            self.assertTrue(lines[3].startswith("   Wants your sign-off"))
+            self.assertIn("t  talk ", lines[-1])
+
+
+class TalkAboutItemTest(unittest.TestCase):
+    def test_talk_about_an_item_researches_answers_and_redrafts(self):
+        with TempHome() as home:
+            conversation = StubConversation()
+            paths, app = app_for(home, conversation=conversation)
+            press(app, "down", "enter", "t")
+            self.assertEqual(app.screen, "talk_item")
+            text = screen(app)
+            self.assertIn("TALK ABOUT #2", text)
+            self.assertIn("2 of 3  ›  talk", text)
+            self.assertIn("Ask about this item", text)
+            press(app, *"who owns it?", "enter")
+            item = app.open_row().item
+            self.assertEqual(conversation.sent[-1], (
+                "item", "Alfred app: talk about item %s (%s), #2 on the checklist: who owns it?" % (
+                    item["id"], SLACK)))
+            app.handle(("tool", ("item", "mcp__claude_ai_Linear__list_issues")))
+            app.handle(("text", ("item", "Morgan wrote the last two. https://example.com/doc/0001")))
+            redraft = dict(item, draft=dict(item["draft"], text="Sam, Morgan can own the status page copy."))
+            Store(paths).update_items(lambda doc: merge.apply_result(
+                doc, {"upsert": [redraft], "close": [], "skip": [], "sources": []},
+                item["first_seen_at"], item["first_seen_at"]))
+            app.handle(("turn_end", ("item", True, "Redrafted. Press r to see it in respond.")))
+            text = screen(app, 115, 30)
+            self.assertIn("you  who owns it?", text)
+            self.assertIn("alfred  ⋯ looked in Linear", text)
+            self.assertIn("Morgan wrote the last two.", text)
+            self.assertIn("REDRAFT  →  Slack · #example-launch", text)
+            self.assertIn("Sam, Morgan can own the status page copy.", text)
+            self.assertIn("r  respond with this draft", text)
+            self.assertEqual(app.transcript, [])  # the list's talk is untouched
+            press(app, "r")
+            self.assertEqual(app.screen, "respond")
+            self.assertIn("NEW DRAFT, FROM YOUR TALK  →", screen(app))
+            press(app, "esc")
+            self.assertEqual(app.screen, "item")
+            self.assertIn("╭─ DRAFT  →", screen(app, 115, 40))
+
+    def test_r_types_until_there_is_a_redraft(self):
+        with TempHome() as home:
+            _, app = app_for(home, conversation=StubConversation())
+            press(app, "down", "enter", "t", "r")
+            self.assertEqual((app.screen, app.talk_input), ("talk_item", "r"))
+            press(app, "esc")
+            self.assertEqual(app.screen, "item")
+
+
+if __name__ == "__main__":
+    unittest.main()
