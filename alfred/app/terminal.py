@@ -54,21 +54,22 @@ class Keys:
 
     def next(self, typing):
         """The next key's name, or None: no key within the tick, or one the app does not use.
-        Only an ESC by itself is "esc". In a text box, a line break with more text right behind it
-        is pasted, so it is a space there."""
+        Only an ESC by itself is "esc". A character with more text right behind it is pasted: in
+        a text box it is text, a line break a space, and anywhere else the whole paste is dropped."""
         raw = self._get(TICK_MS)
-        name = key_name(raw) if raw is not None else None
-        if name == "esc":
-            rest = self._get(BURST_MS)
-            if rest is None:
-                return name
-            while rest is not None:
-                rest = self._get(BURST_MS)
+        if not isinstance(raw, str):
+            return KEYS.get(raw)
+        name = key_name(raw)
+        if typing and name not in ("esc", "enter"):
+            return name
+        self.ahead = self._get(BURST_MS)
+        pasted = isinstance(self.ahead, str)
+        if typing and name == "enter":
+            return "space" if pasted else name
+        if pasted or (name == "esc" and self.ahead is not None):
+            while self._get(BURST_MS) is not None:
+                pass
             return None
-        if name == "enter" and typing:
-            self.ahead = self._get(BURST_MS)
-            if isinstance(self.ahead, str):
-                return "space"
         return name
 
 

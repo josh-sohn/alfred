@@ -623,14 +623,21 @@ class ChangeTest(unittest.TestCase):
                 self.assertEqual(app.note, "note1a3")
                 self.assertEqual((Recording.sent, len(app.rows)), ([], 3))
 
-    def test_a_pasted_line_break_is_text_and_enter_still_submits(self):
+    @mock.patch("alfred.app.app.ANSWER_SECONDS", 0)
+    def test_a_paste_is_text_in_a_text_box_and_nothing_anywhere_else(self):
         conversation = StubConversation()
         with TempHome() as home:
             _, app = app_for(home, conversation=conversation)
-            FakeScreen([curses.KEY_DOWN], "\r", "r", "2", "shorter\r1 line\nplease", "\r",
+            rewrite = mock.Mock()
+            app.confirm = ("Write a new draft?", "writing", rewrite, None)
+            FakeScreen("yes please", "n",  # the question, then the checklist, the item and respond
+                       "fix error 1", [curses.KEY_DOWN], "\r", "a quick note", "r",
+                       "Works, see you at 1pm\ror 3", "2", "shorter\r1 line\nplease", "\r",
                        "\x1b", "q").run(app)
             settle(app)
-            self.assertEqual(Recording.sent, [])
+            rewrite.assert_not_called()
+            self.assertEqual((Recording.sent, Recording.created, Recording.opened, len(app.rows)),
+                             ([], [], [], 3))
             self.assertEqual([text.split(": ", 1)[1].split(": ", 1)[1] for _, text in conversation.sent],
                              ["shorter 1 line please"])
 
