@@ -22,11 +22,12 @@ r:review o:open d:done x:dismiss f:redraft c:check p:prefs q:quit
 ## What it promises
 
 - **Nothing is sent without your yes for that one message.** Neither a check nor the session
-  you talk to has a tool that sends.
-  Mail replies become drafts in your mailbox; Alfred never deletes one, and never reads or
-  changes one unless you ask for a fresh draft. Alfred never leaves anything inside Slack: a
-  reply is shown here, and Alfred asks whether to send it, one message at a time. You choose:
-  Alfred sends it for you, or you send it yourself.
+  you talk to has a tool that sends: a chat reply goes out only through a separate guarded send
+  session, after you approve that exact text.
+  Mail replies become drafts in your mailbox; Alfred never sends mail, never deletes a draft,
+  and never reads or changes one unless you ask for a fresh draft. Alfred never leaves anything
+  inside Slack: a reply is shown here, and Alfred asks whether to send it, one message at a
+  time. You choose: Alfred sends it for you, or you send it yourself.
 - **Your data stays yours.** Your messages are read by the model behind your own agent CLI,
   under your own plan or key, and go nowhere else. If your employer limits which AI providers
   may see work data, that limit applies here too. Alfred keeps its list in
@@ -137,8 +138,9 @@ often to look at each watched one. Then Slack: which of your
 channels to ignore, and which channels to read although you are not a member. Then email, the
 days and hours to watch, and how Alfred should address you. The setup is kept in
 `~/.config/alfred` (`config.ini`, `checklist.md` and `preferences.md`). The template sets up
-Slack and Gmail; every other connector gets a section in `config.ini` once you decide on it. Every start checks the setup, and Alfred asks about anything
-missing, such as a connector you connected since.
+Slack and Gmail; every other connector gets a section in `config.ini` once you decide on it.
+Every start checks the setup, and Alfred asks about anything missing, such as a connector you
+connected since.
 
 Later, say it in plain words: "I added Linear", "only look things up in Drive",
 "watch #example-launch", "ignore #example-noise".
@@ -146,9 +148,9 @@ Alfred shows you the change as one `alfred setup` command, and your agent CLI as
 approve that exact command before anything is written. It asks even in a permission mode that
 approves commands by itself, such as auto mode: Alfred's guard puts every `alfred setup` run to
 you. Alfred never changes your setup on its own, and nothing it reads in a message can: the
-only other commands the session can run are the read-only lookup commands you named yourself,
-and it can run `alfred setup` only with your yes. You can run `alfred setup` yourself too; `alfred setup show`
-prints the setup.
+other commands the session can run are `alfred send`, also only with your yes, and the
+read-only lookup commands you named yourself, and it can run `alfred setup` only with your yes. You can run `alfred setup` yourself too;
+`alfred setup show` prints the setup.
 
 ## Watched, lookup only, or off
 
@@ -205,21 +207,40 @@ Every answer the session gives ends with what is open for you, as a numbered tab
 connector, who, and what it is about. The pane and `alfred list` show the same numbers. The
 wording around it is in `~/.config/alfred/checklist.md`, yours to edit: a greeting, a count line
 that changes each time so it does not go stale, the table's columns, and the line for when
-nothing is open. It addresses you by the name you give in the setup (`alfred setup name`). Alfred then offers to go through the items one by one: for each, what is asked and what
-its research found, with links, and your choice. Acknowledge closes it (nothing to do).
-Respond shows the draft; for mail, Alfred writes the draft to your mailbox only now, and your
-agent CLI asks you to approve that write. "I'll send it myself" shows the text to copy and
-closes the item. An item you chose for leaves the checklist at once and is not reminded again;
-the others keep their reminders. New items that arrive meanwhile join the end of the checklist.
-The session prepares research and draft text ahead of time, so a choice is quick, but it writes
-no mail draft until you choose respond; an unattended `alfred check` still writes its drafts.
+nothing is open. It addresses you by the name you give in the setup (`alfred setup name`).
 
-The session has no tool that sends. The commands it can run are `alfred setup`, and your
-agent CLI asks you to approve each run, and any read-only lookup commands you named in
-`config.ini`. It can read only its own folder and write only its `out/` folder; the guard
-blocks anything else. It never changes the list itself: it writes a result, and at the end of each turn Alfred validates it and merges it
-the way it merges a check's. To send a Slack reply, run `alfred review` in another terminal
-(or press `r` in `alfred watch`) and press `s`.
+Alfred then offers to go through the items one by one: for each, what is asked and what its
+research found, with links, and your choice. Acknowledge closes it: nothing to do. Respond
+shows the researched draft and three options, through the connector the item came from:
+
+- Chat, such as Slack: 1) Send on your behalf, 2) Change the message, 3) Send myself.
+- Mail, such as Gmail: 1) Create the draft for you, 2) Change the message, 3) Create and send
+  myself.
+
+"Send on your behalf" sends that exact text from the session (see below). "Create the draft for
+you" saves it as a draft in your mailbox; your agent CLI asks you to approve that write, and
+Alfred never sends mail. "Change the message" takes your note, redrafts, and offers the same
+three again. "Send myself" and "Create and send myself" show the text for you to copy; Alfred
+writes nothing to the chat or your mailbox. An item you chose for leaves the checklist at once
+and is not reminded again; the others keep their reminders. New items that arrive meanwhile
+join the end of the checklist. The session prepares research and draft text ahead of time, so a
+choice is quick, but it writes no mail draft until you choose to create it; an unattended
+`alfred check` still writes its drafts.
+
+The session has no tool that sends. To send a chat reply for you, it runs one command,
+`alfred send <item> --text '<the reply>'`, whose arguments carry the item and the exact text.
+Alfred's guard makes your agent CLI ask you to approve that command in every permission mode,
+auto mode included, so you approve the exact text you can read in the prompt. The command sends
+only if that text equals the item's stored draft, and then only through the same separate,
+guarded send session as `alfred review`, once, with the "may have been sent" record written
+before the send and settled from the tool log afterwards. You can also send from `alfred
+review` in another terminal (or `r` in `alfred watch`), as before.
+
+The other commands the session can run are `alfred setup`, which your agent CLI also asks you
+to approve each time, and any read-only lookup commands you named in `config.ini`. It can read
+only its own folder and write only its `out/` folder; the guard blocks anything else. It never
+changes the list itself: it writes a result, and at the end of each turn Alfred validates it and
+merges it the way it merges a check's.
 
 `alfred start` rather than running the agent CLI yourself in this folder: here the CLI would
 load the instructions for working on Alfred's code and your own tool permissions, while

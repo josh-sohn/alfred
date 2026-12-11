@@ -164,6 +164,16 @@ def cmd_review(args, paths):
     return 0
 
 
+def cmd_send(args, paths):
+    from alfred.send import send_approved
+
+    if _need_init(paths):
+        return 1
+    result = send_approved(paths, _load(paths), args.item, args.text)
+    print(result.message + ("  %s" % result.permalink if result.permalink else ""))
+    return 0 if result.outcome == "sent" else 1
+
+
 def cmd_list(args, paths):
     from alfred import merge
     from alfred.render import render_list
@@ -265,6 +275,9 @@ def build_parser():
     p.add_argument("event", choices=["stop", "record", "end", "wake"])
     add("watch", cmd_watch, "the pane: the list, with a key for each action")
     add("review", cmd_review, "choose what happens to each Slack reply: send it for you, or send it yourself")
+    p = add("send", cmd_send, "send one chat reply exactly as stored, after your yes in the session")
+    p.add_argument("item", help="item id from the list")
+    p.add_argument("--text", required=True, help="the reply, which must equal the stored draft")
     p = add("list", cmd_list, "print the list")
     p.add_argument("--json", action="store_true", help="print alfred.items.v1 JSON")
     p.add_argument("--all", action="store_true", help="with --json, include closed items")

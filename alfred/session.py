@@ -76,6 +76,12 @@ def ours(paths, event) -> bool:
     return bool(session_id) and event.get("session_id") == session_id
 
 
+def send_command() -> str:
+    """How the session sends a chat reply the person chose to have sent: `<this> <item id> --text
+    '<the exact draft>'`. The guard puts every run to the person in the CLI's prompt."""
+    return "%s send" % shlex.quote(str(REPO_DIR / "bin" / "alfred"))
+
+
 def hook_command(event) -> str:
     """The shell command the harness runs for one of Alfred's hooks."""
     return "%s -I %s hook %s" % (shlex.quote(sys.executable),
@@ -97,14 +103,15 @@ def resolve_cached(paths, cfg):
 def guard_rules(adapter, paths, resolved, lookups) -> dict:
     """The session reads its own folder, writes only out/, calls the read and draft tools of the
     watched sources with each draft tool's own argument rules and the lookup tools of the
-    sources in lookup mode, and runs only `alfred setup`, each run put to the person in the
-    permission prompt whatever the CLI's permission mode, and the lookup commands of sources
-    read through a command, without a prompt since they only read."""
+    sources in lookup mode, and runs only `alfred setup` and `alfred send`, each run put to the
+    person in the permission prompt whatever the CLI's permission mode, and the lookup commands
+    of sources read through a command, without a prompt since they only read."""
     work = paths.session_work
     allow = {adapter.READ_TOOL: {"path_prefix": str(work)},
              adapter.WRITE_TOOL: {"path_prefix": str(work / "out")},
              adapter.SHELL_TOOL: {"commands": dict(check.lookup_commands(lookups),
                                                    **{setup.command_prefix().strip(): "ask"}),
+                                  "text_commands": {send_command(): "ask"},
                                   "allowed_keys": check.SHELL_KEYS}}
     for found in lookups.values():
         allow.update(found.lookup_rules())
@@ -145,7 +152,8 @@ def refresh(paths, cfg, resolved, store, now) -> None:
         directory.chmod(0o700)
     lookups, _ = check.resolve_lookups(cfg, _cached_tools(paths), harness_mod.get(cfg.harness))
     check.prepare(paths, cfg, resolved, lookups, store, now, False, work, extra={
-        "orchestrator": bool(cfg.ask_command), "orchestrator_gets_text": cfg.ask_include_text})
+        "orchestrator": bool(cfg.ask_command), "orchestrator_gets_text": cfg.ask_include_text,
+        "send_command": send_command()})
     write_json(work / "setup.json", setup.status(paths, cfg))
     checklist = paths.checklist_file if paths.checklist_file.exists() else REPO_DIR / "templates" / "checklist.md"
     (work / "CHECKLIST.md").write_text(checklist.read_text(encoding="utf-8"), encoding="utf-8")

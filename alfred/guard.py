@@ -7,8 +7,9 @@ Exit 2 blocks it and the message on stderr goes back to the model. Exit 0 lets i
 the harness's own permission rules, or, for a command its rule gives a decision, with that
 decision printed on stdout ("ask": the person approves this one call in the CLI's permission
 prompt, whatever its permission mode; "allow": it runs without a prompt). A rule gives a decision
-for its tool with "decision", or for each command with "commands". Any tool without a rule is
-blocked, so a session can only call what Alfred listed for it.
+for its tool with "decision", or for each command with "commands" (plain arguments) and
+"text_commands" (plain arguments and one quoted --text). Any tool without a rule is blocked, so
+a session can only call what Alfred listed for it.
 
 This file is deliberately standalone (standard library only, no package imports) because the
 harness runs it with `python3 -I`, which ignores the environment and the current directory.
@@ -26,6 +27,10 @@ DECISIONS = {"ask": "Alfred asks you to approve this command yourself.",
 # What may follow one of a rule's commands: words, spaces and a few marks, so the shell sees one
 # command with plain arguments (no ; | & $ ` ( ) < > \ " or new line can start another).
 PLAIN_ARGUMENTS = re.compile(r"[\w .,:#@=+/'-]*")
+# What may follow one of a rule's text commands: plain words, then --text and one single-quoted
+# text, any characters but a quote, each quote in it written '\''. Outside the quotes the shell
+# sees only plain words and \', so the text is passed exactly as written, as one argument.
+TEXT_ARGUMENTS = re.compile(r"(?: [\w.:#@=+/-]+)* --text '(?:[^']|'\\'')*'")
 
 
 def _block(reason):
@@ -66,15 +71,17 @@ def _count_and_check(rules, tool, limit):
     return 0
 
 
-def _decision(commands, command):
-    """The decision for a command that is one of these commands with plain arguments, else None.
-    Where two of them match, "ask" wins, so a rule can never turn a prompt into none."""
+def _decision(commands, text_commands, command):
+    """The decision for a command that is one of commands with plain arguments, or one of
+    text_commands with plain arguments and a quoted text, else None. Where two of them match,
+    "ask" wins, so a rule can never turn a prompt into none."""
     found = set()
-    for prefix, decision in commands.items():
-        rest = command[len(prefix):]
-        if command.startswith(prefix) and (not rest or rest.startswith(" ")) and \
-                PLAIN_ARGUMENTS.fullmatch(rest):
-            found.add(decision)
+    for prefixes, grammar in ((commands, PLAIN_ARGUMENTS), (text_commands, TEXT_ARGUMENTS)):
+        for prefix, decision in prefixes.items():
+            rest = command[len(prefix):]
+            if command.startswith(prefix) and (not rest or rest.startswith(" ")) and \
+                    grammar.fullmatch(rest):
+                found.add(decision)
     if not found or not found <= set(DECISIONS):
         return None
     return "ask" if "ask" in found else "allow"
@@ -115,12 +122,12 @@ def check(rules, event):
     decision = rule.get("decision")
     if decision is not None and decision not in DECISIONS:
         return _block("%s: its rule has no decision Alfred knows" % tool), None
-    commands = rule.get("commands")
-    if commands is not None:
-        decision = _decision(commands, args.get("command") or "")
+    commands, text_commands = rule.get("commands"), rule.get("text_commands")
+    if commands is not None or text_commands is not None:
+        decision = _decision(commands or {}, text_commands or {}, args.get("command") or "")
         if decision is None:
             return _block("%s may only run %s, with plain arguments" % (
-                tool, " or ".join(sorted(commands)))), None
+                tool, " or ".join(sorted(list(commands or {}) + list(text_commands or {}))))), None
 
     only = rule.get("allowed_keys")
     if only is not None:
