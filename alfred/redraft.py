@@ -301,6 +301,7 @@ def _settle_mail(store, item, found, mode, args, text, call, through, note):
             "gmail_draft_id": str(new_id)[:200], "recipients": list(args[spec["to"]]),
             "subject": args[spec["subject"]], "url": str(url or (target.get("draft") or {}).get("url") or "")[:1000],
             "edited": False}
+        target["research"] = merge.without_warnings(target.get("research"))
         target["redraft"] = {"at": now_iso, "note": note}
         target["updated_at"] = now_iso
     store.update_items(change)
@@ -346,6 +347,7 @@ def _chat(paths, cfg, store, adapter, all_tools, item, found, note, cancel):
                            "based_on": str(result.get("based_on") or (target.get("draft") or {}).get("based_on") or "")[:120],
                            "needs_input": has_open_question(text), "gmail_draft_id": "", "recipients": [],
                            "url": "", "edited": False}
+        target["research"] = merge.without_warnings(target.get("research"))
         target["redraft"] = {"at": now_iso, "note": note}
         merge.set_status(doc, item["id"], "awaiting_choice", now_iso)
         return True

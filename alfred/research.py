@@ -7,13 +7,14 @@ domains named in preferences.md. A draft is for outsiders when it is a mail draf
 the mailbox with any recipient outside those domains (or none are named), or any other draft,
 including a mail reply not yet written, the model did not mark as internal. Where such a draft
 still carries the exact words of an internal fact, found now or in an earlier research for the
-same item, Alfred takes them out of the stored draft, leaving a bracketed question, so a chat
-reply cannot be sent until the person edits it and a mail draft the session creates from the
-stored text leaves them out too. A mail draft already written sits in the mailbox where Alfred
-never changes it, so Alfred only warns about it, under the item while it is open. For a draft
-the session creates, the agent CLI's prompt shows the person its exact text and recipients
-before it is created; when that turn's result is merged at once, Alfred's message at the end
-of the turn also names the item and the fact.
+same item, Alfred takes them out of the stored draft, leaving a bracketed question, or, for a
+mail draft already in the mailbox, which Alfred never changes, warns about it.
+
+This is a best-effort hint on the drafts a check or the session returns. A redraft written
+from the pane or `alfred redraft` is not checked again; it only drops the old warnings. The
+real safeguard is that nothing goes anywhere without the person seeing the exact text first:
+a chat reply is sent only after their yes for that text, and a mail draft stays in their
+mailbox until they send it themselves.
 """
 
 from __future__ import annotations

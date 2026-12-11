@@ -85,6 +85,12 @@ def clean_research(research):
     return out if out["brief"] or facts or out["warnings"] else None
 
 
+def without_warnings(research):
+    """What research found for an item whose draft was replaced: its warnings described the old
+    draft, so they go."""
+    return clean_research(dict(research or {}, warnings=[]))
+
+
 def new_id(key, taken) -> str:
     digest = hashlib.sha1(key.encode("utf-8")).digest()
     chars = "".join(ID_ALPHABET[b % len(ID_ALPHABET)] for b in digest)
@@ -171,7 +177,7 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
         elif new_activity and old_draft and old_draft.get("gmail_draft_id"):
             old_draft["outdated"] = True
         if replaced and up["research"] is None:
-            existing["research"] = clean_research(dict(existing.get("research") or {}, warnings=[]))
+            existing["research"] = without_warnings(existing.get("research"))
         elif up["research"] is not None:
             if not replaced:  # a warning about the draft that stays, stays with it
                 kept = (existing.get("research") or {}).get("warnings") or []

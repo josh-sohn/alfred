@@ -116,9 +116,7 @@ recommendation. Then ask which action they choose:
     draft's text exactly; the CLI asks them to approve it. Then return the item in `upsert`
     with its `gmail_draft_id`, and in `actions` with `"action": "respond"`. If they did not
     approve it, it stays open: say so. Alfred never sends mail. The CLI's prompt shows them the
-    draft's exact text and recipients before it is created; when the turn's result is merged at
-    once, Alfred's message at the end of the turn also names the item and the fact if the draft
-    may show someone outside their organization an internal fact.
+    draft's exact text and recipients before it is created; that is the check that counts.
   - Change the message: take their note, write the new draft, return the item in `upsert` with
     it, and end your turn, so the stored draft holds the new text. Then show it and offer the
     same three options again.

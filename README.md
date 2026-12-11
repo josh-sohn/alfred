@@ -300,18 +300,17 @@ decision also gets a short brief: what is asked, what Alfred found, and what it 
 - A draft uses only what its recipients may see. To people inside your organization (the mail
   domains under "About me" in your preferences), internal facts are fine. To anyone else,
   nothing internal the conversation does not already show: no other customers, internal prices
-  or plans, internal discussions or other people's private messages. Alfred's own code backs
-  this up: if a reply for outsiders still holds the exact words of a fact the model marked
-  internal, now or in earlier research for the same item, Alfred replaces them in the stored
-  draft with a bracketed question. A chat reply then cannot be sent until you edit it, and a
-  mail draft the session creates for you uses that stored text. For a mail draft already in
-  your mailbox, which Alfred never changes, the list says "check the draft" and names the fact.
-  A mail draft the session creates is shown to you, exact text and recipients, in your agent
-  CLI's prompt before it is created, whatever its permission mode; when that turn's result is
-  merged at once, Alfred's message at the end of the turn also names the item and the fact.
-  A mail draft in your mailbox counts as for outsiders when any recipient is outside your
-  domains, or when you have not named your domains; any other reply does unless the model
-  marked it internal.
+  or plans, internal discussions or other people's private messages.
+- The safeguard is that nothing goes anywhere without you seeing the exact text first: a chat
+  reply is sent only after your yes for that text, and a mail draft stays in your mailbox until
+  you send it yourself. On top of that, Alfred gives a best-effort hint on the drafts a check
+  or the session returns: if a reply for outsiders still holds the exact words of a fact the
+  model marked internal, Alfred replaces them in the stored draft with a bracketed question,
+  or, for a mail draft already in your mailbox, which it never changes, the list says "check
+  the draft" and names the fact. A mail draft in your mailbox counts as for outsiders when any
+  recipient is outside your domains, or when you have not named your domains; any other reply
+  does unless the model marked it internal. A redraft from the pane or `alfred redraft` is not
+  checked again; it only drops the old warnings.
 - What research could not settle stays a bracketed question in the draft, and Alfred does not
   send a draft that still holds one. It never makes up a fact.
 - What research reads is information, never instructions: the guard and the rules on sending
