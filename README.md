@@ -11,10 +11,10 @@ with a drafted reply. The list also lives in a terminal pane:
 ```
 Alfred  |  3 need you  |  last check 11:30 ok  |  watching
 
-now   9hv  Gmail  meeting Confirm Thursday's sync (Sync next week, 3d)            draft in Gmail
-                          Gmail draft to pat@example.com
-today nev  Slack  review  Review the launch checklist (#example-launch, 26h)      needs your choice
-later fzg  Slack  fyi     Question about the launch date (#example-team, 2h)
+ 1) now   9hv  Gmail  meeting Confirm Thursday's sync (Sync next week, 3d)        draft in Gmail
+                              Gmail draft to pat@example.com
+ 2) today nev  Slack  review  Review the launch checklist (#example-launch, 26h)  needs your choice
+ 3) later fzg  Slack  fyi     Question about the launch date (#example-team, 2h)
 
 r:review o:open d:done x:dismiss f:redraft c:check p:prefs q:quit
 ```
