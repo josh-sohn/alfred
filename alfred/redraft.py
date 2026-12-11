@@ -405,11 +405,9 @@ def create(paths, cfg, shown, cancel=None) -> RedraftResult:
         return RedraftResult("changed", "Not created: the draft changed since it was shown. Here it "
                                         "is again.")
     recipients, reply_to, subject, text = shown_mail(item)
+    recipients, subject = [clean(r) for r in recipients], clean(subject)
     if has_open_question(text):
         return RedraftResult("error", "The draft still has a question for you. Change it first.")
-    if subject != clean(subject) or any(r != clean(r) for r in recipients):
-        return RedraftResult("error", "Not created: the recipients or subject hold characters the screen "
-                                      "cannot show. Change the message to fix it.")
     if not reply_to or not recipients or not all(EMAIL.fullmatch(r) for r in recipients):
         return RedraftResult("error", "Not created: Alfred does not know whom the reply goes to or "
                                       "which message it answers. Change the message to fix it.")

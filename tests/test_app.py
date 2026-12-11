@@ -474,6 +474,7 @@ class SetupProposalTest(unittest.TestCase):
         (paths.session_work / "out" / "setup.json").write_text(json.dumps(
             {"schema": "alfred.setup.v1", "changes": changes}))
 
+    @mock.patch("alfred.app.app.ANSWER_SECONDS", 0)
     def test_a_proposed_change_runs_only_on_y(self):
         conversation = StubConversation()
         with TempHome() as home:
@@ -515,6 +516,7 @@ class OfferTest(unittest.TestCase):
     """A yes or no Alfred offers after an action: the question is readable, and yes acts on the
     item the offer is about, whichever item is open when it comes."""
 
+    @mock.patch("alfred.app.app.ANSWER_SECONDS", 0)
     def test_yes_acts_on_the_item_the_offer_is_about(self):
         with TempHome() as home:
             paths, app = app_for(home)
@@ -544,6 +546,41 @@ class OfferTest(unittest.TestCase):
             self.assertEqual(app.worker.item_id, mail_id)
             settle(app)
             self.assertEqual(written, [MAIL])
+
+
+    def test_a_y_typed_as_text_or_the_moment_the_offer_shows_is_not_a_yes(self):
+        with TempHome() as home:
+            _, app = app_for(home, conversation=StubConversation())
+            written = []
+            offer = ("Write a new draft beside it?", "writing a new draft",
+                     lambda cancel: written.append("new") or actions.Done("Written."))
+            press(app, "t", "w", "h")
+            app.handle(("action_done", (actions.Worker("writing", None, None, None),
+                                        actions.Done("Nothing changed.", offer=offer))))
+            press(app, "y")
+            self.assertEqual((app.talk_input, written), ("why", []))
+            press(app, "clear", "y")
+            self.assertEqual(written, [])
+            self.assertIsNotNone(app.confirm)
+            with mock.patch("alfred.app.app.ANSWER_SECONDS", 0):
+                press(app, "y")
+            self.assertEqual(written, ["new"])
+
+    def test_a_setup_change_does_not_take_a_y_typed_as_text(self):
+        with TempHome() as home:
+            paths, app = app_for(home, conversation=StubConversation())
+            before = paths.config_file.read_text()
+            press(app, "t", "w", "h")
+            SetupProposalTest.propose(None, paths, [["source", "gmail", "--mode", "off"]])
+            app.handle(("turn_end", ("person", True, "One setup change.")))
+            press(app, "y")
+            self.assertEqual(app.talk_input, "why")
+            self.assertIsNotNone(app.proposal)
+            press(app, "clear", "esc", "down", "enter", "r", "2", "y")
+            SetupProposalTest.propose(None, paths, [["ignore", "#example-random"]])
+            app.handle(("turn_end", ("person", True, "Another one.")))
+            self.assertEqual((app.screen, app.note), ("change", "y"))
+            self.assertEqual(paths.config_file.read_text(), before)
 
 
 class RedraftTrackingTest(unittest.TestCase):

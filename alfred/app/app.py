@@ -15,6 +15,7 @@ from __future__ import annotations
 import copy
 import os
 import queue
+import time
 
 from alfred import config as config_mod
 from alfred import desktop, herdr, merge, redraft, setup
@@ -23,6 +24,7 @@ from alfred.state import Store, iso, now_utc
 
 TRANSCRIPT_LIMIT = 200
 PRINTABLE_LIMIT = 2000
+ANSWER_SECONDS = 1.0  # a y or n sooner than this after a question shows was typed before it
 
 
 def typed(text, key) -> str:
@@ -79,6 +81,7 @@ class App:
         self.answered = []  # what became of each setup change, for the session
         self.toast = None  # (text, "ok" | "warn", the command it ran or None)
         self.confirm = None  # (question, label, action, item id) waiting for y or n
+        self.asked_at = 0.0  # when the question waiting for y or n showed
         self.worker = None
         self.redrafting = None  # (item id, the draft as shown before) while the session redrafts
         self.exited = None  # why the session ended, once it has
@@ -164,9 +167,9 @@ class App:
     def key(self, key) -> bool:
         if key == "resize":
             return True
-        if self.confirm is not None:
+        if self.confirm is not None and not self.typing():
             question, label, action, item_id = self.confirm
-            if key in ("y", "n", "esc"):
+            if key == "esc" or (key in ("y", "n") and self.answerable()):
                 self.confirm = None
                 if key == "y":
                     self.run(label, item_id, action)
@@ -178,6 +181,15 @@ class App:
         result = handler(key)
         self.report()
         return result is not False
+
+    def typing(self) -> bool:
+        """Whether the person has unsent text on screen: then y and n are letters of it."""
+        if self.screen == "change":
+            return bool(self.note)
+        return self.screen in ("talk", "talk_item") and bool(self.talk_input)
+
+    def answerable(self) -> bool:
+        return time.monotonic() - self.asked_at >= ANSWER_SECONDS
 
     def _list_key(self, key):
         if key == "q":
@@ -382,12 +394,14 @@ class App:
             self.back_to = self.screen if self.screen != "change" else "respond"
         self.screen = "talk"
         self.talk_scroll = 0
+        if self.proposal is not None:
+            self.asked_at = time.monotonic()
 
     def _talk_key(self, key):
         if key == "esc":
             self.screen = self.back_to if (self.back_to in ("list", "sources") or self.open_row()) else "list"
-        elif self.proposal is not None:
-            if key in ("y", "n"):
+        elif self.proposal is not None and not self.talk_input:
+            if key in ("y", "n") and self.answerable():
                 self.decide(key == "y")
         elif key == "pgup":
             self.talk_scroll += 5
@@ -485,6 +499,7 @@ class App:
             self.add("note", "Declined: %s" % proposal.command)
         self.answered.append(outcome)
         self.proposal = self.proposals.pop(0) if self.proposals else None
+        self.asked_at = time.monotonic()
         if self.proposal is None and self.session_ready():
             self.conversation.send("setup", "Alfred app: setup changes: %s." % "; ".join(self.answered))
             self.answered = []
@@ -499,7 +514,11 @@ class App:
             self.proposals.extend(found)
             if self.proposal is None:
                 self.proposal = self.proposals.pop(0)
-            self.open_talk()
+                self.asked_at = time.monotonic()
+            if not self.typing():
+                self.open_talk()
+            else:
+                self.say("Alfred proposes a setup change; it waits in talk for your y or n.", "warn")
 
     # Background work: one action at a time.
 
@@ -591,6 +610,7 @@ class App:
                 if row is not None:
                     question = "#%d: %s" % (row.number, question)
                 self.confirm = (question, label, action, worker.item_id)
+                self.asked_at = time.monotonic()
                 self.say(done.message, "warn")
                 return
             if row is None:

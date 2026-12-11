@@ -588,7 +588,7 @@ def talk(canvas, state) -> None:
         canvas.runs(0, y, runs)
         y += 1
     input_line(canvas, state, 2, "Ask Alfred anything")
-    keys(canvas, state, [("↵", "send"), ("esc", "close talk")] if not state.proposal else
+    keys(canvas, state, [("↵", "send"), ("esc", "close talk")] if not state.proposal or state.talk_input else
          [("y", "run it"), ("n", "no"), ("esc", "close talk")])
 
 
@@ -619,7 +619,7 @@ def transcript_lines(state, cols) -> list:
 def input_line(canvas, state, left, hint) -> None:
     y = canvas.h - 2
     canvas.fill(left, y, canvas.w - left - 2, 1, "input")
-    if state.proposal and state.screen == "talk":
+    if state.proposal and state.screen == "talk" and not state.talk_input:
         canvas.put(left + 1, y, "› y runs this setup change, n declines it", "placeholder")
         return
     room = canvas.w - left - 8
