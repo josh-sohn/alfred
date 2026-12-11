@@ -136,7 +136,21 @@ class ReviewTest(unittest.TestCase):
 
 
 class WatchTest(unittest.TestCase):
-    def test_tick_starts_a_due_check_and_reports_new_items(self):
+    def test_the_pane_looks_up_the_session_at_most_every_few_seconds(self):
+        with TempHome() as home:
+            paths = home.paths()
+            seed(paths)
+            cfg = config_mod.load(paths.config_file)
+            w = watch.Watch(paths, cfg, ScriptedTerminal())
+            with mock.patch.object(watch.session, "is_open", return_value=True) as is_open:
+                for _ in range(3):
+                    self.assertNotIn("not watching", w.screen().splitlines()[0])
+                self.assertEqual(is_open.call_count, 1)
+                w.watching_at -= watch.WATCHING_EVERY_SECONDS
+                w.screen()
+                self.assertEqual(is_open.call_count, 2)
+
+    def test_c_starts_a_check_and_the_tick_reports_new_items(self):
         with TempHome() as home:
             paths = home.paths()
             seed(paths)
@@ -152,14 +166,17 @@ class WatchTest(unittest.TestCase):
 
             with mock.patch.object(watch, "run_check", return_value=Report()) as run:
                 w = watch.Watch(paths, cfg, ScriptedTerminal(), notifier=lambda t, b: notes.append(b))
-                w.tick()  # never checked before: due now
+                w.tick()  # the pane never starts a check by itself
+                self.assertIsNone(w.runner)
+                w.act("c")
                 self.assertIsNotNone(w.runner)
                 w.runner.join(5)
                 w.tick()
                 self.assertEqual(run.call_count, 1)
                 self.assertEqual(notes, ["1 new: 1 Slack. 1 needs you"])
                 self.assertIn("1 new", w.message)
-                self.assertIsNone(w.runner)  # cooling down, not restarting at once
+                self.assertIsNone(w.runner)
+                self.assertIn("not watching: alfred start", w.screen().splitlines()[0])
 
     def test_item_keys(self):
         with TempHome() as home:

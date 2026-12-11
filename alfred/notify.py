@@ -8,13 +8,13 @@ import shutil
 import subprocess
 import sys
 
-from alfred.render import SOURCE_LABEL, age, clean
+from alfred.render import age, clean, source_label
 
 
 def _counts(items) -> str:
     counts = {}
     for item in items:
-        label = SOURCE_LABEL.get(item.get("source"), item.get("source", "other"))
+        label = source_label(item.get("source"))
         counts[label] = counts.get(label, 0) + 1
     return ", ".join("%d %s" % (n, label) for label, n in sorted(counts.items()))
 

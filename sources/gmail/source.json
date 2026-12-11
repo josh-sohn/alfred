@@ -1,11 +1,13 @@
 {
   "name": "gmail",
   "title": "Gmail",
+  "interval_minutes": 60,
   "drafts_to": "mailbox-draft",
   "servers": [
     {
       "about": "Google's Gmail MCP server, as the claude.ai Gmail connector exposes it.",
       "match": "gmail",
+      "probe": ["search_threads"],
       "read": ["search_threads", "get_thread", "get_message"],
       "draft": ["create_draft"],
       "send": [],

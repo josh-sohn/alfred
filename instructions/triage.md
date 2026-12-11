@@ -6,9 +6,10 @@ Ask one question of everything new: would the person want to act on this today?
 
 1. A direct question or request to them: a direct message, an @mention, an email where they
    are in To, or a comment that names them.
-2. A review or approval asked of them, or of a group they belong to, in a channel listed under
-   "Watched channels" in `PREFERENCES.md`, even when nobody mentions them by name. For
-   example, someone in a watched customer channel asks whether things are ready for review.
+2. A review or approval asked of them, or of a group they belong to, in a channel the source
+   reads (for Slack: a channel they are a member of and have not listed under "Ignore", or one
+   listed under "Watched channels" in `PREFERENCES.md`), even when nobody mentions them by
+   name. For example, someone in a customer channel asks whether things are ready for review.
 3. Meeting logistics that wait on them: an invitation they have not answered, "does Thursday
    work?", a reschedule, or a request for their availability. These are easy to miss for days
    in a busy inbox; never drop one.

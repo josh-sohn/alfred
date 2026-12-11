@@ -1,0 +1,16 @@
+{
+  "name": "drive",
+  "title": "Drive",
+  "interval_minutes": 120,
+  "drafts_to": "none",
+  "servers": [
+    {
+      "about": "Google Drive's MCP server, as the claude.ai Google Drive connector exposes it. Read tools only: Alfred never changes or shares a file.",
+      "match": "google_drive",
+      "probe": ["search_files"],
+      "read": ["search_files", "get_file_metadata", "read_file_content", "list_recent_files"],
+      "draft": [],
+      "send": []
+    }
+  ]
+}

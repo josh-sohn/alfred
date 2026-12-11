@@ -46,36 +46,51 @@ class ConfigTest(unittest.TestCase):
     def test_defaults(self):
         cfg = config_mod.load("/nonexistent/config.ini")
         self.assertEqual(cfg.harness, "claude")
-        self.assertEqual(cfg.times, [(8, 30), (11, 30), (14, 30), (17, 30)])
+        self.assertEqual(cfg.hours, (8 * 60, 18 * 60))
         self.assertEqual(cfg.days, {0, 1, 2, 3, 4})
         self.assertEqual(cfg.enabled_sources(), ["gmail", "slack"])
+        self.assertIsNone(cfg.sources["slack"].interval_minutes)
+        self.assertIsNone(cfg.watch_model)
+        self.assertEqual(cfg.obsolete, [])
 
     def test_template_parses(self):
         cfg = config_mod.load(REPO / "templates" / "config.ini")
         self.assertIsNone(cfg.model)
         self.assertEqual(cfg.enabled_sources(), ["gmail", "slack"])
+        self.assertEqual((cfg.sources["slack"].interval_minutes, cfg.sources["gmail"].interval_minutes),
+                         (15, 60))
         self.assertFalse(cfg.notify_titles)
+        self.assertEqual(cfg.obsolete, [])
 
     def test_pins_and_errors(self):
         with tempfile.NamedTemporaryFile("w", suffix=".ini", delete=False) as handle:
-            handle.write("[schedule]\ntimes = 09:00,13:15\ndays = sat\n"
-                         "[source.slack]\nenabled = yes\ntool.slack_read_thread = mcp__x__slack_read_thread\n"
+            handle.write("[schedule]\ntimes = 09:00,13:15\ndays = sat\nhours = 07:30-24:00\n"
+                         "[watch]\nmodel = fast-model\n"
+                         "[source.slack]\nenabled = yes\ninterval_minutes = 10\n"
+                         "tool.slack_read_thread = mcp__x__slack_read_thread\n"
                          "[source.gmail]\nenabled = no\n")
         try:
             cfg = config_mod.load(handle.name)
-            self.assertEqual(cfg.times, [(9, 0), (13, 15)])
+            self.assertEqual(cfg.hours, (7 * 60 + 30, 24 * 60))
             self.assertEqual(cfg.days, {5})
+            self.assertEqual(cfg.sources["slack"].interval_minutes, 10)
+            self.assertEqual(cfg.watch_model, "fast-model")
+            self.assertEqual(len(cfg.obsolete), 1)
+            self.assertIn("[schedule] times", cfg.obsolete[0])
             self.assertEqual(cfg.enabled_sources(), ["slack"])
             self.assertEqual(cfg.sources["slack"].tools["slack_read_thread"], "mcp__x__slack_read_thread")
         finally:
             os.unlink(handle.name)
-        with tempfile.NamedTemporaryFile("w", suffix=".ini", delete=False) as handle:
-            handle.write("[schedule]\ntimes = 25:00\n")
-        try:
-            with self.assertRaises(config_mod.ConfigError):
-                config_mod.load(handle.name)
-        finally:
-            os.unlink(handle.name)
+        for text in ("[schedule]\nhours = 25:00-26:00\n", "[schedule]\nhours = 18:00-08:00\n",
+                     "[schedule]\nhours = 8-18\n", "[source.slack]\ninterval_minutes = 1\n"):
+            with self.subTest(text=text):
+                with tempfile.NamedTemporaryFile("w", suffix=".ini", delete=False) as handle:
+                    handle.write(text)
+                try:
+                    with self.assertRaises(config_mod.ConfigError):
+                        config_mod.load(handle.name)
+                finally:
+                    os.unlink(handle.name)
 
     def test_bad_values_are_config_errors(self):
         cases = [

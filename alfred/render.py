@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
+import functools
 import textwrap
-from datetime import datetime
 
-from alfred import merge
+from alfred import merge, sources
 from alfred.state import parse_iso
 from alfred.text import clean, clean_block
 
-SOURCE_LABEL = {"slack": "Slack", "gmail": "Gmail"}
+
+@functools.lru_cache(maxsize=1)
+def _titles():
+    return {name: source.title for name, source in sources.load_all().items()}
+
+
+def source_label(name) -> str:
+    """A source's short name, as its source.json titles it."""
+    return _titles().get(name) or clean(name or "other", 12)
 
 
 def age(stamp, now) -> str:
@@ -46,7 +54,7 @@ def local_hhmm(stamp) -> str:
     return moment.astimezone().strftime("%H:%M") if moment else "--:--"
 
 
-def header(doc, status, next_check, checking) -> str:
+def header(doc, status, watching, checking) -> str:
     count = len(merge.visible(doc))
     parts = ["Alfred", "%d %s you" % (count, "needs" if count == 1 else "need")]
     last = status.get("last_result") or {}
@@ -55,9 +63,8 @@ def header(doc, status, next_check, checking) -> str:
     elif last:
         state = "ok" if last.get("ok") else "failed"
         parts.append("last check %s %s" % (local_hhmm(last.get("at")), state))
-    if next_check is not None:
-        same_day = next_check.date() == datetime.now().date()
-        parts.append("next %s" % next_check.strftime("%H:%M" if same_day else "%a %H:%M"))
+    if watching is not None:
+        parts.append("watching" if watching else "not watching: alfred start")
     return "  |  ".join(parts)
 
 
@@ -77,7 +84,7 @@ def _middle(title, where, waited, room) -> str:
 
 
 def row(item, now, width) -> str:
-    label = SOURCE_LABEL.get(item.get("source"), clean(item.get("source"), 6))
+    label = source_label(item.get("source"))
     waited = age(item.get("asked_at") or item.get("first_seen_at"), now)
     if merge.reminded(item):
         waited = ", ".join(p for p in (waited, "reminded %dx" % merge.reminded(item)) if p)
@@ -103,8 +110,8 @@ def mail_draft(item) -> str:
 KEYS = "r:review o:open d:done x:dismiss f:redraft c:check p:prefs q:quit"
 
 
-def render_list(doc, status, now, width=100, next_check=None, checking=None, message="") -> str:
-    lines = [header(doc, status, next_check, checking), ""]
+def render_list(doc, status, now, width=100, watching=None, checking=None, message="") -> str:
+    lines = [header(doc, status, watching, checking), ""]
     items = merge.visible(doc)
     if not items:
         lines.append("Nothing needs you right now.")
@@ -136,7 +143,7 @@ def destination(item) -> str:
 
 def render_detail(item, width=100) -> str:
     draft = item.get("draft") or {}
-    label = SOURCE_LABEL.get(item.get("source"), clean(item.get("source")))
+    label = source_label(item.get("source"))
     lines = [
         "%s  %s  %s" % (item["id"], label, clean(item.get("title"), width - 20)),
         "From:  %s" % clean(item.get("from"), width - 7),
@@ -164,7 +171,7 @@ def render_dry_run(items, closes, width=100) -> str:
         return "Nothing would be added or closed."
     lines = []
     for item in items:
-        label = SOURCE_LABEL.get(item.get("source"), clean(item.get("source")))
+        label = source_label(item.get("source"))
         lines.append("would add  %-6s %-7s %-5s %s" % (label, item.get("kind"), item.get("urgency"),
                                                      clean(item.get("title"), width - 32)))
         draft = item.get("draft") or {}

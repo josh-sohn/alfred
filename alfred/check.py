@@ -12,7 +12,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from alfred import harness as harness_mod
-from alfred import merge, remind, schedule
+from alfred import merge, remind
 from alfred import sources as sources_mod
 from alfred.jsonschema import load_schema, validate
 from alfred.paths import REPO_DIR
@@ -63,12 +63,13 @@ def prune_runs(paths, keep=KEEP_RUNS):
         shutil.rmtree(old, ignore_errors=True)
 
 
-def tool_list(paths, cfg, adapter, run_dir):
-    """The harness's full tool list, from the cache or a fresh content-free listing run."""
+def tool_list(paths, cfg, adapter, run_dir, refresh=False):
+    """The harness's full tool list, from the cache or (when it is old, or refresh is set) a
+    fresh content-free listing run."""
     cache = read_json(paths.tools_cache, None)
     fresh = cache and cache.get("harness") == cfg.harness and cache.get("tools") and \
         parse_iso(cache.get("at")) and parse_iso(cache["at"]) > now_utc() - timedelta(days=TOOLS_MAX_AGE_DAYS)
-    if fresh:
+    if fresh and not refresh:
         return cache["tools"], None
     list_dir = run_dir / "list"
     list_dir.mkdir()
@@ -111,9 +112,17 @@ def style_text(paths) -> str:
     return "\n\n".join(parts) or "The person has added no style guides."
 
 
-def prepare(paths, cfg, resolved, store, now, dry_run, run_dir):
+def prepare(paths, cfg, resolved, store, now, dry_run, run_dir, extra=None):
+    _private_write(run_dir / "CHECK.md", (REPO_DIR / "instructions" / "check.md").read_text(encoding="utf-8"))
+    return write_context(paths, cfg, resolved, store, now, dry_run, run_dir, extra)
+
+
+def write_context(paths, cfg, resolved, store, now, dry_run, run_dir, extra=None):
+    """Copy into run_dir what a model needs to judge new activity: the triage and drafting rules,
+    the person's preferences and style, each source's instructions, and context.json (the time,
+    and for each source where to look from and its tool names, plus any extra fields), with the
+    open items, the standing mail drafts and what was already judged."""
     instructions = REPO_DIR / "instructions"
-    _private_write(run_dir / "CHECK.md", (instructions / "check.md").read_text(encoding="utf-8"))
     _private_write(run_dir / "TRIAGE.md", (instructions / "triage.md").read_text(encoding="utf-8"))
     _private_write(run_dir / "DRAFTING.md", (instructions / "drafting.md").read_text(encoding="utf-8"))
     prefs = paths.preferences_file.read_text(encoding="utf-8") if paths.preferences_file.exists() \
@@ -133,10 +142,12 @@ def prepare(paths, cfg, resolved, store, now, dry_run, run_dir):
                                 "since_epoch": int(since.timestamp()),
                                 "drafts_to": found.source.drafts_to, "tools": tools})
     local = now.astimezone()
-    write_json(run_dir / "context.json", {
+    context = {
         "now": iso(now), "local_time": local.strftime("%Y-%m-%d %H:%M %Z"),
         "dry_run": dry_run, "sources": context_sources, "result_schema": "alfred.result.v1",
-    })
+    }
+    context.update(extra or {})
+    write_json(run_dir / "context.json", context)
     doc = store.load_items()
     write_json(run_dir / "open-items.json", merge.open_snapshot(doc))
     write_json(run_dir / "drafts.json", merge.kept_drafts(doc))
@@ -243,6 +254,11 @@ def parse_result(outcome):
             result = json.loads(text)
         except ValueError:
             return None, "the check did not return JSON"
+    return checked_result(result)
+
+
+def checked_result(result):
+    """(result, None) when it matches alfred.result.v1, else (None, why not)."""
     errors = validate(result, result_schema())
     if errors:
         return None, "the result did not match alfred.result.v1: %s" % "; ".join(errors[:3])
@@ -254,7 +270,6 @@ def record_failure(store, error):
     status["consecutive_failures"] = int(status.get("consecutive_failures") or 0) + 1
     status["last_error"] = error[:300]
     status["last_result"] = {"ok": False, "at": iso(now_utc())}
-    status["retry_at"] = iso(schedule.retry_time(now_utc())) if status["consecutive_failures"] == 1 else None
     store.save_status(status)
     store.event("check_failed", error=error[:300])
 
@@ -268,20 +283,11 @@ def run_check(paths, cfg, dry_run=False, cancel=None) -> CheckReport:
     if problem:
         report.error = problem
         if not dry_run:
-            status = store.load_status()
-            status["last_attempt_at"] = iso(now_utc())
-            store.save_status(status)
             record_failure(store, problem)
         return report
     lock = DirLock(paths.check_lock, stale_after=cfg.timeout_minutes * 60 + 300)
     with lock.acquire():
         started = now_utc()
-        started_iso = iso(started)
-        if not dry_run:
-            status = store.load_status()
-            status["last_attempt_at"] = started_iso
-            status["retry_at"] = None
-            store.save_status(status)
         run_dir = new_run_dir(paths, "dry-run" if dry_run else "check")
         report.run_dir = run_dir
         try:
@@ -327,46 +333,68 @@ def _run(paths, cfg, adapter, store, run_dir, started, dry_run, cancel, report):
         if error:
             return error
         write_json(run_dir / "result.json", result)
-        enabled = set(resolved)
-        result["upsert"] = [up for up in result["upsert"] if up.get("source") in enabled
-                            and up.get("key", "").split(":", 1)[0] == up.get("source")]
-        result["close"] = [c for c in result["close"] if c.get("key", "").split(":", 1)[0] in enabled]
-        result["skip"] = [s for s in result["skip"] if s.get("key", "").split(":", 1)[0] in enabled]
-        report.sources.extend(result["sources"])
         if dry_run:
+            keep_enabled(result, resolved)
+            report.sources.extend(result["sources"])
             report.dry_items = [merge.clean_upsert(up) for up in result["upsert"]]
             report.dry_closes = result["close"]
             report.ok = True
             return None
-        now = now_utc()
-        now_iso = iso(now)
-        read_ok = {entry["name"] for entry in result["sources"] if entry.get("ok")} & enabled
-
-        def apply(doc):
-            keep_own_drafts(doc, result, writes)
-            summary = merge.apply_result(doc, result, iso(started), now_iso)
-            for item in summary.new:
-                item["asked"]["last_told_at"] = now_iso
-            reminded = remind.remind(doc, now, cfg, read_ok)
-            return summary, unshown_drafts(doc, writes), reminded, remind.waiting(doc)
-        report.summary, unshown, report.reminded, report.waiting = store.update_items(apply)
-        _update_seen(store, result, resolved, started, now_iso)
-        status = store.load_status()
-        status.update({
-            "last_success_at": now_iso, "consecutive_failures": 0, "last_error": None,
-            "last_result": {"ok": True, "at": now_iso, "new": len(report.summary.new),
-                            "closed": len(report.summary.closed)},
-            "sources": report.sources,
-        })
-        store.save_status(status)
-        store.event("check", new=len(report.summary.new), updated=len(report.summary.updated),
-                    reopened=len(report.summary.reopened), closed=len(report.summary.closed),
-                    reminded=len(report.reminded), denials=len(outcome.denials))
-        report.ok = True
+        unshown = apply_checked(store, cfg, resolved, result, started, writes, report,
+                                denials=len(outcome.denials))
         return None
     finally:
-        for draft_id, written in sorted(unshown.items()):
-            store.event("unshown_draft", draft=draft_id, key=written["key"])
+        name_unshown(store, unshown)
+
+
+def keep_enabled(result, resolved) -> None:
+    """Drop whatever a result says about a source that was not read, or under another's key."""
+    enabled = set(resolved)
+    result["upsert"] = [up for up in result["upsert"] if up.get("source") in enabled
+                        and up.get("key", "").split(":", 1)[0] == up.get("source")]
+    result["close"] = [c for c in result["close"] if c.get("key", "").split(":", 1)[0] in enabled]
+    result["skip"] = [s for s in result["skip"] if s.get("key", "").split(":", 1)[0] in enabled]
+
+
+def apply_checked(store, cfg, resolved, result, started, writes, report, event="check", **fields):
+    """Merge a validated result into the list, remind what is due, and record the sources' new
+    markers, the status and one event. started is when the reading began: the person's own
+    actions after it win. Returns the drafts the result's session created that the list does
+    not show, for name_unshown."""
+    keep_enabled(result, resolved)
+    report.sources.extend(result["sources"])
+    now = now_utc()
+    now_iso = iso(now)
+    read_ok = {entry["name"] for entry in result["sources"] if entry.get("ok")} & set(resolved)
+
+    def apply(doc):
+        keep_own_drafts(doc, result, writes)
+        summary = merge.apply_result(doc, result, iso(started), now_iso)
+        for item in summary.new:
+            item["asked"]["last_told_at"] = now_iso
+        reminded = remind.remind(doc, now, cfg, read_ok)
+        return summary, unshown_drafts(doc, writes), reminded, remind.waiting(doc)
+    report.summary, unshown, report.reminded, report.waiting = store.update_items(apply)
+    _update_seen(store, result, resolved, started, now_iso)
+    status = store.load_status()
+    status.update({
+        "last_success_at": now_iso, "consecutive_failures": 0, "last_error": None,
+        "last_result": {"ok": True, "at": now_iso, "new": len(report.summary.new),
+                        "closed": len(report.summary.closed)},
+        "sources": report.sources,
+    })
+    store.save_status(status)
+    store.event(event, new=len(report.summary.new), updated=len(report.summary.updated),
+                reopened=len(report.summary.reopened), closed=len(report.summary.closed),
+                reminded=len(report.reminded), **fields)
+    report.ok = True
+    return unshown
+
+
+def name_unshown(store, unshown) -> None:
+    """Record each draft a session created that no item shows, so the person can find it."""
+    for draft_id, written in sorted(unshown.items()):
+        store.event("unshown_draft", draft=draft_id, key=written["key"])
 
 
 def _update_seen(store, result, resolved, started, now_iso):

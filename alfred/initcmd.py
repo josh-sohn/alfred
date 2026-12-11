@@ -8,12 +8,10 @@ import shutil
 from alfred.paths import REPO_DIR, UnsafeLocation
 
 
-def run_init(paths, out=print) -> int:
-    try:
-        paths.ensure()
-    except UnsafeLocation as exc:
-        out("Refusing: %s" % exc)
-        return 1
+def create_missing(paths, out=lambda line: None) -> None:
+    """Make the private folders, and config.ini and preferences.md from the templates where they
+    do not exist yet. A file that exists is kept as it is."""
+    paths.ensure()
     templates = REPO_DIR / "templates"
     for name, target in (("config.ini", paths.config_file),
                          ("preferences.md", paths.preferences_file)):
@@ -23,8 +21,16 @@ def run_init(paths, out=print) -> int:
         shutil.copyfile(templates / name, target)
         os.chmod(target, 0o600)
         out("created  %s" % target)
+
+
+def run_init(paths, out=print) -> int:
+    try:
+        create_missing(paths, out)
+    except UnsafeLocation as exc:
+        out("Refusing: %s" % exc)
+        return 1
     out("ready    %s (put Markdown style guides here; every draft applies them last)" % paths.style_dir)
     out("ready    %s (private state)" % paths.state_dir)
     out("")
-    out("Next: fill in %s, then run `alfred doctor`." % paths.preferences_file)
+    out("Next: run `alfred start`; on first use Alfred walks you through the setup.")
     return 0

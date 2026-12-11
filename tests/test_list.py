@@ -1,12 +1,13 @@
-"""The list: merging check results, the person's actions, schedule, rendering, notifications."""
+"""The list: merging check results, the person's actions, rendering, notifications."""
 
+import re
 import unittest
 from datetime import datetime, timedelta, timezone
 
 import helpers  # noqa: F401
 from helpers import fixture
 
-from alfred import merge, notify, schedule, sources
+from alfred import merge, notify, sources
 from alfred.harness import claude
 from alfred.render import clean, render_detail, render_list
 from alfred.state import iso
@@ -151,7 +152,7 @@ class SourcesTest(unittest.TestCase):
     def test_bundled_sources_resolve_against_claude_names(self):
         tools = fixture("claude-tools.json")["tools"]
         loaded = sources.load_all()
-        self.assertEqual(set(loaded), {"slack", "gmail"})
+        self.assertTrue({"slack", "gmail"} <= set(loaded))
         slack, problems = sources.resolve(loaded["slack"], tools, claude)
         self.assertEqual(problems, [])
         self.assertEqual(slack.tools("send"), ["mcp__claude_ai_Slack__slack_send_message"])
@@ -160,6 +161,23 @@ class SourcesTest(unittest.TestCase):
         self.assertEqual(problems, [])
         rules = gmail.guard_rules("draft")
         self.assertEqual(rules["mcp__claude_ai_Gmail__create_draft"]["nonempty"], ["replyToMessageId"])
+
+    def test_only_gmail_drafts_only_slack_sends_and_every_other_source_only_reads(self):
+        tools = fixture("claude-tools.json")["tools"]
+        writes = re.compile(r"save|create|update|delete|send|upsert|merge|add|trash|share|resolve")
+        for name, source in sources.load_all().items():
+            with self.subTest(source=name):
+                found, problems = sources.resolve(source, tools, claude)
+                self.assertEqual(problems, [])
+                self.assertTrue(found.tools("probe"))
+                self.assertLessEqual(set(found.tools("probe")), set(found.tools("read")))
+                for tool in found.tools("read"):
+                    self.assertIsNone(writes.search(tool.split("__")[-1]), tool)
+                if name in ("slack", "gmail"):
+                    continue
+                for role in ("draft", "send", "send_read", "redraft_read", "redraft_write"):
+                    self.assertEqual(found.server.get(role, []), [], role)
+                self.assertEqual(source.drafts_to, "none")
 
     def test_ambiguous_missing_and_pinned(self):
         tools = fixture("claude-tools.json")["tools"] + ["mcp__other_slack__slack_read_thread"]
@@ -173,44 +191,6 @@ class SourcesTest(unittest.TestCase):
         self.assertEqual(found.name("slack_read_thread"), "mcp__other_slack__slack_read_thread")
         found, problems = sources.resolve(slack, ["Read"], claude)
         self.assertTrue(any("not found" in p for p in problems))
-
-
-class ScheduleTest(unittest.TestCase):
-    TIMES = [(8, 30), (11, 30), (14, 30), (17, 30)]
-    DAYS = {0, 1, 2, 3, 4}
-
-    def status(self, attempt_local):
-        return {"last_attempt_at": iso(attempt_local.astimezone()), "last_success_at": "x"}
-
-    def test_first_check_is_due(self):
-        self.assertTrue(schedule.is_due(datetime(2026, 1, 5, 9), {}, self.TIMES, self.DAYS)[0])
-
-    def test_scheduled_and_not_twice(self):
-        monday = datetime(2026, 1, 5, 11, 31)
-        self.assertTrue(schedule.is_due(monday, self.status(datetime(2026, 1, 5, 8, 35)),
-                                        self.TIMES, self.DAYS)[0])
-        self.assertFalse(schedule.is_due(monday, self.status(datetime(2026, 1, 5, 11, 30, 30)),
-                                         self.TIMES, self.DAYS)[0])
-
-    def test_after_sleep_one_catch_up(self):
-        # Asleep from Friday 18:00 to Monday 10:00: one check is due, and after it none until 11:30.
-        monday = datetime(2026, 1, 5, 10, 0)
-        self.assertTrue(schedule.is_due(monday, self.status(datetime(2026, 1, 2, 17, 31)),
-                                        self.TIMES, self.DAYS)[0])
-        self.assertFalse(schedule.is_due(monday, self.status(monday), self.TIMES, self.DAYS)[0])
-        self.assertEqual(schedule.next_slot(monday, self.TIMES, self.DAYS), datetime(2026, 1, 5, 11, 30))
-
-    def test_weekend_has_no_slots(self):
-        saturday = datetime(2026, 1, 3, 12, 0)
-        self.assertFalse(schedule.is_due(saturday, self.status(datetime(2026, 1, 2, 17, 31)),
-                                         self.TIMES, self.DAYS)[0])
-        self.assertEqual(schedule.next_slot(saturday, self.TIMES, self.DAYS), datetime(2026, 1, 5, 8, 30))
-
-    def test_retry(self):
-        now = datetime(2026, 1, 5, 9, 0)
-        status = self.status(datetime(2026, 1, 5, 8, 31))
-        status["retry_at"] = iso((now - timedelta(minutes=1)).astimezone())
-        self.assertEqual(schedule.is_due(now, status, self.TIMES, self.DAYS), (True, "retry after a failed check"))
 
 
 class RenderTest(unittest.TestCase):

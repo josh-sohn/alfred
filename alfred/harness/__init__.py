@@ -8,9 +8,16 @@ An adapter module provides:
                              kills and reaps the session before returning or raising, so
                              send.settle reads a final guard.log
   list_tools(run_dir, timeout) -> Outcome   (Outcome.init_tools holds every tool it can see)
+  session_settings(rules_path, hooks) -> str
+                             the guard and Alfred's session hooks, in the CLI's settings format
+  session_command(prompt, allow, deny, settings, system_prompt, session_id, resume, model)
+                             the interactive session the person starts with `alfred start`
   match_tool(name, bare, hint) -> bool      does a harness tool name stand for this bare tool
   is_connection_tool(name) -> bool          is it an MCP (connection) tool
   READ_TOOL, WRITE_TOOL                     the harness's built-in file tools
+  FAST_MODEL                                the model for the watcher's quick looks
+  SHELL_TOOL                                the tool that runs a command, which the session may
+                                            use only for `alfred setup`, after the person's yes
 A new adapter is also added to HARNESSES and get() below.
 """
 

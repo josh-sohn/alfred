@@ -50,3 +50,10 @@ any other argument, such as cc, bcc, HTML or attachments, is blocked, and so is 
 shows the person the body and recipients the call wrote, not what you report. Never read,
 change, send, delete or forward drafts, and never send, delete or forward mail. Return `"to": "gmail"`.
 When `dry_run` is true, call no draft tool and return the draft text only.
+
+## Anything new?
+
+For the watcher's quick look. Make one search with the query from "What to look at" step 1,
+with `after:<since_epoch>` in place of the date (Gmail takes epoch seconds there), asking for
+the summary view only. Count the threads whose newest message is newer than `since` and is not
+from the person. `newest` is that message's date, as ISO 8601 UTC.

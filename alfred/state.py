@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+import subprocess
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -37,21 +38,24 @@ def read_json(path, default):
         return default
 
 
-def write_json(path, data) -> None:
+def write_private(path, text) -> None:
     """Write a private file atomically: readers see the old or the new file, never half of one."""
     path = Path(path)
     tmp = path.with_name(".%s.%d.tmp" % (path.name, os.getpid()))
     fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, indent=2, sort_keys=True, ensure_ascii=False)
-            handle.write("\n")
+            handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(str(tmp), str(path))
     finally:
         if tmp.exists():
             tmp.unlink()
+
+
+def write_json(path, data) -> None:
+    write_private(path, json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
 
 
 def append_jsonl(path, entry) -> None:
@@ -70,6 +74,38 @@ def pid_alive(pid) -> bool:
     except (TypeError, ValueError):
         return False
     return True
+
+
+def process_started(pid):
+    """When the process with this pid started, as ps prints it, or None when ps cannot say."""
+    try:
+        proc = subprocess.run(["ps", "-o", "lstart=", "-p", str(int(pid))], stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, timeout=5,
+                              env=dict(os.environ, LC_ALL="C", TZ="UTC"))
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        return None
+    return proc.stdout.decode("utf-8", errors="replace").strip() or None
+
+
+CONFIRMED_SECONDS = 30
+_confirmed = {}  # (pid, start) -> when ps last confirmed it, on the monotonic clock
+
+
+def same_process(pid, started) -> bool:
+    """Is pid alive and still the process that started at `started` (process_started's answer
+    then)? A reused pid is not. Without a recorded start, or when ps cannot say, alive is enough.
+    A confirmed identity is trusted for CONFIRMED_SECONDS, so ps runs at most that often."""
+    if not pid_alive(pid):
+        return False
+    if not started:
+        return True
+    key = (pid, started)
+    if time.monotonic() - _confirmed.get(key, float("-inf")) < CONFIRMED_SECONDS:
+        return True
+    now = process_started(pid)
+    if now == started:
+        _confirmed[key] = time.monotonic()
+    return now is None or now == started
 
 
 class Hangup(KeyboardInterrupt):

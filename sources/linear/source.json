@@ -1,0 +1,16 @@
+{
+  "name": "linear",
+  "title": "Linear",
+  "interval_minutes": 120,
+  "drafts_to": "none",
+  "servers": [
+    {
+      "about": "Linear's official MCP server, as the claude.ai Linear connector exposes it. Read tools only: Alfred never writes in Linear.",
+      "match": "linear",
+      "probe": ["get_notifications"],
+      "read": ["get_notifications", "list_issues", "get_issue", "list_comments", "whoami"],
+      "draft": [],
+      "send": []
+    }
+  ]
+}

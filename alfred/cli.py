@@ -33,9 +33,10 @@ def cmd_init(args, paths):
 
 
 def cmd_doctor(args, paths):
+    from alfred import harness as harness_mod
+    from alfred import setup
     from alfred.check import resolve_enabled
     from alfred.doctor import run_doctor
-    from alfred import harness as harness_mod
 
     cfg = _load(paths)
 
@@ -48,6 +49,8 @@ def cmd_doctor(args, paths):
                 len(found.tools("read")), len(found.tools("draft")), len(found.tools("send"))))
         for name, issues in sorted(problems.items()):
             report.line(False, name, "; ".join(issues))
+        for missing in setup.status(paths, cfg)["missing"]:
+            report.todo("setup", "%s: `alfred start` walks you through it" % missing)
 
     return run_doctor(paths, cfg, probe=args.probe, source_checks=source_checks)
 
@@ -96,6 +99,41 @@ def cmd_watch(args, paths):
     if _need_init(paths):
         return 1
     return run_watch(paths, _load(paths), Terminal())
+
+
+def cmd_start(args, paths):
+    from alfred.session import start
+
+    return start(paths)
+
+
+def cmd_setup(args, paths):
+    from alfred.setup import run
+
+    return run(paths, args)
+
+
+def cmd_hook(args, paths):
+    """One of the session's hooks, run by the agent CLI with the event as JSON on stdin. Exit 2
+    has a meaning to the CLI, so a failure here exits 1."""
+    from alfred import notify, session
+
+    try:
+        event = json.load(sys.stdin)
+        cfg = _load(paths)
+        handler = session.HOOKS[args.event]
+        if args.event in ("stop", "end"):
+            code, message = handler(paths, cfg, event, notify.notify)
+        else:
+            code, message = handler(paths, cfg, event)
+    except Exception as exc:  # the hook must not fail as exit 2, which the CLI acts on
+        print("alfred hook %s failed: %s" % (args.event, exc), file=sys.stderr)
+        return 1
+    if code == 2:
+        print(message, file=sys.stderr)
+    elif message:
+        print(json.dumps({"systemMessage": message}))
+    return code
 
 
 def cmd_review(args, paths):
@@ -206,7 +244,13 @@ def build_parser():
     p = add("check", cmd_check, "run one check now")
     p.add_argument("--dry-run", action="store_true",
                    help="show what the check would list; save nothing and write no drafts")
-    add("watch", cmd_watch, "the pane: show the list and run checks on schedule")
+    add("start", cmd_start, "start Alfred as a session you talk to; it reads, decides and drafts")
+    from alfred.setup import add_parser as add_setup
+
+    add_setup(sub, cmd_setup)
+    p = add("hook", cmd_hook, "used by the session's agent CLI, not by hand")
+    p.add_argument("event", choices=["stop", "record", "end", "wake"])
+    add("watch", cmd_watch, "the pane: the list, with a key for each action")
     add("review", cmd_review, "choose what happens to each Slack reply: send it for you, or send it yourself")
     p = add("list", cmd_list, "print the list")
     p.add_argument("--json", action="store_true", help="print alfred.items.v1 JSON")
@@ -246,14 +290,15 @@ def main(argv=None) -> int:
         parser.print_help()
         return 2
     paths = Paths.from_env()
+    usage_error = 1 if args.command == "hook" else 2  # to the agent CLI, a hook's 2 means "act"
     try:
         paths.assert_safe()
         return args.func(args, paths)
     except config_mod.ConfigError as exc:
         print("config error: %s" % exc, file=sys.stderr)
-        return 2
+        return usage_error
     except UnsafeLocation as exc:
         print(exc, file=sys.stderr)
-        return 2
+        return usage_error
     except KeyboardInterrupt:
         return 130

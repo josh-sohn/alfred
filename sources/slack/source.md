@@ -5,18 +5,33 @@ the person's own Slack user id; use it to tell their messages from everyone else
 `since` is in `context.json` as ISO time and as `since_epoch` (Slack timestamps are epoch
 seconds).
 
+## Which channels
+
+Alfred reads every channel the person is a member of, except the channels listed under
+"Ignore" in `PREFERENCES.md`, so a channel they join is covered without anyone editing a list.
+It also reads the channels listed under "Watched channels" there, which they follow without
+being a member. A direct message or a mention of the person always counts, even in an ignored
+channel.
+
 ## What to look at
 
-1. Direct and group messages: search with `channel_types` set to `im,mpim`, `after` set to
-   `since_epoch`, sorted by timestamp.
-2. Mentions of the person: search `to:me` with the same `after`.
+Search; do not read channels one by one. Each search below uses `after` set to `since_epoch`
+and is sorted by timestamp. Page through results only while they are newer than `since`.
+
+1. Direct and group messages: search with `channel_types` set to `im,mpim`.
+2. Mentions of the person: search `to:me`. This one includes ignored channels.
 3. Threads the person is in: search `from:<@their id> is:thread` over the last 7 days. Read a
    thread only when its newest message is someone else's and is newer than `since`.
-4. Watched channels: for each channel under "Watched channels" in `PREFERENCES.md`, find it
-   with the channel search tool, then read its history with `oldest` set to `since_epoch`.
+4. Their channels: search with `only_my_channels` set to true and `channel_types` set to
+   `public_channel,private_channel`. Add `-in:#<name>` to the query for each channel under
+   "Ignore"; with none, the query is `after:<since date>` (YYYY-MM-DD). Drop any result from
+   an ignored channel that the query let through.
+5. Watched channels: for each channel under "Watched channels", search `in:#<name>`.
 
-Skip messages from bots and apps unless `PREFERENCES.md` says otherwise. Page through results
-only while they are newer than `since`.
+Use the channel listing tool only when you need to know whether the person is a member of a
+channel or what a channel id is called. Skip messages from bots and apps unless
+`PREFERENCES.md` says otherwise. Open a thread only when a result suggests it may need the
+person.
 
 ## Keys and markers
 
@@ -43,3 +58,16 @@ group, an answer from someone else closes it with `answered_by_other`.
 `based_on` set to the ts of the newest message you read. The person chooses later whether
 Alfred sends it or they send it themselves. You have no tool that posts, schedules or drafts in
 Slack, and you must not look for one.
+
+## Anything new?
+
+For the watcher's quick look. Search with `after` set to `since_epoch`, sorted by timestamp,
+`response_format` set to `concise`, `include_context` set to false, and `limit` 20:
+
+1. `to:me`, which also finds direct mentions in ignored channels.
+2. With `only_my_channels` set to true and no `channel_types`, so direct and group messages
+   count too: the query as in "What to look at" step 4.
+3. For each channel under "Watched channels": `in:#<name>`.
+
+Count the distinct messages newer than `since` that are not the person's own and not from a
+bot, leaving out ignored channels except for direct mentions. `newest` is the newest one's ts (epoch seconds).

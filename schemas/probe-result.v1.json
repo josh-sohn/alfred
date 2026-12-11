@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "alfred.probe.v1",
+  "title": "What one quick look at a source found: a count and a marker, never text.",
+  "type": "object",
+  "required": ["schema", "ok", "new", "newest"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"type": "string", "enum": ["alfred.probe.v1"]},
+    "ok": {"type": "boolean"},
+    "new": {"type": "integer", "minimum": 0},
+    "newest": {"type": "string", "maxLength": 40}
+  }
+}

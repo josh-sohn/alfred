@@ -1,10 +1,13 @@
 # Security
 
 Alfred reads messages that other people wrote and gives them to a model, so a message can try
-to steer that model. Alfred's answer is structural: a check has no tool that sends anything,
-can only read files in its own run folder, and returns a result that Alfred validates before
-using. Sending happens only in a separate session that you start with a keypress, for one
-message, and a guard blocks the call unless it matches the text and destination you approved.
+to steer that model. Alfred's answer is structural: neither a check nor the session you talk
+to has a tool that sends anything. A check runs no command. The session can run only
+`alfred setup`, with plain arguments, and only after you approve that exact command in your
+agent CLI's permission prompt. Each can read only files in its own folder and returns a result
+that Alfred validates before using. Sending happens only in a separate session that you start
+with a keypress, for one message, and a guard blocks the call unless it matches the text and
+destination you approved.
 
 If you find a way around any of that, or any way Alfred could leak or send data you did not
 approve, please report it privately through GitHub's "Report a vulnerability" button on this

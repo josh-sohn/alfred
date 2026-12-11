@@ -1,8 +1,7 @@
-"""`alfred watch`: the pane. Shows the list, runs checks on schedule, tells the person what is new.
+"""`alfred watch`: the pane. Shows the list, lets the person act on it, and runs a check on `c`.
 
-It compares wall-clock time with the schedule every second, so after the laptop sleeps through
-one or more check times it runs one catch-up check. Checks run in a background thread, so the
-list stays usable while a check is running.
+Watching for new activity is the session's (`alfred start`); the header says whether one is
+open. A check runs in a background thread, so the list stays usable while it runs.
 """
 
 from __future__ import annotations
@@ -11,12 +10,12 @@ import threading
 import time
 from datetime import datetime
 
-from alfred import desktop, merge, notify, redraft, review, schedule
+from alfred import desktop, merge, notify, redraft, review, session
 from alfred.check import run_check
 from alfred.render import render_list
 from alfred.state import Busy, DirLock, Store, iso, now_utc
 
-COOLDOWN_SECONDS = 60
+WATCHING_EVERY_SECONDS = 5
 
 
 class CheckRunner(threading.Thread):
@@ -73,24 +72,19 @@ class Watch:
         self.notifier = notifier
         self.store = Store(paths)
         self.runner = None
-        self.cooldown_until = 0.0
         self.message = ""
+        self.watching = False
+        self.watching_at = None
 
     def start_check(self):
         self.runner = CheckRunner(self.paths, self.cfg)
         self.runner.start()
 
     def tick(self):
-        """One pass: collect a finished check, start a due one, tidy the list."""
+        """One pass: collect a finished check, tidy the list."""
         if self.runner is not None and not self.runner.is_alive():
             self.message = finished_message(self.runner, self.cfg, self.store, self.notifier)
             self.runner = None
-            self.cooldown_until = time.monotonic() + COOLDOWN_SECONDS
-        if self.runner is None and time.monotonic() >= self.cooldown_until:
-            due, _ = schedule.is_due(datetime.now(), self.store.load_status(),
-                                     self.cfg.times, self.cfg.days)
-            if due:
-                self.start_check()
         doc = self.store.load_items()
         if merge.housekeeping(doc, now_utc()):
             self.store.update_items(lambda d: merge.housekeeping(d, now_utc()))
@@ -98,8 +92,15 @@ class Watch:
     def screen(self) -> str:
         return render_list(
             self.store.load_items(), self.store.load_status(), now_utc(), self.term.width(),
-            next_check=schedule.next_slot(datetime.now(), self.cfg.times, self.cfg.days),
+            watching=self.session_open(),
             checking=self.runner.started_hhmm if self.runner else None, message=self.message)
+
+    def session_open(self) -> bool:
+        """Whether a session is open, looked up at most every WATCHING_EVERY_SECONDS."""
+        now = time.monotonic()
+        if self.watching_at is None or now - self.watching_at >= WATCHING_EVERY_SECONDS:
+            self.watching, self.watching_at = session.is_open(self.paths), now
+        return self.watching
 
     def act(self, key) -> bool:
         """Handle one key. Returns False to quit."""

@@ -1,7 +1,8 @@
 # My preferences
 
 Every check reads this file. Write in plain words; short lines work best.
-Alfred reads this file and never writes it.
+Alfred changes it only when you ask it to in the session, and only after you approve the exact
+change.
 
 ## About me
 
@@ -17,14 +18,15 @@ People whose asks should go to the top.
 
 ## Watched channels
 
-Slack channels Alfred reads in full every check, even when nobody mentions me. Use the channel
-name; add a few words on what matters there.
+Alfred reads every Slack channel I am a member of. List here the channels it should also read
+although I am not a member. Use the channel name; add a few words on what matters there.
 
 -
 
 ## Ignore
 
-Channels, senders, subjects or kinds of message that never need me.
+Slack channels Alfred should not read (a direct mention of me there still reaches me), and
+senders, subjects or kinds of message that never need me.
 
 -
 

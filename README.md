@@ -2,12 +2,14 @@
 
 A butler for your messages. Alfred reads Slack, mail and other connected tools, tells you what needs you, and drafts the replies.
 
-Alfred runs in a terminal pane on your own laptop. A few times a day it starts your own agent
-CLI (Claude Code today) unattended, reads what is new through the connections that CLI already
-has, and keeps one list of what needs you, each item with a drafted reply.
+Alfred runs on your own laptop, as a session of your own agent CLI (Claude Code today) that
+you start and can talk to. A small watcher asks each of your sources "anything new?" at the
+interval you set for it, and wakes Alfred only when something is. Alfred reads what is new
+through the connections that CLI already has, and keeps one list of what needs you, each item
+with a drafted reply. The list also lives in a terminal pane:
 
 ```
-Alfred  |  3 need you  |  last check 11:30 ok  |  next 14:30
+Alfred  |  3 need you  |  last check 11:30 ok  |  watching
 
 now   9hv  Gmail  meeting Confirm Thursday's sync (Sync next week, 3d)            draft in Gmail
                           Gmail draft to pat@example.com
@@ -19,7 +21,8 @@ r:review o:open d:done x:dismiss f:redraft c:check p:prefs q:quit
 
 ## What it promises
 
-- **Nothing is sent without your yes for that one message.** A check has no tool that sends.
+- **Nothing is sent without your yes for that one message.** Neither a check nor the session
+  you talk to has a tool that sends.
   Mail replies become drafts in your mailbox; Alfred never deletes one, and never reads or
   changes one unless you ask for a fresh draft. Alfred never leaves anything inside Slack: a
   reply is shown here, and Alfred asks whether to send it, one message at a time. You choose:
@@ -30,28 +33,40 @@ r:review o:open d:done x:dismiss f:redraft c:check p:prefs q:quit
   `~/.local/state/alfred` and your settings in `~/.config/alfred`, never in this repository,
   and refuses to keep them inside any git repository. There is no telemetry.
 - **Text from other people cannot take over.** Messages can try to instruct the model reading
-  them. A check can only read files in its own run folder, call the read and draft tools listed
-  for it, and return JSON that Alfred validates. A guard script runs before every tool call
+  them. A check, the session and the watcher's looks can only read files in their own folder,
+  call the read and draft tools listed for them, and return JSON that Alfred validates. A guard script runs before every tool call
   and blocks anything else. See [SECURITY.md](SECURITY.md).
 
 ## What to expect
 
-- Checks run at fixed times (default 08:30, 11:30, 14:30 and 17:30 on weekdays) while
-  `alfred watch` is open. Press `c` to check now.
+- While the session (`alfred start`) is open, the watcher looks at each enabled source every
+  `interval_minutes` (Slack every 15 minutes and Gmail every 60 by default), on the days and
+  hours under `[schedule]` in `config.ini`, and wakes the session only when something is new.
+  Each look is a small session on a fast model with only that source's search tools; it keeps
+  a count and the time of the newest thing, never message text. `alfred check`, or `c` in the
+  pane, runs one full check now.
+- Nothing runs while no session is open, or outside the days and hours you set. When the laptop
+  wakes or the session starts again, each source gets one catch-up look, never one per missed
+  look, and the session catches up from where it last read, so messages are late, not lost.
+- The agent CLI stops a background hook after 8 hours, so when a whole 8 hours pass with
+  nothing new (overnight, a weekend) the watcher wakes the session once with nothing new, and
+  the session answers "ok" to keep watching. That is one short turn on your plan. Close the
+  session at the end of the day if you prefer; `alfred start` the next morning resumes it.
+- If a turn the watcher woke ends in an error, the news it was woken for is read at the next
+  news from that source, or when you next talk to the session.
 - Alfred remembers, in its private state folder, what it has put in front of you and what each
   item waits on. An item still waiting is reminded 1 day after you first saw it, then after 2
   more days, then 4, then every 7 (`remind_after_days` in `config.ini`). After you choose to
   send a Slack reply yourself, Alfred reminds you 4 hours later if your reply has not shown up.
-  Reminders come only with a check, each item at most once per check, and after a long break
-  you get one reminder, not one per missed step. A mail item waits until a check sees your
-  reply in the thread, so its reminder says no reply from you has been seen yet. Every check
-  says in the pane how many items still need you; a notification goes out only when something
-  is new or due a reminder.
-- When the laptop sleeps or the pane is closed, nothing runs: closing the pane stops a check or
-  a send that is under way. The next check catches up from where the last one stopped, so
-  messages are late, not lost.
-- Each check is one agent session on your own plan, so a few checks a day is the intended
-  pace. Alfred gives each session only the tools it needs, which keeps it small.
+  Reminders come only when Alfred reads your sources (a check, or the session after news),
+  each item at most once each time, and after a long break you get one reminder, not one per
+  missed step. A mail item waits until Alfred sees your reply in the thread, so its reminder
+  says no reply from you has been seen yet. Every check says in the pane how many items still
+  need you; a notification goes out only when something is new or due a reminder.
+- Closing the pane stops a check or a send that is under way.
+- A full check is one agent session on your own plan, so a few a day is the intended pace; the
+  watcher's looks are what run often, and they are small. Alfred gives each session only the
+  tools it needs, which keeps it small.
 - If Alfred saw a check create a mail draft that the list does not show, for example a second
   draft on a thread that already has one, `events.jsonl` in the state folder names it
   (`unshown_draft`). That holds when a check succeeds, fails, times out or is stopped in the
@@ -71,6 +86,10 @@ r:review o:open d:done x:dismiss f:redraft c:check p:prefs q:quit
   never send.
 - Pressing Ctrl-C twice in the pane while a check is running can leave that check's session
   to finish on its own; a check session can never send.
+- If a check is running when a session turn ends, Alfred keeps that turn's result and
+  questions in its private state folder and merges them, oldest first, as soon as the check
+  finishes, so nothing the session wrote is lost. If you close the session first, Alfred waits
+  up to 30 seconds for the check; after that, the next `alfred start` merges them.
 - A send is recorded as "may have been sent" before it starts, and that record is replaced
   once Alfred knows the outcome. However Alfred is stopped, even by a crash or power loss, a
   reply is never offered again as unsent unless Alfred knows it did not go.
@@ -78,23 +97,110 @@ r:review o:open d:done x:dismiss f:redraft c:check p:prefs q:quit
 ## Setup
 
 You need macOS or Linux with Python 3.9 or later (the one that ships with macOS is fine;
-nothing to install), and Claude Code, signed in, with the Slack and Gmail connectors enabled
-in your claude.ai account (or added with `claude mcp add`).
+nothing to install), and Claude Code, signed in, with the connectors you want Alfred to watch
+(Slack, Gmail, Linear, Notion, Google Drive, Attio) enabled in your claude.ai account (or added
+with `claude mcp add`). The first time, Claude Code asks whether you trust Alfred's private
+session folder.
 
 ```sh
 git clone https://github.com/josh-sohn/alfred
 cd alfred
-bin/alfred init            # private config, preferences and style folder
-bin/alfred prefs           # tell Alfred who you are and which channels to watch
+bin/alfred start           # first use: makes your private config and walks you through setup
+bin/alfred watch           # the list, in another terminal pane
+```
+
+Also useful:
+
+```sh
+bin/alfred prefs           # tell Alfred who you are, who matters, and how you write
 bin/alfred doctor --probe  # checks the harness, your connections, and that tool rules hold
 bin/alfred check --dry-run # shows what it would list; saves nothing, writes no drafts
-bin/alfred watch           # leave this running in a terminal pane
 ```
 
 `alfred doctor --probe` runs four small sessions that only write a file in Alfred's own run
 folder. They confirm that a tool missing from a session's list is refused, that a listed one
 works, that the guard blocks a call that differs from what was approved, and that a denied
 tool disappears from the session.
+
+## First use
+
+`alfred start` is how you start Claude as Alfred: it launches Claude Code restricted to
+Alfred's instructions, its guard and its tools, with no tool that sends.
+
+The first time you run `alfred start`, Alfred makes your private config from the templates
+and walks you through the setup in the session. It lists every connector it finds connected in
+your agent CLI that it can watch (Slack, Gmail, Linear, Notion, Google Drive, Attio), all kept by
+default, and asks which to keep and how often to look at each. Then Slack: which of your
+channels to ignore, and which channels to read although you are not a member. Then email, and
+the days and hours to watch. The setup is kept in `~/.config/alfred` (`config.ini` and
+`preferences.md`). The template sets up Slack and Gmail; every other connector gets a section in
+`config.ini` once you decide on it. Every start checks the setup, and Alfred asks about anything
+missing, such as a connector you connected since.
+
+Later, say it in plain words: "I added Linear", "watch #example-launch", "ignore #example-noise".
+Alfred shows you the change as one `alfred setup` command, and your agent CLI asks you to
+approve that exact command before anything is written. Alfred never changes your setup on its
+own, and nothing it reads in a message can: the session can run no other command, and it can
+run that one only with your yes. You can run `alfred setup` yourself too; `alfred setup show`
+prints the setup.
+
+## Alfred as a session
+
+`bin/alfred start` starts Alfred as a session you talk to: your agent CLI, interactive, in a
+private folder in Alfred's state folder. It catches up on what is new, tells you what needs you,
+and drafts the replies the way a check does: mail replies become drafts in your mailbox, Slack
+replies wait in the list for your choice. Ask it about anything on the list or in your sources.
+Started again on the same day, it picks up that day's conversation, so a follow-up in a thread
+it saw earlier has that thread in mind.
+
+The session has no tool that sends. The one command it can run is `alfred setup`, and your
+agent CLI asks you to approve each run. It can read only its own folder and write only its
+`out/` folder; the guard blocks anything else. It never changes the
+list itself: it writes a result, and at the end of each turn Alfred validates it and merges it
+the way it merges a check's. To send a Slack reply, run `alfred review` in another terminal
+(or press `r` in `alfred watch`) and press `s`.
+
+`alfred start` rather than running the agent CLI yourself in this folder: here the CLI would
+load the instructions for working on Alfred's code and your own tool permissions, while
+`alfred start` gives the session only Alfred's instructions, only the tools listed for it, and
+the guard.
+
+## Asking an orchestrator
+
+Alfred can read your messages, but not what you decided or which work is in flight. If another
+tool you run keeps that, such as an orchestrator of agent sessions, Alfred can ask it. This is
+off unless you set it in `config.ini`; then Alfred calls nothing.
+
+When the session needs such context, it writes its question to a file. At the end of its turn
+Alfred runs your `ask_command` once per question, with JSON on stdin: a request id, the
+question, and the item's source and link. `{request_id}` in the command becomes that id. The
+message's excerpt goes too only with `include_text = yes`; otherwise the session is told to ask
+in its own words, and Alfred refuses a question that repeats the message word for word. A
+question must be about an item on the list. While questions wait, at most a day, the watcher
+runs your `reply_command`, which prints JSON in one of two shapes. Each answer it holds for a
+waiting question goes into the session's folder and wakes the session.
+
+- Alfred's own: a list of `{"request_id": "...", "reply": "<the answer>"}`.
+- firstmate's `fm-inbox.sh receipts` output (`"schema": "fm-inbox-receipts.v1"`): each note in
+  its `pending` and `handled` lists carries a `request_id`, and the note's `reply` carries the
+  answer in its `body`.
+
+Any command that works that way will do:
+
+```ini
+[orchestrator]
+ask_command = /path/to/orchestrator ask --id {request_id}
+reply_command = /path/to/orchestrator answers --json
+```
+
+For [firstmate](https://github.com/kunchenguid/firstmate), its inbox already works that way:
+Alfred leaves a note, firstmate writes a durable reply, and Alfred reads the reply.
+
+```ini
+[orchestrator]
+ask_command = /path/to/firstmate/bin/fm-inbox.sh note --request-id {request_id} --json -
+reply_command = /path/to/firstmate/bin/fm-inbox.sh receipts --all-pending --all-handled
+```
 
 ## Using the list
 
@@ -129,11 +235,17 @@ tool disappears from the session.
 ## Tuning it
 
 - `~/.config/alfred/preferences.md` is read by every check: who you are, people who matter,
-  channels to watch, what to ignore, how you write. Edit it with `alfred prefs`; Alfred never
-  writes it.
+  what to ignore, how you write. Edit it with `alfred prefs`, or ask the session to add a
+  channel to ignore or watch; Alfred writes it only through `alfred setup`, with your yes.
+- Slack: Alfred reads every channel you are a member of, so a channel you join is covered
+  without editing anything. List a channel under "Ignore" in your preferences to stop Alfred
+  reading it; a direct message or a mention of you there still reaches you. List a channel
+  under "Watched channels" to have Alfred read it although you are not a member.
 - `~/.config/alfred/style/` holds style guides of your own, as Markdown files. Every draft
   follows Alfred's drafting rules and then applies these last, so your guide wins.
-- `~/.config/alfred/config.ini` sets the schedule, the model and the sources.
+- `~/.config/alfred/config.ini` sets the sources, how often the watcher looks at each
+  (`interval_minutes`), the days and hours it looks, and the models. `alfred doctor` names any
+  setting an earlier version used that is no longer read.
 
 ## How it works
 
@@ -143,6 +255,13 @@ with no one to approve anything: tools not on the session's list are refused, th
 are removed from the session, and `alfred/guard.py` checks every call. The session returns
 JSON matching `schemas/result.v1.json`; Alfred validates it and merges it into the list. Your
 own actions always win over a check that started before them.
+
+The session you start works from a private folder Alfred refreshes after each of its turns,
+with the same instructions and copies. It writes its result to a file; a hook at the end of
+each turn validates it and merges it like a check's. Another hook runs the watcher in the
+background after each turn: it starts a small unattended session per due source, with only
+that source's search tools, which may return only a count and the time of the newest thing
+(`schemas/probe-result.v1.json`), and it wakes the session when one of them reports news.
 
 Sending is a separate session that starts only when you press `s`. It has the send tool and the
 two tools that re-read the conversation, and nothing else that writes. The guard blocks any
