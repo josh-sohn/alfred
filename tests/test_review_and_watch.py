@@ -163,6 +163,7 @@ class WatchTest(unittest.TestCase):
                 summary = type("S", (), {"new": [{"source": "slack", "title": "t"}]})()
                 reminded = []
                 waiting = (1, None)
+                actions = []  # as check.CheckReport has
 
             with mock.patch.object(watch, "run_check", return_value=Report()) as run:
                 w = watch.Watch(paths, cfg, ScriptedTerminal(), notifier=lambda t, b: notes.append(b))

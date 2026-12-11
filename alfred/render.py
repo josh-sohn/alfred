@@ -91,8 +91,11 @@ def row(item, now, width, number) -> str:
     line = ("%s%-*s  %s" % (left, room, middle[:room], note(item))).rstrip()
     indent = " " * len(left)
     room = max(20, width - len(left))
+    found = [indent + piece for part in research_lines(item)  # wrapped, a link kept whole
+             for piece in textwrap.wrap(clean(part), room, subsequent_indent="  ",
+                                        break_long_words=False, break_on_hyphens=False)]
     return "\n".join([line] + [indent + part for part in textwrap.wrap(clean(mail_draft(item)), room)]
-                     + [indent + clean(part, room) for part in research_lines(item)])
+                     + found)
 
 
 def research_lines(item) -> list:

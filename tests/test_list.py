@@ -241,6 +241,23 @@ class RenderTest(unittest.TestCase):
         empty = render_list({"items": []}, {}, now)
         self.assertIn("Nothing needs you", empty)
 
+    def test_the_list_shows_each_fact_and_its_link_whole(self):
+        # The README promises every fact under its item "with the link it came from", so the
+        # person can check it: at the default width a long fact wraps, and no part is cut.
+        link = "https://example.com/attio/deals/record-0000-0000-0000/overview"
+        fact = {"text": "List price for Example Co is $42,000 a year, per the deal record",
+                "link": link, "internal": True, "value": "$42,000"}
+        warning = "Check the Gmail draft before sending: it may show someone outside this fact"
+        doc = {"items": []}
+        merge.apply_result(doc, result(upsert(research={"brief": "Synthetic brief.", "facts": [fact],
+                                                        "warnings": [warning]})), T0, T0)
+        text = render_list(doc, {}, datetime(2026, 1, 6, 10, tzinfo=timezone.utc))
+        words = " ".join(text.split())
+        self.assertIn("- %s (internal) %s" % (fact["text"], link), words)
+        self.assertIn("Check: %s" % warning, words)
+        self.assertNotIn("...", text)
+        self.assertTrue(all(len(line) <= 100 for line in text.splitlines()))
+
 
 class NotifyTest(unittest.TestCase):
     def test_counts_only_by_default(self):

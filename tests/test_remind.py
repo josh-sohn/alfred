@@ -182,6 +182,7 @@ class NoticeTest(unittest.TestCase):
             summary = merge.Summary()
             reminded = []
             waiting = remind.waiting(doc)
+            actions = []  # as check.CheckReport has
 
         notes = []
         with mock.patch.object(watch, "now_utc", return_value=now):
