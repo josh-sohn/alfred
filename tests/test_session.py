@@ -74,11 +74,19 @@ def option(command, name):
     return command[command.index(name) + 1]
 
 
-def guard(paths, tool, tool_input):
+def guard_answer(paths, tool, tool_input):
+    """(exit code, decision) of the session's guard for one call; the decision is the
+    permissionDecision it printed, or None."""
     event = json.dumps({"tool_name": tool, "tool_input": tool_input}).encode()
-    return subprocess.run([sys.executable, "-I", str(REPO / "alfred" / "guard.py"),
+    proc = subprocess.run([sys.executable, "-I", str(REPO / "alfred" / "guard.py"),
                            str(paths.session_dir / "guard-rules.json")], input=event,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    output = json.loads(proc.stdout) if proc.stdout.strip() else {}
+    return proc.returncode, (output.get("hookSpecificOutput") or {}).get("permissionDecision")
+
+
+def guard(paths, tool, tool_input):
+    return guard_answer(paths, tool, tool_input)[0]
 
 
 def event(paths, **fields):

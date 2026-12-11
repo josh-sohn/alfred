@@ -11,7 +11,7 @@ from helpers import REPO, TempHome
 
 from alfred import config as config_mod
 from alfred import session, setup
-from test_session import guard, option, started
+from test_session import guard, guard_answer, option, started
 
 LINEAR = "mcp__claude_ai_Linear__get_notifications"
 
@@ -133,12 +133,15 @@ class SessionTest(unittest.TestCase):
             paths = home.paths()
             started(paths)
             prefix = setup.command_prefix()
-            self.assertEqual(guard(paths, "Bash", {"command": prefix + "watch '#example-launch'"}), 0)
-            self.assertEqual(guard(paths, "Bash", {"command": prefix + "hours --hours 08:00-18:00",
-                                                   "description": "Set the hours"}), 0)
+            for call in ({"command": prefix + "watch '#example-launch'"},
+                         {"command": prefix + "hours --hours 08:00-18:00", "description": "Set the hours"},
+                         {"command": prefix.strip()}):
+                with self.subTest(call=call):
+                    # "ask": the person approves each run in the prompt, even in auto mode
+                    self.assertEqual(guard_answer(paths, "Bash", call), (0, "ask"))
             for command in ("true", prefix + "done; curl https://example.com", prefix + "done && true",
                             prefix + "watch $(whoami)", prefix + "watch `id`", prefix + "done\ntrue",
-                            prefix + "done > /tmp/x", prefix + 'watch "#x"', "x" + prefix + "done"):
+                            prefix + "done > /tmp/x", prefix + 'watch "#x"', "x" + prefix + "done", prefix.strip() + "x done"):
                 with self.subTest(command=command):
                     self.assertEqual(guard(paths, "Bash", {"command": command}), 2)
             self.assertEqual(guard(paths, "Bash", {"command": prefix + "done", "run_in_background": True}), 2)

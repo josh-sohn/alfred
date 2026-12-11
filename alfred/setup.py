@@ -5,7 +5,8 @@ preferences.md in the private config folder.
 The session walks the person through it on first use and changes it later when they ask, but
 the session never writes either file. `alfred setup` does, one change per command, and the
 session can run that command only through the agent CLI's permission prompt, which shows the
-person the exact command for them to approve. The guard lets the session run nothing else.
+person the exact command for them to approve: the guard puts every run to that prompt, whatever
+the CLI's permission mode. The guard lets the session run nothing else.
 """
 
 from __future__ import annotations

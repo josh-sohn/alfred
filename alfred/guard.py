@@ -3,8 +3,11 @@
 Usage: python3 -I guard.py RULES.json < hook-event.json
 
 The harness passes the pending call as JSON on stdin ({"tool_name": ..., "tool_input": {...}}).
-Exit 0 lets the call proceed; exit 2 blocks it and the message on stderr goes back to the model.
-Any tool without a rule is blocked, so a session can only call what Alfred listed for it.
+Exit 2 blocks it and the message on stderr goes back to the model. Exit 0 lets it proceed: through
+the harness's own permission rules, or, for a command its rule gives a decision, with that
+decision printed on stdout ("ask": the person approves this one call in the CLI's permission
+prompt, whatever its permission mode; "allow": it runs without a prompt). Any tool without a
+rule is blocked, so a session can only call what Alfred listed for it.
 
 This file is deliberately standalone (standard library only, no package imports) because the
 harness runs it with `python3 -I`, which ignores the environment and the current directory.
@@ -16,8 +19,11 @@ import re
 import sys
 
 BLOCK = 2
-# What may follow a command_prefix: words, spaces and a few marks, so the shell sees one command
-# with plain arguments (no ; | & $ ` ( ) < > \ " or new line can start another).
+# What a command's rule may decide, and the reason the person sees in the prompt.
+DECISIONS = {"ask": "Alfred asks you to approve this command yourself.",
+             "allow": "A read-only lookup command Alfred lets run."}
+# What may follow one of a rule's commands: words, spaces and a few marks, so the shell sees one
+# command with plain arguments (no ; | & $ ` ( ) < > \ " or new line can start another).
 PLAIN_ARGUMENTS = re.compile(r"[\w .,:#@=+/'-]*")
 
 
@@ -59,6 +65,28 @@ def _count_and_check(rules, tool, limit):
     return 0
 
 
+def _decision(commands, command):
+    """The decision for a command that is one of these commands with plain arguments, else None.
+    Where two of them match, "ask" wins, so a rule can never turn a prompt into none."""
+    found = set()
+    for prefix, decision in commands.items():
+        rest = command[len(prefix):]
+        if command.startswith(prefix) and (not rest or rest.startswith(" ")) and \
+                PLAIN_ARGUMENTS.fullmatch(rest):
+            found.add(decision)
+    if not found or not found <= set(DECISIONS):
+        return None
+    return "ask" if "ask" in found else "allow"
+
+
+def _decide(decision, reason):
+    """Exit 0 with the decision as the PreToolUse output Claude Code reads."""
+    sys.stdout.write(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse", "permissionDecision": decision,
+        "permissionDecisionReason": reason}}) + "\n")
+    return 0
+
+
 def _same(actual, expected):
     if expected is None:
         return actual in (None, "", [], {})
@@ -66,11 +94,13 @@ def _same(actual, expected):
 
 
 def check(rules, event):
+    """(exit code, decision): exit 2 blocks the call; a decision is "ask", "allow" or None, which
+    leaves the call to the harness's own permission rules."""
     tool = event.get("tool_name") or ""
     args = event.get("tool_input") or {}
     allowed = rules.get("allow") or {}
     if tool not in allowed:
-        return _block("%s is not allowed in this session" % tool)
+        return _block("%s is not allowed in this session" % tool), None
     rule = allowed[tool] or {}
 
     prefix = rule.get("path_prefix")
@@ -79,33 +109,34 @@ def check(rules, event):
         real = os.path.realpath(raw) if raw else ""
         base = os.path.realpath(prefix)
         if not real or not (real == base or real.startswith(base + os.sep)):
-            return _block("%s may only use files inside %s" % (tool, base))
+            return _block("%s may only use files inside %s" % (tool, base)), None
 
-    command_prefix = rule.get("command_prefix")
-    if command_prefix is not None:
-        command = args.get("command") or ""
-        if not command.startswith(command_prefix) or \
-                not PLAIN_ARGUMENTS.fullmatch(command[len(command_prefix):]):
-            return _block("%s may only run %s with plain arguments" % (tool, command_prefix.strip()))
+    decision = None
+    commands = rule.get("commands")
+    if commands is not None:
+        decision = _decision(commands, args.get("command") or "")
+        if decision is None:
+            return _block("%s may only run %s, with plain arguments" % (
+                tool, " or ".join(sorted(commands)))), None
 
     only = rule.get("allowed_keys")
     if only is not None:
         for key, value in args.items():
             if key not in only and value not in (None, "", [], {}, False):
-                return _block("%s: argument %r is not allowed" % (tool, key))
+                return _block("%s: argument %r is not allowed" % (tool, key)), None
 
     for key, expected in (rule.get("equals") or {}).items():
         if not _same(args.get(key), expected):
-            return _block("%s: %r differs from what was approved" % (tool, key))
+            return _block("%s: %r differs from what was approved" % (tool, key)), None
 
     for key in rule.get("nonempty") or []:
         if not args.get(key):
-            return _block("%s: %r is required" % (tool, key))
+            return _block("%s: %r is required" % (tool, key)), None
 
     limit = rule.get("max_calls")
     if limit is not None:
-        return _count_and_check(rules, tool, int(limit))
-    return 0
+        return _count_and_check(rules, tool, int(limit)), decision
+    return 0, decision
 
 
 def main(argv):
@@ -116,10 +147,12 @@ def main(argv):
         with open(argv[1], encoding="utf-8") as handle:
             rules = json.load(handle)
         event = json.load(sys.stdin)
-        code = check(rules, event)
+        code, decision = check(rules, event)
     except Exception as exc:
         return _block("cannot check this call, so it is refused: %s" % exc)
     _log(rules, {"tool": event.get("tool_name"), "allowed": code == 0})
+    if code == 0 and decision:
+        return _decide(decision, DECISIONS[decision])
     return code
 
 

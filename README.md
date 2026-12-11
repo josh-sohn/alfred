@@ -139,7 +139,9 @@ missing, such as a connector you connected since.
 
 Later, say it in plain words: "I added Linear", "watch #example-launch", "ignore #example-noise".
 Alfred shows you the change as one `alfred setup` command, and your agent CLI asks you to
-approve that exact command before anything is written. Alfred never changes your setup on its
+approve that exact command before anything is written. It asks even in a permission mode that
+approves commands by itself, such as auto mode: Alfred's guard puts every `alfred setup` run to
+you. Alfred never changes your setup on its
 own, and nothing it reads in a message can: the session can run no other command, and it can
 run that one only with your yes. You can run `alfred setup` yourself too; `alfred setup show`
 prints the setup.

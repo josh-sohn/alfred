@@ -91,11 +91,12 @@ def resolve_cached(paths, cfg):
 
 def guard_rules(adapter, paths, resolved) -> dict:
     """The session reads its own folder, writes only out/, calls the read and draft tools of the
-    enabled sources with each draft tool's own argument rules, and runs only `alfred setup`."""
+    enabled sources with each draft tool's own argument rules, and runs only `alfred setup`,
+    each run put to the person in the permission prompt whatever the CLI's permission mode."""
     work = paths.session_work
     allow = {adapter.READ_TOOL: {"path_prefix": str(work)},
              adapter.WRITE_TOOL: {"path_prefix": str(work / "out")},
-             adapter.SHELL_TOOL: {"command_prefix": setup.command_prefix(),
+             adapter.SHELL_TOOL: {"commands": {setup.command_prefix().strip(): "ask"},
                                   "allowed_keys": ["command", "description", "timeout"]}}
     for found in resolved.values():
         allow.update(found.guard_rules("read"))
@@ -167,8 +168,9 @@ def plan_start(paths, out=print):
     that starts the CLI keeps its pid, which is how the hooks know the session is still open.
 
     The session may call the read and draft tools of every connected source, so turning one on
-    in the setup works at once; the guard allows only the enabled ones. It may run a command
-    only through the permission prompt, because the shell tool is never on its allowed list."""
+    in the setup works at once; the guard allows only the enabled ones. It may run `alfred
+    setup` only through the permission prompt: the shell tool is never on its allowed list, and
+    the guard asks the person for each run, also in a permission mode that would not."""
     initcmd.create_missing(paths)
     if is_open(paths):
         raise Unready("Alfred is already running in another terminal. Talk to it there, or close it "
