@@ -409,6 +409,29 @@ class ChangeTest(unittest.TestCase):
             self.assertIn("● watching ", top)
             self.assertNotIn("Gmail", top)
 
+    def test_both_tabs_stay_whole_at_80_columns_while_an_action_runs(self):
+        # At 80 columns the change screen's crumb and what Alfred is doing do not both fit
+        # beside the tabs. The item's place stays, what Alfred is doing is cut with "…", and
+        # the sources tab is never pushed off the bar, popup or not.
+        class Busy:
+            label = "sending to Slack"
+
+        with TempHome() as home:
+            _, app = app_for(home, conversation=StubConversation())
+            app.watching = True
+            press(app, "down", "enter", "r", "2")
+            app.worker = Busy()
+            top = screen(app, cols=80).splitlines()[0]
+            self.assertIn("checklist 3  ›  ‹  2 of 3  ›   │   sources ", top)
+            self.assertIn("● sending …", top)
+            app.popup = True
+            top = screen(app, cols=80).splitlines()[0]
+            self.assertIn("checklist 3  ›  ‹  2 of 3  ›   │   sources   popup ", top)
+            self.assertIn("● …", top)
+            app.worker = None
+            app.popup = False
+            self.assertIn("│   sources    ● watching ", screen(app, cols=80).splitlines()[0])
+
     def test_a_key_acts_on_the_screen_drawn_before_it_not_on_a_draft_that_came_after(self):
         conversation = StubConversation()
         with TempHome() as home:

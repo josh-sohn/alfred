@@ -53,35 +53,38 @@ def draw(state, cols, rows) -> Canvas:
 
 # The two bars.
 
-def top(canvas, state, crumb="", tab="checklist") -> None:
-    """The brand, the two tabs with where you are after the checklist's, and on the right what
-    Alfred is doing and the time. The left side is cut before it reaches the right side."""
+def top(canvas, state, crumb=(), tab="checklist") -> None:
+    """The brand, the two tabs with where you are (crumb, its steps) after the checklist's, and
+    on the right what Alfred is doing and the time. The tabs are always whole; the room left
+    goes to the crumb's first step, then to what Alfred is doing, then to the crumb's other
+    steps, each cut with "…" when it does not fit."""
     canvas.fill(0, 0, canvas.w, 1, "bar")
     count = len(state.rows)
-    parts = [(" ◉ ", "brand"), ("ALFRED", "brand"), ("    ", "bar"),
-             ("checklist" + (" %d" % count if count else ""), "tab_on" if tab == "checklist" else "tab_off")]
-    if crumb:
-        parts.append(("  ›  " + crumb, "barlit"))
-    parts += [("   │   ", "tab_sep"), ("sources", "tab_on" if tab == "sources" else "tab_off")]
+    checklist = [(" ◉ ", "brand"), ("ALFRED", "brand"), ("    ", "bar"),
+                 ("checklist" + (" %d" % count if count else ""), "tab_on" if tab == "checklist" else "tab_off")]
+    sources = [("   │   ", "tab_sep"), ("sources", "tab_on" if tab == "sources" else "tab_off")]
     if state.popup:
-        parts.append(("   popup", "bar_d"))
+        sources.append(("   popup", "bar_d"))
+    clock = "   %s " % state.clock()
+    spare = canvas.w - 4 - width("● " + clock) - sum(width(text) for text, _ in checklist + sources)
+    lead = "  ›  "
     activity = state.activity()
     if not activity:
         titles = state.watched_titles
         activity = "not watching" if not state.watching else \
             "watching %s" % " · ".join(titles) if titles and canvas.w >= NARROW else "watching"
         if activity.startswith("watching ") and \
-                sum(width(text) for text, _ in parts) > _room(canvas, state, activity):
-            activity = "watching"  # the names of what is watched give way to the tabs
+                width(activity) + sum(width(lead + step) for step in crumb) > spare:
+            activity = "watching"  # the names of what is watched give way to where you are
+    first = lead + shorten(crumb[0], spare - width(lead))[0] if crumb else ""
+    activity = shorten(activity, spare - width(first))[0]
+    room = spare - width(first) - width(activity) - width(lead)
+    rest = lead + shorten(lead.join(crumb[1:]), room)[0] if crumb[1:] and room >= 3 else ""
+    parts = checklist + ([(first + rest, "barlit")] if first else []) + sources
     right = [("●", "live" if state.watching or state.activity() else "idle"),
-             (" %s   %s " % (cut(activity, canvas.w // 2), state.clock()), "bar")]
-    canvas.runs(1, 0, parts, limit=_room(canvas, state, activity))
+             (" %s%s" % (activity, clock), "bar")]
+    canvas.runs(1, 0, parts)
     canvas.right(canvas.w - 1, 0, right)
-
-
-def _room(canvas, state, activity) -> int:
-    """The top bar's width left of what Alfred is doing and the time."""
-    return canvas.w - 1 - width("●") - width(" %s   %s " % (cut(activity, canvas.w // 2), state.clock())) - 2
 
 
 def keys(canvas, state, pairs, note=None) -> None:
@@ -288,9 +291,9 @@ def item_screen(canvas, state) -> None:
     row = state.open_row()
     wide = canvas.w >= NARROW
     where = ("%d of %d" if wide else "‹  %d of %d  ›") % (row.number, len(state.rows))
-    crumb = where + {"item": "", "respond": "  ›  respond", "change": "  ›  respond  ›  change",
-                     "talk_item": "  ›  talk"}[state.screen]
-    top(canvas, state, crumb)
+    steps = {"item": (), "respond": ("respond",), "change": ("respond", "change"),
+             "talk_item": ("talk",)}[state.screen]
+    top(canvas, state, (where,) + steps)
     if wide:
         rail(canvas, state, row)
         x, y, pane_w = RAIL_WIDTH + 2, 2, canvas.w - RAIL_WIDTH - 4
@@ -565,7 +568,7 @@ def item_transcript(state, row, lines_w) -> Lines:
 # Talking to Alfred from the list: the list stays above, the conversation in a drawer.
 
 def talk(canvas, state) -> None:
-    top(canvas, state, "talk")
+    top(canvas, state, ("talk",))
     if state.rows:
         y = heading(canvas, state)
     else:
