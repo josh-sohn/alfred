@@ -13,7 +13,7 @@ import re
 
 from alfred import merge
 from alfred.app import art, model
-from alfred.app.canvas import Canvas, cut, shorten, width, wrap
+from alfred.app.canvas import Canvas, cut, shorten, tail, width, wrap
 from alfred.text import clean, clean_block
 
 MIN_COLS, MIN_ROWS = 80, 20
@@ -518,10 +518,7 @@ def change_input(state, pane_w) -> Canvas:
     out = Canvas(pane_w, 7 + len(note))
     out.put(0, 1, ASK_CHANGE, "accent")
     out.fill(0, 3, pane_w, 3, "input")
-    text = state.note
-    while width(text) > pane_w - 8:
-        text = text[1:]
-    x = out.runs(2, 4, [("› ", "input"), (text, "input")])
+    x = out.runs(2, 4, [("› ", "input"), (tail(state.note, pane_w - 8), "input")])
     out.put(x, 4, " ", "cursor")
     for number, line in enumerate(note):
         out.put(0, 7 + number, line, "dim")
@@ -644,10 +641,7 @@ def input_line(canvas, state, left, hint) -> None:
     y = canvas.h - 2
     canvas.fill(left, y, canvas.w - left - 2, 1, "input")
     room = canvas.w - left - 8
-    text = state.talk_input
-    while width(text) > room:
-        text = text[1:]
-    x = canvas.runs(left + 1, y, [("› ", "input"), (text, "input")])
+    x = canvas.runs(left + 1, y, [("› ", "input"), (tail(state.talk_input, room), "input")])
     canvas.put(x, y, " ", "cursor")
     if not state.talk_input:
         if state.proposal and state.screen == "talk":

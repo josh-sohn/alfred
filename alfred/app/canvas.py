@@ -42,23 +42,36 @@ def cut(text, room) -> str:
     return "".join(out)
 
 
+def tail(text, room) -> str:
+    """The end of text, as much as fits in room cells."""
+    start, used = len(text), 0
+    while start:
+        used += max(0, char_width(text[start - 1]))
+        if used > room:
+            break
+        start -= 1
+    return text[start:]
+
+
 def wrap(text, room) -> list:
     """text wrapped at spaces into lines of at most room cells; a word longer than a line is
     broken. Always at least one line."""
     room = max(1, room)
-    lines, line = [], ""
+    lines, line, used = [], "", 0
     for word in text.split(" "):
-        candidate = word if not line else line + " " + word
-        if width(candidate) <= room:
-            line = candidate
+        wide = width(word)
+        grown = used + 1 + wide if line else wide
+        if grown <= room:
+            line, used = line + " " + word if line else word, grown
             continue
         if line:
             lines.append(line)
-        while width(word) > room:
+        while wide > room:
             head = cut(word, room)
             lines.append(head)
             word = word[len(head):]
-        line = word
+            wide -= width(head)
+        line, used = word, wide
     lines.append(line)
     return lines
 
