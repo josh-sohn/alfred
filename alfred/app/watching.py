@@ -48,7 +48,7 @@ class WatchThread(threading.Thread):
         answered = orchestrator.collect(self.paths, looks.cfg, self.clock.now())
         if news or answered:
             self.post(("watch_news", watcher.wake_message(news, answered, self.clock.now())))
-        self.post(("watched", None))  # the table of looks changed
+        self.post(("watched", None))  # the table of looks, and maybe the list, changed
 
     def stop(self) -> None:
         self.stopping.set()

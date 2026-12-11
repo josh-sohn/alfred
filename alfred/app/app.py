@@ -463,7 +463,7 @@ class App:
             if "does not watch" in value:
                 self.watching = False
         elif name == "watched":
-            self.watch_rows = model.watched(self.paths, self.cfg, self.now)
+            self.reload()  # the looks' table, and any turn the watcher merged once a check ended
         elif name == "action_done":
             worker, done = value
             self.worker = None
