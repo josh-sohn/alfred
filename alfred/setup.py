@@ -276,6 +276,12 @@ class _Parser(argparse.ArgumentParser):
     def error(self, message):
         raise _Refused(message)
 
+    def exit(self, status=0, message=None):
+        raise _Refused(message or "help or a version is not a change")
+
+    def _print_message(self, message, file=None):
+        pass
+
 
 class Proposal:
     """One setup change the session proposed: its words, the command as the person sees it, and

@@ -503,6 +503,18 @@ class SetupProposalTest(unittest.TestCase):
             self.assertIn("ran `alfred setup ignore '#example-random'`", conversation.sent[-1][1])
 
 
+    def test_a_help_flag_is_refused_and_the_app_keeps_running(self):
+        import io
+
+        with TempHome() as home:
+            paths, app = app_for(home, conversation=StubConversation())
+            self.propose(paths, [["-h"], ["source", "slack", "--help"], ["ignore", "#example-random"]])
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as printed:
+                app.handle(("turn_end", ("person", True, "Three setup changes.")))
+            self.assertEqual(printed.getvalue(), "")
+            self.assertEqual(app.proposal.command, "alfred setup ignore '#example-random'")
+            self.assertEqual(sum("was not shown" in text for who, text in app.transcript), 2)
+
     def test_a_long_command_is_shown_whole_at_80_columns(self):
         with TempHome() as home:
             _, app = app_for(home, conversation=StubConversation())
