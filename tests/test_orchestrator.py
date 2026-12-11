@@ -174,6 +174,24 @@ class AskTest(unittest.TestCase):
             self.assertEqual(asked(home), [])
             self.assertFalse((paths.session_work / "out" / "ask.json").exists())
 
+    def test_a_short_message_quoted_in_full_is_not_sent(self):
+        short = "Approve the example renewal by Friday?"
+        with TempHome() as home:
+            paths, _ = setup(home)
+            cfg = configure(home, paths)
+            Store(paths).update_items(lambda doc: merge.apply_result(
+                doc, {"upsert": [dict(ITEM, excerpt=short)]}, iso(now_utc()), iso(now_utc())))
+            started(paths)
+            write_ask(paths, "They asked: approve the example  renewal by friday? Did I decide?")
+            code, message = session.on_stop(paths, cfg, event(paths))
+            self.assertEqual(code, 2)
+            self.assertIn("quotes the message", message)
+            write_ask(paths, "Has the person decided on the renewal?")
+            code, message = session.on_stop(paths, cfg, event(paths, stop_hook_active=True))
+            self.assertEqual(code, 0, message)
+            self.assertEqual(len(asked(home)), 1)
+        self.assertFalse(orchestrator.quotes("Did they say ok thanks?", "ok thanks"))
+
     def test_a_failing_command_is_recorded(self):
         with TempHome() as home:
             paths, _ = setup(home)

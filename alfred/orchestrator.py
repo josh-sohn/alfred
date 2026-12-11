@@ -30,6 +30,7 @@ from alfred.state import Store, iso, now_utc, read_json, write_json
 COMMAND_TIMEOUT_SECONDS = 30
 WAIT_HOURS = 24
 QUOTE_CHARS = 40  # this much of a message's text, word for word, counts as quoting it
+SHORT_QUOTE_CHARS = 15  # a shorter message counts as quoted when it appears whole, from this length
 REPLY_LIMIT = 4000
 FIRSTMATE_RECEIPTS = "fm-inbox-receipts.v1"
 
@@ -54,8 +55,11 @@ def _words(text) -> str:
 
 
 def quotes(question, excerpt) -> bool:
-    """Does the question repeat QUOTE_CHARS or more of the message's own text word for word?"""
+    """Does the question repeat QUOTE_CHARS or more of the message's own text word for word, or
+    all of a message shorter than that but at least SHORT_QUOTE_CHARS long?"""
     question, excerpt = _words(question), _words(excerpt)
+    if len(excerpt) < QUOTE_CHARS:
+        return len(excerpt) >= SHORT_QUOTE_CHARS and excerpt in question
     return any(excerpt[start:start + QUOTE_CHARS] in question
                for start in range(len(excerpt) - QUOTE_CHARS + 1))
 
