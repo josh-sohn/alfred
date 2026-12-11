@@ -57,7 +57,8 @@ def top(canvas, state, crumb=(), tab="checklist") -> None:
     """The brand, the two tabs with where you are (crumb, its steps) after the checklist's, and
     on the right what Alfred is doing and the time. The tabs are always whole; the room left
     goes to the crumb's first step, then to what Alfred is doing, then to the crumb's other
-    steps, each cut with "…" when it does not fit."""
+    steps, each cut with "…" when it does not fit, and the last two left out when not even a
+    word does."""
     canvas.fill(0, 0, canvas.w, 1, "bar")
     count = len(state.rows)
     checklist = [(" ◉ ", "brand"), ("ALFRED", "brand"), ("    ", "bar"),
@@ -66,7 +67,7 @@ def top(canvas, state, crumb=(), tab="checklist") -> None:
     if state.popup:
         sources.append(("   popup", "bar_d"))
     clock = "   %s " % state.clock()
-    spare = canvas.w - 4 - width("● " + clock) - sum(width(text) for text, _ in checklist + sources)
+    spare = canvas.w - 4 - width("●" + clock) - sum(width(text) for text, _ in checklist + sources)
     lead = "  ›  "
     activity = state.activity()
     if not activity:
@@ -74,17 +75,26 @@ def top(canvas, state, crumb=(), tab="checklist") -> None:
         activity = "not watching" if not state.watching else \
             "watching %s" % " · ".join(titles) if titles and canvas.w >= NARROW else "watching"
         if activity.startswith("watching ") and \
-                width(activity) + sum(width(lead + step) for step in crumb) > spare:
+                width(" " + activity) + sum(width(lead + step) for step in crumb) > spare:
             activity = "watching"  # the names of what is watched give way to where you are
     first = lead + shorten(crumb[0], spare - width(lead))[0] if crumb else ""
-    activity = shorten(activity, spare - width(first))[0]
-    room = spare - width(first) - width(activity) - width(lead)
-    rest = lead + shorten(lead.join(crumb[1:]), room)[0] if crumb[1:] and room >= 3 else ""
+    doing = whole_words(" ", activity, spare - width(first))
+    rest = whole_words(lead, lead.join(crumb[1:]), spare - width(first) - width(doing))
     parts = checklist + ([(first + rest, "barlit")] if first else []) + sources
     right = [("●", "live" if state.watching or state.activity() else "idle"),
-             (" %s%s" % (activity, clock), "bar")]
+             (doing + clock, "bar")]
     canvas.runs(1, 0, parts)
     canvas.right(canvas.w - 1, 0, right)
+
+
+def whole_words(lead, text, room) -> str:
+    """lead and text in at most room cells, text cut after a word with "…"; nothing when not
+    even its first word fits."""
+    room -= width(lead)
+    first, _, more = text.partition(" ")
+    if not text or width(first + (" …" if more else "")) > room:
+        return ""
+    return lead + shorten(text, room)[0]
 
 
 def keys(canvas, state, pairs, note=None) -> None:
@@ -93,18 +103,19 @@ def keys(canvas, state, pairs, note=None) -> None:
     y = canvas.h - 1
     canvas.fill(0, y, canvas.w, 1, "bar")
     if state.confirm:
-        question = "%s %s" % (state.confirm[0], state.toast[0] if state.toast else "")
-        x = canvas.runs(1, y, [(" ? ", "brand"), (" " + cut(clean(question), canvas.w - 30), "barlit")])
+        question = "%s %s" % (state.confirm[0], state.toast_text() if state.toast else "")
+        x = canvas.runs(1, y, [(" ? ", "brand"), (" " + shorten(clean(question), canvas.w - 30)[0], "barlit")])
         canvas.runs(x + 2, y, [(" y ", "cap"), (" yes", "capt"), ("  ", "bar"), (" n ", "cap"), (" no", "capt")])
         return
     if state.toast:
-        text, kind, command = state.toast
+        _, kind, command, _ = state.toast
+        text = clean(state.toast_text())
         room = canvas.w - 7
         if command and width(text) + width(command) + 12 < canvas.w:
             canvas.right(canvas.w - 1, y, [(command + " ", "bar_d")])
             room -= width(command) + 3
         mark = (" ✓ ", "ok") if kind == "ok" else (" ! ", "brand")
-        canvas.runs(1, y, [mark, (" " + cut(clean(text), room), "barlit")])
+        canvas.runs(1, y, [mark, (" " + shorten(text, room)[0], "barlit")])
         return
     x = 1
     for key, label in pairs:

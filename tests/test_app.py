@@ -260,7 +260,7 @@ class ItemFlowTest(unittest.TestCase):
             _, app = app_for(home)
             press(app, "down", "enter", "a")
             self.assertEqual(app.screen, "list")
-            self.assertEqual(app.toast, ("Acknowledged. It's off the list.", "ok", None))
+            self.assertEqual(app.toast, ("Acknowledged. It's off the list.", "ok", None, None))
             self.assertIn("✓  Acknowledged. It's off the list.", screen(app))
             self.assertEqual(len(app.rows), 2)
             press(app, "down")
@@ -349,11 +349,10 @@ class ItemFlowTest(unittest.TestCase):
             settle(app)
             self.assertEqual(Recording.sent, [CHAT_TEXT])
             self.assertEqual((app.screen, app.open_id, app.note), ("change", mail_id, "abc"))
-            # The sent item left the list and Dana's mail is #2 now, so the toast names the sender.
-            self.assertTrue(app.toast[0].startswith("Sam Rivera: "), app.toast[0])
-            self.assertIn("off the list", app.toast[0])
+            # The sent item left the list and Dana's mail is #2 now, so the message names only the sender.
+            self.assertIn("✓  Sam Rivera: Sent to #example-launch. It's off the list.", screen(app))
 
-    def test_a_draft_that_changed_while_the_person_moved_on_is_named_not_reopened(self):
+    def test_a_draft_that_changed_while_the_person_moved_on_is_named_with_its_number_first(self):
         with TempHome() as home:
             paths, app = app_for(home)
             release = threading.Event()
@@ -371,8 +370,13 @@ class ItemFlowTest(unittest.TestCase):
             release.set()
             settle(app)
             self.assertEqual((app.screen, app.open_id, app.note), ("change", mail_id, "abc"))
-            self.assertEqual(app.toast[0], "Sam Rivera: Not sent: the draft or where it goes changed since it was "
-                                           "shown. Open #2 to see the new text.")
+            self.assertEqual(screen(app, 115).splitlines()[-1],
+                             "  !  Sam Rivera, #2: Not sent: the draft or where it goes changed since it was shown.")
+            self.assertEqual(screen(app, 80).splitlines()[-1],
+                             "  !  Sam Rivera, #2: Not sent: the draft or where it goes changed since it …")
+            Store(paths).update_items(lambda doc: merge.set_status(doc, app.rows[0].id, "done", iso(now_utc())))
+            app.reload()  # an item above it left: its number is the one on the list now
+            self.assertIn("Sam Rivera, #1: Not sent", screen(app))
 
 
 class ChangeTest(unittest.TestCase):
@@ -411,13 +415,15 @@ class ChangeTest(unittest.TestCase):
 
     def test_both_tabs_stay_whole_at_80_columns_while_an_action_runs(self):
         # At 80 columns the change screen's crumb and what Alfred is doing do not both fit
-        # beside the tabs. The item's place stays, what Alfred is doing is cut with "…", and
-        # the sources tab is never pushed off the bar, popup or not.
+        # beside the tabs. The item's place stays, what Alfred is doing is cut with "…" or left
+        # out, and the sources tab is never pushed off the bar, popup or not.
         class Busy:
             label = "sending to Slack"
 
+        extra = [dict(upserts(now_utc())[1], key="slack:C0000000001:%d.0" % n, last_activity="%d.0" % n)
+                 for n in range(9)]
         with TempHome() as home:
-            _, app = app_for(home, conversation=StubConversation())
+            paths, app = app_for(home, conversation=StubConversation())
             app.watching = True
             press(app, "down", "enter", "r", "2")
             app.worker = Busy()
@@ -427,10 +433,19 @@ class ChangeTest(unittest.TestCase):
             app.popup = True
             top = screen(app, cols=80).splitlines()[0]
             self.assertIn("checklist 3  ›  ‹  2 of 3  ›   │   sources   popup ", top)
-            self.assertIn("● …", top)
+            self.assertRegex(top, r"popup {2,}●   \d\d:\d\d$")  # no room: the dot alone, no lone "…"
             app.worker = None
             app.popup = False
             self.assertIn("│   sources    ● watching ", screen(app, cols=80).splitlines()[0])
+            now = iso(now_utc())
+            Store(paths).update_items(lambda doc: merge.apply_result(
+                doc, {"upsert": extra, "close": [], "skip": [], "sources": []}, now, now))
+            app.reload()
+            app.open_id = app.rows[-1].id
+            app.popup = True
+            app.worker = Busy()
+            self.assertRegex(screen(app, cols=80).splitlines()[0],
+                             r"checklist 12  ›  ‹  12 of 12  ›   │   sources   popup {2,}●   \d\d:\d\d$")
 
     def test_a_key_acts_on_the_screen_drawn_before_it_not_on_a_draft_that_came_after(self):
         conversation = StubConversation()
@@ -490,7 +505,7 @@ class ChangeTest(unittest.TestCase):
             _, app = app_for(home, conversation=conversation)
             press(app, "down", "enter", "r", "2", *"x", "enter")
             app.handle(("turn_end", ("change", True, "I could not find a better way.")))
-            self.assertEqual(app.toast, ("The draft did not change. I could not find a better way.", "warn", None))
+            self.assertEqual(app.toast, ("The draft did not change. I could not find a better way.", "warn", None, None))
 
     def test_an_empty_note_asks_for_one(self):
         with TempHome() as home:

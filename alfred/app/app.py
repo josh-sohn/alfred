@@ -79,7 +79,7 @@ class App:
         self.proposal = None
         self.proposals = []
         self.answered = []  # what became of each setup change, for the session
-        self.toast = None  # (text, "ok" | "warn", the command it ran or None)
+        self.toast = None  # (text, "ok" | "warn", the command it ran or None, the row it names or None)
         self.confirm = None  # (question, label, action, item id) waiting for y or n
         self.asked_at = 0.0  # when the question waiting for y or n showed
         self.worker = None
@@ -163,8 +163,18 @@ class App:
         busy = self.activity() is not None
         self.reporter.report(herdr.state(len(self.rows), busy), herdr.label(len(self.rows)))
 
-    def say(self, text, kind="ok", command=None) -> None:
-        self.toast = (text, kind, command)
+    def say(self, text, kind="ok", command=None, about=None) -> None:
+        """Show a line until the next key; about is the row it names, for a person not on it."""
+        self.toast = (text, kind, command, about)
+
+    def toast_text(self) -> str:
+        """The line as drawn: one that names an item starts with its sender and, while it is on
+        the list, its number there now."""
+        text, _, _, about = self.toast
+        if about is None:
+            return text
+        number = next((row.number for row in self.rows if row.id == about.id), None)
+        return "%s%s: %s" % (about.who, "" if number is None else ", #%d" % number, text)
 
     # Keys. Each returns False to quit.
 
@@ -546,11 +556,7 @@ class App:
         here = self.open_id == row.id and self.screen in views.ITEM_SCREENS
         self.reload()
         if not here:
-            message = "%s: %s" % (row.who, done.message)  # list numbers shift once an item leaves
-            if done.changed:
-                number = next((r.number for r in self.rows if r.id == row.id), row.number)
-                message += " Open #%d to see the new text." % number
-            self.say(message, "ok" if done.closed else "warn")
+            self.say(done.message, "ok" if done.closed else "warn", about=row)
             return
         if done.changed and self.open_row() is not None:
             self.open(row.id, "respond")
