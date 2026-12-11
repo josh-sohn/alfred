@@ -220,6 +220,8 @@ def cmd_redraft(args, paths):
         return 1
     result = redraft(paths, _load(paths), args.item, args.note or "", new=args.new)
     print(result.message)
+    if result.text:
+        print("\n%s" % result.text)
     if result.offer_new:
         print("To write a new draft beside it: alfred redraft %s --new" % args.item)
     return 0 if result.ok else 1

@@ -19,8 +19,9 @@ keypress, in Alfred's own code:
   call, the mailbox's create-draft call, with exactly the recipients, subject and text on
   screen and the message the item answers; the guard blocks anything else. No check ever
   creates a draft. The draft waits in your mailbox. Alfred never sends mail. "Change the
-  message" on a draft already there updates it when it is still exactly as Alfred wrote it, and
-  otherwise writes a new one beside it.
+  message" on a reply not in your mailbox yet writes nothing there. On a draft already there it
+  updates it when it is still exactly as Alfred wrote it, and otherwise writes a new one beside
+  it.
 - **Changing the setup**. The session you talk to can only propose a change, in a file in its
   folder. The app shows it as the exact `alfred setup ...` command and runs it only when you
   type y and press enter; the command takes plain words only. A key in the sources tab runs one

@@ -1,13 +1,13 @@
-"""Writing a mail draft on the person's request: a fresh draft of one reply (the app's "Change
-the message" for a draft already in the mailbox, `alfred redraft`), and creating the draft the
-app showed them (the app's "Create the draft for you").
+"""Writing a reply on the person's request: a fresh draft of one reply (`alfred redraft`, and the
+app's "Change the message" for a draft already in the mailbox or with no session to ask), and
+creating the mail draft the app showed them (the app's "Create the draft for you").
 
 Creating the shown draft is one session that may make exactly one call, the create call, with
 exactly the recipients, subject and text on screen and the message the item answers; the guard
 blocks anything else, and nothing is written if the stored draft changed since it was shown.
 
-A check never writes a mail draft. A fresh draft is the one path that may read or update one,
-and only as Alfred's own code decides, never the model:
+A check never writes a mail draft. A fresh draft of a reply already in the mailbox is the one
+path that may read or update one, and only as Alfred's own code decides, never the model:
 
 1. A first session re-reads the conversation and, for mail, fetches the item's draft. It has no
    tool that writes. It returns the new text.
@@ -19,10 +19,11 @@ and only as Alfred's own code decides, never the model:
 3. A second session may make exactly one write, the one Alfred chose, with exactly the values
    Alfred chose; the guard blocks anything else. What happened is read from the tool log.
 
-For Slack nothing is written anywhere but the list: the new text waits for the person's choice
-again, as any Slack reply does. Nothing is ever sent. A redraft holds the check lock, so no
-check changes the list meanwhile. The person's note stays in the private state folder:
-on the item and in the run folder the session reads, never in an event or a notice.
+For Slack, and for mail with no draft in the mailbox yet, the first session is the only one and
+nothing is written anywhere but the list: the new text waits for the person's choice. Nothing
+is ever sent. A redraft holds the check lock, so no check changes the list meanwhile. The
+person's note stays in the private state folder: on the item and in the run folder the session
+reads, never in an event or a notice.
 """
 
 from __future__ import annotations
@@ -47,18 +48,19 @@ EMAIL = re.compile(r"[^\s<>@,]+@[^\s<>@,]+")
 
 
 class RedraftResult:
-    """outcome: updated, beside, new or chat when the list changed; unchanged, error or
+    """outcome: updated, beside, new or list when the list changed; unchanged, error or
     unknown when it did not. offer_new: the draft could not be read, so a new one may be
-    written beside it if the person says so."""
+    written beside it if the person says so. text: the new reply, when it is only in the list."""
 
-    def __init__(self, outcome, message, offer_new=False):
+    def __init__(self, outcome, message, offer_new=False, text=""):
         self.outcome = outcome
         self.message = message
         self.offer_new = offer_new
+        self.text = text
 
     @property
     def ok(self):
-        return self.outcome in ("updated", "beside", "new", "chat")
+        return self.outcome in ("updated", "beside", "new", "list")
 
 
 def _schema():
@@ -207,7 +209,8 @@ def _write_session(paths, cfg, adapter, all_tools, tool, args, required, cancel=
 
 def _mail_plan(item, found, result, fetched):
     """Decide the one write: (mode, tool, args, required, text) or raise ValueError. fetched is
-    the item's draft as read, or None when there is none to update."""
+    the item's draft as read, or None when there is none to update. Mode "list" makes no write:
+    with no draft in the mailbox yet, only "Create the draft for you" puts one there."""
     params = found.server.get("redraft_params") or {}
     draft = item.get("draft") or {}
     text = draft_text(result.get("text"))
@@ -226,7 +229,7 @@ def _mail_plan(item, found, result, fetched):
     if not reply_to:
         raise ValueError("Alfred cannot tell which message the new draft answers")
     spec = params["create"]
-    mode = "beside" if draft.get("gmail_draft_id") else "new"
+    mode = "beside" if draft.get("gmail_draft_id") else "list"
     return mode, found.name(spec["tool"]), {
         spec["reply_to"]: reply_to, spec["to"]: to, spec["subject"]: subject, spec["body"]: text}, \
         spec["reply_to"], text
@@ -238,8 +241,9 @@ def _mail(paths, cfg, store, adapter, all_tools, item, found, note, new, cancel)
     thread = refs.get("thread_id") or item["key"].split(":", 1)[1]
     draft = item.get("draft") or {}
     draft_id = "" if new else draft.get("gmail_draft_id") or ""
-    needed = [params[name]["tool"] for name in ("read_thread", "create")] + (
-        [params[name]["tool"] for name in ("get_draft", "update")] if draft_id else [])
+    needed = [params[name]["tool"] for name in ["read_thread"]
+              + (["create"] if draft.get("gmail_draft_id") else [])
+              + (["get_draft", "update"] if draft_id else [])]
     missing = [bare for bare in needed if not found.name(bare)]
     if missing:
         return RedraftResult("error", "Cannot write a fresh draft: %s not found. Run `alfred doctor`."
@@ -265,6 +269,11 @@ def _mail(paths, cfg, store, adapter, all_tools, item, found, note, new, cancel)
         mode, tool, args, required, text = _mail_plan(item, found, result, fetched)
     except ValueError as exc:
         return RedraftResult("unchanged", "Nothing changed: %s." % exc)
+    if mode == "list":
+        spec = params["create"]
+        return _list(store, item, note, text, args[spec["reply_to"]],
+                     refs={"message_id": args[spec["reply_to"]]},
+                     recipients=args[spec["to"]], subject=args[spec["subject"]])
     call, through, interrupted = _write_session(paths, cfg, adapter, all_tools, tool, args, required)
     try:
         return _settle_mail(store, item, found, mode, args, text, call, through, note)
@@ -326,6 +335,32 @@ def _settle_mail(store, item, found, mode, args, text, call, through, note):
     return RedraftResult("new", "Wrote a new draft in %s." % where)
 
 
+def _list(store, item, note, text, based_on, refs=(), **fields):
+    """Put the new reply in the list, for the person's choice, and write nothing anywhere else.
+    refs: what the new reply changes in the item's refs; fields: the draft's other fields."""
+    now_iso = iso(now_utc())
+
+    def change(doc):
+        target = merge.find(doc, item["id"])
+        if target is None or merge.maybe_sent(target) or target.get("status") not in merge.OPEN:
+            return False
+        target["draft"] = dict({
+            "text": text, "to": item["source"],
+            "based_on": based_on or str((target.get("draft") or {}).get("based_on") or "")[:120],
+            "needs_input": has_open_question(text), "gmail_draft_id": "", "recipients": [],
+            "url": "", "edited": False}, **fields)
+        target["refs"] = dict(target.get("refs") or {}, **dict(refs))
+        target["research"] = merge.without_warnings(target.get("research"))
+        target["redraft"] = {"at": now_iso, "note": note}
+        merge.set_status(doc, item["id"], merge.open_status(target), now_iso)
+        return True
+    if not store.update_items(change):
+        return RedraftResult("unchanged", "Nothing changed: the item closed or a send started meanwhile.")
+    store.event("redraft", item=item["id"], source=item["source"], outcome="list")
+    return RedraftResult("list", "A fresh reply is in the list, waiting for your choice. Nothing "
+                                 "was written in %s." % sources_mod.title(item["source"]), text=text)
+
+
 def _chat(paths, cfg, store, adapter, all_tools, item, found, note, cancel):
     params = found.server.get("redraft_params") or {}
     refs = item.get("refs") or {}
@@ -345,26 +380,7 @@ def _chat(paths, cfg, store, adapter, all_tools, item, found, note, cancel):
                                              {tool: {"equals": args}}, cancel)
     if result is None:
         return RedraftResult("unchanged", problem)
-    text = draft_text(result["text"])
-    now_iso = iso(now_utc())
-
-    def change(doc):
-        target = merge.find(doc, item["id"])
-        if target is None or merge.maybe_sent(target) or target.get("status") not in merge.OPEN:
-            return False
-        target["draft"] = {"text": text, "to": item["source"],
-                           "based_on": str(result.get("based_on") or (target.get("draft") or {}).get("based_on") or "")[:120],
-                           "needs_input": has_open_question(text), "gmail_draft_id": "", "recipients": [],
-                           "url": "", "edited": False}
-        target["research"] = merge.without_warnings(target.get("research"))
-        target["redraft"] = {"at": now_iso, "note": note}
-        merge.set_status(doc, item["id"], "awaiting_choice", now_iso)
-        return True
-    if not store.update_items(change):
-        return RedraftResult("unchanged", "Nothing changed: the item closed or a send started meanwhile.")
-    store.event("redraft", item=item["id"], source=item["source"], outcome="chat")
-    return RedraftResult("chat", "A fresh reply is in the list, waiting for your choice. Nothing "
-                                  "was written in %s." % sources_mod.title(item["source"]))
+    return _list(store, item, note, draft_text(result["text"]), str(result.get("based_on") or "")[:120])
 
 
 def _resolved(paths, cfg, item):

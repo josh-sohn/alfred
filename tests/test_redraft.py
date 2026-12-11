@@ -1,6 +1,7 @@
 """A fresh draft on request, against the fake harness with the real guard. Synthetic data only:
 every address, id and message here is invented."""
 
+import io
 import json
 import unittest
 from unittest import mock
@@ -12,7 +13,7 @@ from alfred import cli
 from alfred import config as config_mod
 from alfred import merge, sources
 from alfred.harness import claude
-from alfred.redraft import redraft
+from alfred.redraft import create, redraft
 from alfred.state import DirLock, Store, iso, now_utc, write_json
 
 GET = "mcp__claude_ai_Gmail__get_draft"
@@ -274,22 +275,42 @@ class MailRedraftTest(unittest.TestCase):
 
     def test_a_new_draft_on_another_thread_is_named_not_shown(self):
         with TempHome() as home:
-            paths, cfg, store = seed(home, gmail_draft_id="")
+            paths, cfg, store = seed(home)
             script(home, read_session(steps=[READ_STEP]), write_session(
                 CREATE, CREATE_ARGS, response=json.dumps({"id": "r0000002", "threadId": "t0000099"})))
-            result = redraft(paths, cfg, MAIL)
+            result = redraft(paths, cfg, MAIL, new=True)
             self.assertEqual(result.outcome, "unknown", result.message)
-            self.assertEqual(merge.find(store.load_items(), MAIL)["draft"]["gmail_draft_id"], "")
+            self.assertEqual(merge.find(store.load_items(), MAIL)["draft"]["gmail_draft_id"], "r0000001")
             self.assertIn(("r0000002", "gmail:t0000099"),
                           [(e["draft"], e["key"]) for e in events(paths) if e["event"] == "unshown_draft"])
 
-    def test_an_item_without_a_draft_gets_a_new_one(self):
-        with TempHome() as home:
-            paths, cfg, store = seed(home, gmail_draft_id="")
-            script(home, read_session(steps=[READ_STEP]), write_session(CREATE, CREATE_ARGS))
-            self.assertEqual(redraft(paths, cfg, MAIL).outcome, "new")
-            self.assertEqual(merge.find(store.load_items(), MAIL)["draft"]["gmail_draft_id"], "r0000002")
-            self.assertNotIn("unshown_draft", [e["event"] for e in events(paths)])
+    def test_a_reply_not_in_the_mailbox_yet_is_stored_and_shown_and_written_nowhere(self):
+        from alfred.app.app import App
+
+        def in_the_app(paths, cfg):  # no session behind it, as in a popup
+            app = App(paths, cfg)
+            press(app, "enter", "r", "2", *NOTE, "enter")
+            self.assertEqual(app.screen, "respond")
+            return app.render(115, 30).text()
+
+        def in_a_shell(paths, cfg):
+            with mock.patch("sys.stdout", io.StringIO()) as out, alfred_signals():
+                self.assertEqual(cli.main(["redraft", MAIL, "--note", NOTE, "--new"]), 0)
+            return out.getvalue()
+
+        for ask in (in_the_app, in_a_shell):
+            with TempHome() as home:
+                paths, cfg, store = seed(home, gmail_draft_id="", url="")
+                script(home, read_session(steps=[READ_STEP]), write_session(CREATE, CREATE_ARGS))
+                self.assertIn(NEW, ask(paths, cfg))
+                item = merge.find(store.load_items(), MAIL)
+                self.assertEqual((item["status"], item["draft"]["text"], item["draft"]["gmail_draft_id"]),
+                                 ("open", NEW, ""))
+                self.assertEqual(item["refs"], {"thread_id": "t0000001", "message_id": "m0000002"})
+                self.assertIn(CREATE, argv_of(runs(paths, "redraft")[-1])[1])
+                self.assertEqual(runs(paths, "redraft-write"), [])
+                # Option 1 then creates exactly that text, answering the message it was written for.
+                self.assertEqual(create(paths, cfg, item).outcome, "new")
 
     def test_bad_recipients_or_a_failed_session_change_nothing(self):
         for first in (read_session(to=["not an address"]), read_session(to=[]),
@@ -344,7 +365,7 @@ class SlackRedraftTest(unittest.TestCase):
                 "schema": "alfred.redraft-result.v1", "outcome": "ok", "text": NEW,
                 "based_on": "1700000000.000200"}})
             result = redraft(paths, cfg, SLACK, NOTE)
-            self.assertEqual(result.outcome, "chat", result.message)
+            self.assertEqual(result.outcome, "list", result.message)
             item = merge.find(store.load_items(), SLACK)
             self.assertEqual(item["status"], "awaiting_choice")
             self.assertEqual((item["draft"]["text"], item["draft"]["edited"], item["draft"]["based_on"]),
@@ -369,7 +390,7 @@ class SlackRedraftTest(unittest.TestCase):
                     "response": "synthetic thread"}
             script(home, {"steps": [read], "structured": {
                 "schema": "alfred.redraft-result.v1", "outcome": "ok", "text": NEW}})
-            self.assertEqual(redraft(paths, cfg, SLACK, NOTE).outcome, "chat")
+            self.assertEqual(redraft(paths, cfg, SLACK, NOTE).outcome, "list")
             research = merge.find(store.load_items(), SLACK)["research"]
             self.assertEqual((research["facts"][0]["text"], research["warnings"]), (FACT["text"], []))
 
@@ -386,8 +407,6 @@ class CreateShownTest(unittest.TestCase):
         return paths, cfg, store, store.load_items()["items"][0]
 
     def test_it_creates_exactly_what_was_shown_and_closes_the_item(self):
-        from alfred.redraft import create
-
         with TempHome() as home:
             paths, cfg, store, shown = self.unwritten(home)
             script(home, {"steps": []}, write_session(CREATE, SHOWN_ARGS))
@@ -400,8 +419,6 @@ class CreateShownTest(unittest.TestCase):
             self.assertEqual(runs(paths, "redraft"), [])  # no reading session: nothing to decide
 
     def test_the_guard_blocks_any_other_write(self):
-        from alfred.redraft import create
-
         with TempHome() as home:
             paths, cfg, store, shown = self.unwritten(home)
             for changed in (dict(SHOWN_ARGS, to=["someone@example.com"]), dict(SHOWN_ARGS, body="Other."),
@@ -411,8 +428,6 @@ class CreateShownTest(unittest.TestCase):
                 self.assertEqual(merge.find(store.load_items(), MAIL)["draft"]["gmail_draft_id"], "")
 
     def test_nothing_is_written_when_the_draft_changed_since_it_was_shown(self):
-        from alfred.redraft import create
-
         with TempHome() as home:
             paths, cfg, store, shown = self.unwritten(home)
             store.update_items(lambda doc: doc["items"][0]["draft"].update(recipients=["other@example.com"]))
@@ -421,8 +436,6 @@ class CreateShownTest(unittest.TestCase):
             self.assertEqual(runs(paths, "redraft-write"), [])
 
     def test_a_draft_with_a_question_or_no_recipient_is_not_created(self):
-        from alfred.redraft import create
-
         with TempHome() as home:
             paths, cfg, store, _ = self.unwritten(home)
             store.update_items(lambda doc: doc["items"][0]["draft"].update(text="Thursday [which time?]"))
@@ -432,8 +445,6 @@ class CreateShownTest(unittest.TestCase):
             self.assertEqual(runs(paths, "redraft-write"), [])
 
     def test_it_creates_the_recipients_and_subject_as_the_screen_shows_them(self):
-        from alfred.redraft import create
-
         with TempHome() as home:
             paths, cfg, store, _ = self.unwritten(home)
             store.update_items(lambda doc: doc["items"][0]["draft"].update(
