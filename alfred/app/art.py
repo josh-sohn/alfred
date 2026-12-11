@@ -179,14 +179,6 @@ def beam(width, height, reach):
                 yield (x, y), BEAM_CORE if t > 0.5 and off <= half * 0.5 else BEAM
 
 
-def text_end(canvas, y) -> int:
-    """The last column with anything drawn on row y, or -1."""
-    for x in range(canvas.w - 1, -1, -1):
-        if not blank(canvas, x, y):
-            return x
-    return -1
-
-
 MOON_ROWS = 4
 STAR_TONES = ("star0", "star1", "star2", "star3")
 

@@ -629,17 +629,19 @@ class ChangeTest(unittest.TestCase):
         with TempHome() as home:
             _, app = app_for(home, conversation=conversation)
             rewrite = mock.Mock()
+            note = "shorter\r1 line\nplease" + " and kinder" * 20
             app.confirm = ("Write a new draft?", "writing", rewrite, None)
-            FakeScreen("yes please", "n",  # the question, then the checklist, the item and respond
-                       "fix error 1", [curses.KEY_DOWN], "\r", "a quick note", "r",
-                       "Works, see you at 1pm\ror 3", "2", "shorter\r1 line\nplease", "\r",
-                       "\x1b", "q").run(app)
+            pane = FakeScreen("yes please", "n",  # the question, then the checklist, the item and respond
+                              "fix error 1", [curses.KEY_DOWN], "\r", "a quick note", "r",
+                              "Works, see you at 1pm\ror 3", "2", note, "\r", "\x1b", "q")
+            pane.run(app)
             settle(app)
+            self.assertLess(len(pane.frames), len(note))  # drawn once for the text waiting, not per character
             rewrite.assert_not_called()
             self.assertEqual((Recording.sent, Recording.created, Recording.opened, len(app.rows)),
                              ([], [], [], 3))
             self.assertEqual([text.split(": ", 1)[1].split(": ", 1)[1] for _, text in conversation.sent],
-                             ["shorter 1 line please"])
+                             [" ".join(note.split())])
 
     def test_a_session_that_ends_during_a_change_leaves_the_item_answerable(self):
         conversation = StubConversation()

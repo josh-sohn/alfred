@@ -72,6 +72,12 @@ class Keys:
             return None
         return name
 
+    def text_waiting(self) -> bool:
+        """Whether the next key has already arrived and is plain text."""
+        if self.ahead is None:
+            self.ahead = self._get(0)
+        return isinstance(self.ahead, str) and self.ahead.isprintable()
+
 
 def rgb(index):
     if index < 232:
@@ -171,6 +177,10 @@ def _loop(screen, app, base_bg) -> None:
         rows, cols = screen.getmaxyx()
         app.aspect = cell_aspect() or app.aspect
         paint(screen, app.render(cols, rows), palette)
-        name = keys.next(app.typing())
+        typing = app.typing()
+        name = keys.next(typing)
+        while typing and name and (len(name) == 1 or name == "space") and keys.text_waiting():
+            app.key(name)
+            name = keys.next(typing)
         if name is not None and not app.key(name):
             return
