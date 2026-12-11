@@ -15,14 +15,14 @@ The instructions a *check* follows live in `instructions/` and `sources/`, not h
   with nothing installed.
 - **Nothing is sent without the person's yes for that one message.** A check never has a send
   tool. A send session has exactly one, behind `alfred/guard.py`, and starts only from a
-  keypress in `alfred review`, or from `alfred send`, which the session runs only after the
+  keypress in Alfred's app, or from `alfred send`, which the chat session runs only after the
   person approves that exact command, text included, in the agent CLI's prompt.
 - Tests run with no account and no network: `python3 -m unittest discover -s tests`.
   Never point a test at a real Slack, mail or Linear account.
 
 ## How it fits together
 
-- `alfred/cli.py` is the command. `alfred/watch.py` is the pane loop.
+- `alfred/cli.py` is the command. `alfred/app/` is the terminal app `alfred start` opens.
 - A check (`alfred/check.py`) copies the instructions, enabled sources, preferences and open
   items into a fresh run folder under the private state directory, starts the harness there
   unattended, and validates the JSON result before `alfred/merge.py` applies it to the list.

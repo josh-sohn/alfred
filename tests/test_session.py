@@ -106,6 +106,28 @@ def record_create(paths, draft_id="r0000001", thread="t0000001"):
         tool_response=[{"type": "text", "text": json.dumps({"id": draft_id, "threadId": thread})}]))
 
 
+class AppSessionTest(unittest.TestCase):
+    """The session behind the app: the app's own code makes every write, so the session can run
+    no setup or send command and call no draft tool; only the lookup commands the person named."""
+
+    def test_the_guard_allows_lookups_only(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            reader = home.root / "reader-0000"
+            with open(paths.config_file, "a") as handle:
+                handle.write("\n[source.attio]\nmode = lookup\ncommand = %s\nsubcommands = search\n" % reader)
+            plan = session.plan_start(paths, session.APP, out=lambda line: None)
+            self.assertEqual(plan.command[plan.command.index("--tools") + 1], "Read,Write,Bash")
+            self.assertEqual(guard_answer(paths, "Bash", {"command": "%s search 'Example Co'" % reader}),
+                             (0, "allow"))
+            for command in (session.setup.command_prefix() + "ignore '#example-noise'",
+                            "%s 7f8 --text 'hi'" % session.send_command(), "%s record x" % reader):
+                self.assertEqual(guard(paths, "Bash", {"command": command}), 2, command)
+            self.assertEqual(guard(paths, CREATE, {"replyToMessageId": "m0000001", "body": "x"}), 2)
+            self.assertEqual(guard(paths, SEND, {"channel_id": "C0000000001", "message": "hi"}), 2)
+            self.assertEqual(guard(paths, "Write", {"file_path": str(paths.session_work / "out" / "setup.json")}), 0)
+
+
 class StartTest(unittest.TestCase):
     def test_start_runs_a_restricted_session_with_no_send_tool(self):
         with TempHome() as home:
