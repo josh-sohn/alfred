@@ -365,6 +365,22 @@ class AppSendTest(unittest.TestCase):
             self.assertEqual((app.screen, app.rows), ("list", []))
             self.assertIn("off the list", app.toast[0])
 
+    def test_a_draft_stored_by_an_older_alfred_is_sent_as_the_screen_shows_it(self):
+        from alfred.app.app import App
+
+        # The version before kept characters this Python cannot name, which the screen hides.
+        stored = TEXT.replace("review", "\ufdd0 review") + " \ufdd0"
+        with TempHome() as home:
+            paths, cfg, store, item = seed(home)
+            change_draft(store, item, text=stored)
+            script(home, [READ, send_step(stored), send_step(TEXT)], "sent")
+            app = App(paths, cfg)
+            press(app, "enter", "r")
+            self.assertIn(TEXT, " ".join(app.render(115, 30).text().split()))
+            press(app, "1")
+            self.assertEqual([e["text"] for e in events(paths, "sent")], [TEXT])
+            self.assertEqual(store.load_items()["items"][0]["status"], "sent")
+
 
 class SessionSendTest(unittest.TestCase):
     """Sending a chat reply from the session: one `alfred send` command carrying the item and the
