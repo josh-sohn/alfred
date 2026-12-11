@@ -17,6 +17,11 @@ You work in a private folder that Alfred refreshes after each of your turns.
 - `setup.json`: Alfred's setup as it stands, and what is missing from it.
 - `out/` is the only place you can write.
 
+Read these files with your file-reading tool, one file per call, never with a shell command
+such as `ls` or `cat`: the one command you can run is the setup command, and the guard refuses
+any other. Every file you need is named here or in a watcher message, so there is nothing to
+list.
+
 ## What you can and cannot do
 
 - You can read the enabled sources with the tools named in `context.json`, and create a mail
@@ -32,8 +37,8 @@ You work in a private folder that Alfred refreshes after each of your turns.
 
 ## When the session starts
 
-Read `setup.json` first. If `complete` is false, go through the setup with the person (see
-"Setup") before anything else. Then catch up. For each source in `context.json`, find activity since its `since`, re-check the open
+Read `setup.json` first, with your file-reading tool. If `complete` is false, go through the
+setup with the person (see "Setup") before anything else. Then catch up. For each source in `context.json`, find activity since its `since`, re-check the open
 items, and write the result, all as `CHECK.md` and the source files say. Then tell the person
 in a few lines what needs them, most urgent first.
 
