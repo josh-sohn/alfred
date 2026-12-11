@@ -394,6 +394,20 @@ class ChangeTest(unittest.TestCase):
             press(app, "1")
             self.assertEqual(Recording.sent, ["Signing off Friday."])
 
+    def test_both_tabs_stay_whole_in_the_top_bar_however_deep_the_crumb(self):
+        # In his 115-column pane the change screen's crumb is long; the names of the watched
+        # sources give way so the sources tab is never cut, and they come back on the list.
+        with TempHome() as home:
+            _, app = app_for(home, conversation=StubConversation())
+            app.watching = True
+            self.assertIn("watching Gmail · Linear · Slack", screen(app).splitlines()[0])
+            press(app, "down", "down", "enter", "r", "2")
+            self.assertEqual(app.screen, "change")
+            top = screen(app).splitlines()[0]
+            self.assertIn("checklist 3  ›  3 of 3  ›  respond  ›  change   │   sources ", top)
+            self.assertIn("● watching ", top)
+            self.assertNotIn("Gmail", top)
+
     def test_a_key_acts_on_the_screen_drawn_before_it_not_on_a_draft_that_came_after(self):
         conversation = StubConversation()
         with TempHome() as home:

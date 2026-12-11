@@ -57,14 +57,6 @@ def top(canvas, state, crumb="", tab="checklist") -> None:
     """The brand, the two tabs with where you are after the checklist's, and on the right what
     Alfred is doing and the time. The left side is cut before it reaches the right side."""
     canvas.fill(0, 0, canvas.w, 1, "bar")
-    activity = state.activity()
-    if not activity:
-        titles = state.watched_titles
-        activity = "not watching" if not state.watching else \
-            "watching %s" % " · ".join(titles) if titles and canvas.w >= NARROW else "watching"
-    right = [("●", "live" if state.watching or state.activity() else "idle"),
-             (" %s   %s " % (cut(activity, canvas.w // 2), state.clock()), "bar")]
-    room = canvas.w - 1 - sum(width(text) for text, _ in right) - 2
     count = len(state.rows)
     parts = [(" ◉ ", "brand"), ("ALFRED", "brand"), ("    ", "bar"),
              ("checklist" + (" %d" % count if count else ""), "tab_on" if tab == "checklist" else "tab_off")]
@@ -73,8 +65,23 @@ def top(canvas, state, crumb="", tab="checklist") -> None:
     parts += [("   │   ", "tab_sep"), ("sources", "tab_on" if tab == "sources" else "tab_off")]
     if state.popup:
         parts.append(("   popup", "bar_d"))
-    canvas.runs(1, 0, parts, limit=room)
+    activity = state.activity()
+    if not activity:
+        titles = state.watched_titles
+        activity = "not watching" if not state.watching else \
+            "watching %s" % " · ".join(titles) if titles and canvas.w >= NARROW else "watching"
+        if activity.startswith("watching ") and \
+                sum(width(text) for text, _ in parts) > _room(canvas, state, activity):
+            activity = "watching"  # the names of what is watched give way to the tabs
+    right = [("●", "live" if state.watching or state.activity() else "idle"),
+             (" %s   %s " % (cut(activity, canvas.w // 2), state.clock()), "bar")]
+    canvas.runs(1, 0, parts, limit=_room(canvas, state, activity))
     canvas.right(canvas.w - 1, 0, right)
+
+
+def _room(canvas, state, activity) -> int:
+    """The top bar's width left of what Alfred is doing and the time."""
+    return canvas.w - 1 - width("●") - width(" %s   %s " % (cut(activity, canvas.w // 2), state.clock())) - 2
 
 
 def keys(canvas, state, pairs, note=None) -> None:

@@ -160,6 +160,20 @@ class SourcesTabTest(unittest.TestCase):
             self.assertEqual(paths.config_file.read_text(), twin.config_file.read_text())
             self.assertEqual(app.cfg.sources["notion"].mode, "off")
 
+    def test_the_cursor_stays_on_the_source_whose_mode_moved_it(self):
+        # Turning a source off moves its row down the table. The next key must still change that
+        # source: ← right after turning Drive off undoes it, and leaves Notion as it was.
+        with TempHome() as home:
+            _, app = self.open_tab(home, "\n[source.drive]\nmode = lookup\n")
+            app.source_cursor = [row.name for row in app.source_rows].index("drive")
+            press(app, "right")
+            self.assertEqual(app.cfg.sources["drive"].mode, "off")
+            self.assertEqual(app.source_rows[app.source_cursor].name, "drive")
+            press(app, "left")
+            self.assertEqual(app.toast[2], "alfred setup source drive --mode lookup")
+            self.assertEqual(app.cfg.sources["drive"].mode, "lookup")
+            self.assertEqual(app.cfg.sources["notion"].mode, "lookup")
+
     def test_next_look_is_when_the_watcher_will_look(self):
         from datetime import timedelta
         with TempHome() as home:

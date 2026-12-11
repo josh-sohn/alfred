@@ -151,8 +151,12 @@ class App:
             self.open_id = None
             if self.screen in ("item", "respond", "change", "talk_item"):
                 self.screen = "list"
+        named = (self.source_rows[self.source_cursor].name
+                 if self.source_rows and self.source_cursor < len(self.source_rows) else None)
         self.source_rows = model.sources_tab(self.paths, self.cfg, self.now)
-        self.source_cursor = min(self.source_cursor, max(0, len(self.source_rows) - 1))
+        names = [row.name for row in self.source_rows]  # a mode change re-sorts them: stay on it
+        self.source_cursor = names.index(named) if named in names else min(
+            self.source_cursor, max(0, len(self.source_rows) - 1))
         self.report()
 
     def report(self) -> None:
