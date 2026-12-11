@@ -51,7 +51,9 @@ def finished_message(runner, cfg, store, notifier) -> str:
 
 def check_done(report, cfg, notifier=None) -> str:
     """The line a finished check leaves in the pane, which always says what still needs the
-    person. A notification goes out only when something is new or due a reminder."""
+    person, then each warning on an item an action of the person's just took off the list, which
+    they would otherwise not see. A notification goes out only when something is new or due a
+    reminder."""
     new = report.summary.new if report.summary else []
     now = now_utc()
     if notifier is not None and (new or report.reminded):
@@ -61,7 +63,11 @@ def check_done(report, cfg, notifier=None) -> str:
     if report.reminded:
         head += ", %d reminder%s" % (len(report.reminded), "" if len(report.reminded) == 1 else "s")
     tail = notify.summary_text([], False, report.reminded, report.waiting, now)
-    return "Check done: %s. %s." % (head, tail) if tail else "Check done: %s." % head
+    warned = ['"%s": %s' % (item.get("title") or item.get("id"), warning)
+              for item, _ in report.actions if item.get("status") in merge.CLOSED
+              for warning in (item.get("research") or {}).get("warnings") or []]
+    return " ".join(["Check done: %s. %s." % (head, tail) if tail else "Check done: %s." % head]
+                    + warned)
 
 
 class Watch:

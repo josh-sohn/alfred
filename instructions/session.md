@@ -113,9 +113,11 @@ recommendation. Then ask which action they choose:
     reply leaves the checklist by itself. Never send any other text, and never run it twice for
     one item.
   - Create the draft: create the draft in that mail source as its file says, with the stored
-    draft's text exactly; the CLI asks them to approve it. Then return the item in `upsert` with its `gmail_draft_id`, and in `actions`
-    with `"action": "respond"`. If they did not approve it, it stays open: say so. Alfred never
-    sends mail.
+    draft's text exactly; the CLI asks them to approve it. Then return the item in `upsert`
+    with its `gmail_draft_id`, and in `actions` with `"action": "respond"`. If they did not
+    approve it, it stays open: say so. Alfred never sends mail. If the draft may show someone
+    outside their organization an internal fact, Alfred's message at the end of that turn names
+    the item and the fact, though the item has left the checklist.
   - Change the message: take their note, write the new draft, return the item in `upsert` with
     it, and end your turn, so the stored draft holds the new text. Then show it and offer the
     same three options again.

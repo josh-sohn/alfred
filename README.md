@@ -305,7 +305,9 @@ decision also gets a short brief: what is asked, what Alfred found, and what it 
   internal, now or in earlier research for the same item, Alfred replaces them in the stored
   draft with a bracketed question. A chat reply then cannot be sent until you edit it, and a
   mail draft the session creates for you uses that stored text. For a mail draft already in
-  your mailbox, which Alfred never changes, the list says "check the draft" and names the fact.
+  your mailbox, which Alfred never changes, the list says "check the draft" and names the fact;
+  when the draft was just created from the session, so the item has left the list, Alfred's
+  message at the end of that turn names the item and the fact instead.
   A mail draft in your mailbox counts as for outsiders when any recipient is outside your
   domains, or when you have not named your domains; any other reply does unless the model
   marked it internal.

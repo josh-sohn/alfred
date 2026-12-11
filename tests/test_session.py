@@ -323,6 +323,32 @@ class HookTest(unittest.TestCase):
             self.assertEqual(items[mail["key"]]["draft"]["gmail_draft_id"], "r0000001")
             self.assertIn("Nothing needs you right now.", render_list(Store(paths).load_items(), {}, now_utc()))
 
+    def test_a_warning_on_a_mail_draft_an_action_closed_is_named_at_the_turns_end(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            started(paths)
+            full = fixture("check-script.json")["structured"]
+            mail = full["upsert"][1]
+            fact = {"text": "Thursday 10:00 is the synthetic board slot.", "link": "https://example.com/0000",
+                    "internal": True, "value": "Thursday at 10"}
+            prepared = dict(mail, research={"facts": [fact]},
+                            draft={"text": "Thursday at 10 works.", "to": "gmail", "audience": "internal"})
+            no_actions = dict(full, upsert=[], close=[], skip=[], sources=[])
+            write_result(paths, dict(no_actions, upsert=[prepared]))
+            code, message = session.on_stop(paths, cfg, event(paths))
+            self.assertEqual(code, 0, message)
+            self.assertNotIn("Check the Gmail draft", message)
+
+            # created in the mailbox for pat@example.com, outside an organization never named
+            record_create(paths)
+            write_result(paths, dict(no_actions, upsert=[mail], actions=[{"key": mail["key"], "action": "respond"}]))
+            code, message = session.on_stop(paths, cfg, event(paths))
+            self.assertEqual(code, 0, message)
+            item = Store(paths).load_items()["items"][0]
+            self.assertEqual(item["status"], "done")  # it leaves the checklist all the same
+            self.assertIn('"Confirm Thursday\'s sync": Check the Gmail draft before sending', message)
+            self.assertIn(fact["text"], message)
+
     def test_turns_that_end_while_a_check_runs_are_merged_later_with_their_own_start(self):
         with TempHome() as home:
             paths, cfg = setup(home)
