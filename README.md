@@ -132,6 +132,38 @@ load the instructions for working on Alfred's code and your own tool permissions
 `alfred start` gives the session only Alfred's instructions, only the tools listed for it, and
 the guard.
 
+## Asking an orchestrator
+
+Alfred can read your messages, but not what you decided or which work is in flight. If another
+tool you run keeps that, such as an orchestrator of agent sessions, Alfred can ask it. This is
+off unless you set it in `config.ini`; then Alfred calls nothing.
+
+When the session needs such context, it writes its question to a file. At the end of its turn
+Alfred runs your `ask_command` once per question, with JSON on stdin: a request id, the
+question, and the item's source and link. `{request_id}` in the command becomes that id. The
+message's excerpt goes too only with `include_text = yes`; otherwise the session is told to ask
+in its own words, and Alfred refuses a question that repeats the message word for word. While
+questions wait, at most a day, the watcher runs your `reply_command`, which prints JSON. Any
+object in it with a waiting `request_id` and a `reply` (text, or an object with `body` or
+`text`) is an answer: Alfred puts it in the session's folder and wakes the session.
+
+Any command that works that way will do:
+
+```ini
+[orchestrator]
+ask_command = /path/to/orchestrator ask --id {request_id}
+reply_command = /path/to/orchestrator answers --json
+```
+
+For [firstmate](https://github.com/kunchenguid/firstmate), its inbox already works that way:
+Alfred leaves a note, firstmate writes a durable reply, and Alfred reads the reply.
+
+```ini
+[orchestrator]
+ask_command = /path/to/firstmate/bin/fm-inbox.sh note --request-id {request_id} --json -
+reply_command = /path/to/firstmate/bin/fm-inbox.sh receipts --all-pending --all-handled
+```
+
 ## Using the list
 
 - `r` walks through Slack replies one at a time, showing the exact text and the conversation

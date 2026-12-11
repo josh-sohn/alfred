@@ -108,6 +108,10 @@ class Paths:
         return self.session_dir / "calls.jsonl"
 
     @property
+    def asks_file(self) -> Path:
+        return self.session_dir / "asks.json"
+
+    @property
     def watcher_lock(self) -> Path:
         return self.session_dir / "watcher.lock"
 

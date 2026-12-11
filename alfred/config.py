@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import configparser
+import shlex
 from pathlib import Path
 
 from alfred.harness import HARNESSES
@@ -89,6 +90,7 @@ class Config:
         schedule = parser["schedule"] if parser.has_section("schedule") else {}
         watch = parser["watch"] if parser.has_section("watch") else {}
         notify = parser["notify"] if parser.has_section("notify") else {}
+        orchestrator = parser["orchestrator"] if parser.has_section("orchestrator") else {}
         self.harness = (main.get("harness") or "claude").strip()
         if self.harness not in HARNESSES:
             raise ConfigError("harness %r is not supported; this version supports: %s"
@@ -105,6 +107,9 @@ class Config:
         if self.remind_own_reply_hours < 1:
             raise ConfigError("remind_own_reply_hours must be 1 or more")
         self.notify_titles = _bool(notify.get("show_titles"), False)
+        self.ask_command = _command(orchestrator, "ask_command")
+        self.reply_command = _command(orchestrator, "reply_command")
+        self.ask_include_text = _bool(orchestrator.get("include_text"), False)
         self.sources = {}
         for section in parser.sections():
             if not section.startswith("source."):
@@ -138,6 +143,17 @@ def _int(section, key, default):
         return int(value)
     except ValueError:
         raise ConfigError("%s %r is not a whole number" % (key, value))
+
+
+def _command(section, key):
+    """A command line as its words, or None when it is not set."""
+    text = (section.get(key) or "").strip()
+    if not text:
+        return None
+    try:
+        return shlex.split(text)
+    except ValueError as exc:
+        raise ConfigError("%s is not a command line: %s" % (key, exc))
 
 
 def _bool(value, default):

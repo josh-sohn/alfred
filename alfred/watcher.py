@@ -22,7 +22,7 @@ import shutil
 import time
 from datetime import datetime, timedelta, timezone
 
-from alfred import check, notify, session
+from alfred import check, notify, orchestrator, session
 from alfred import config as config_mod
 from alfred.jsonschema import load_schema, validate
 from alfred.paths import REPO_DIR
@@ -172,8 +172,9 @@ class Watcher:
     def run(self):
         while self.alive():
             news = self.look_round()
-            if news:
-                return 2, wake_message(news, self.clock.now())
+            answered = orchestrator.collect(self.paths, self.cfg, self.clock.now())
+            if news or answered:
+                return 2, wake_message(news, answered, self.clock.now())
             if self.clock.elapsed() >= HEARTBEAT_AFTER_SECONDS:
                 return 2, HEARTBEAT
             self.clock.sleep(TICK_SECONDS)
@@ -230,8 +231,14 @@ class Watcher:
         return True
 
 
-def wake_message(news, now) -> str:
-    parts = ["%s (%d)" % (title, count) for title, count in news]
-    listed = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
-    return ("Alfred watcher: new in %s as of %s. Read those sources as your instructions say."
-            % (listed, now.astimezone().strftime("%H:%M")))
+def wake_message(news, answered, now) -> str:
+    """What wakes the session: which sources have news, and which orchestrator answers came."""
+    said = []
+    if news:
+        parts = ["%s (%d)" % (title, count) for title, count in news]
+        listed = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+        said.append("new in %s as of %s" % (listed, now.astimezone().strftime("%H:%M")))
+    if answered:
+        said.append("your orchestrator answered: %s" % ", ".join(
+            "replies/%s.json" % request_id for request_id in answered))
+    return "Alfred watcher: %s. Read them as your instructions say." % "; ".join(said)

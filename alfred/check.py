@@ -111,9 +111,9 @@ def style_text(paths) -> str:
     return "\n\n".join(parts) or "The person has added no style guides."
 
 
-def prepare(paths, cfg, resolved, store, now, dry_run, run_dir):
+def prepare(paths, cfg, resolved, store, now, dry_run, run_dir, extra=None):
     _private_write(run_dir / "CHECK.md", (REPO_DIR / "instructions" / "check.md").read_text(encoding="utf-8"))
-    return write_context(paths, cfg, resolved, store, now, dry_run, run_dir)
+    return write_context(paths, cfg, resolved, store, now, dry_run, run_dir, extra)
 
 
 def write_context(paths, cfg, resolved, store, now, dry_run, run_dir, extra=None):

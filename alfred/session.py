@@ -112,7 +112,8 @@ def refresh(paths, cfg, resolved, store, now) -> None:
     (work / "out").mkdir(parents=True, exist_ok=True)
     for directory in (work, work / "out"):
         directory.chmod(0o700)
-    check.prepare(paths, cfg, resolved, store, now, False, work)
+    check.prepare(paths, cfg, resolved, store, now, False, work, extra={
+        "orchestrator": bool(cfg.ask_command), "orchestrator_gets_text": cfg.ask_include_text})
 
 
 def start(paths, cfg, execute=None, out=print) -> int:
@@ -235,12 +236,15 @@ def on_stop(paths, cfg, event, notifier=None):
     if counts.exists():  # the draft tools' call limits hold per turn
         counts.unlink()
     _, _, resolved = resolve_cached(paths, cfg)
-    result_path = paths.session_work / "out" / "result.json"
-    message = ""
-    if result_path.exists():
-        code, message = _merge(paths, cfg, resolved, result_path, event, notifier)
+    said = []
+    for name, handle in (("ask.json", _ask), ("result.json", _merge)):
+        path = paths.session_work / "out" / name
+        if not path.exists():
+            continue
+        code, message = handle(paths, cfg, resolved, path, event, notifier)
         if code == 2:
             return code, message
+        said.append(message)
     now = now_utc()
     refresh(paths, cfg, resolved, Store(paths), now)
 
@@ -248,7 +252,13 @@ def on_stop(paths, cfg, event, notifier=None):
         state["turns"] = int(state.get("turns") or 0) + 1
         state["turn_started_at"] = iso(now)
     update_state(paths, turn_over)
-    return 0, message
+    return 0, " ".join(message for message in said if message)
+
+
+def _ask(paths, cfg, resolved, ask_path, event, notifier):
+    from alfred import orchestrator
+
+    return orchestrator.send(paths, cfg, ask_path, retry_allowed=not event.get("stop_hook_active"))
 
 
 def _merge(paths, cfg, resolved, result_path, event, notifier):
