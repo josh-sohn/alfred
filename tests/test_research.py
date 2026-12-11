@@ -105,6 +105,36 @@ class ResearchTest(unittest.TestCase):
             self.assertTrue(items["slack"]["draft"]["needs_input"])
             self.assertIn("[which quarter does it start?]", items["slack"]["draft"]["text"])
 
+    def test_only_the_value_as_its_own_words_is_held_back(self):
+        five = dict(FACT, value="5")
+        up = {"key": "slack:C0000000001:1.0", "source": "slack", "research": {"facts": [five, FACT]},
+              "draft": {"to": "slack", "text": "Meet at 15:00 for 5 minutes; it is %s." % PRICE}}
+        self.assertEqual(research.hold_back([up], {"example.com"}), 1)
+        self.assertEqual(up["draft"]["text"], "Meet at 15:00 for %s minutes; it is %s." % (
+            research.LEFT_OUT, research.LEFT_OUT))
+
+    def test_a_mail_reply_not_yet_in_the_mailbox_is_held_back_like_chat(self):
+        unwritten = {"key": "gmail:t0000001", "source": "gmail", "research": {"facts": [FACT]},
+                     "draft": {"to": "gmail", "text": "It is %s." % PRICE}}
+        written = {"key": "gmail:t0000002", "source": "gmail", "research": {"facts": [FACT]},
+                   "draft": {"to": "gmail", "text": "It is %s." % PRICE, "gmail_draft_id": "r0000001"}}
+        self.assertEqual(research.hold_back([unwritten, written], {"example.com"}), 2)
+        self.assertEqual(unwritten["draft"]["text"], "It is %s." % research.LEFT_OUT)
+        self.assertEqual(unwritten["research"].get("warnings") or [], [])
+        self.assertEqual(written["draft"]["text"], "It is %s." % PRICE)  # never changed in the mailbox
+        self.assertEqual(len(written["research"]["warnings"]), 1)
+
+    def test_a_redraft_is_held_back_by_what_earlier_research_found(self):
+        item = {"key": "slack:C0000000001:1.0", "research": {"brief": "", "facts": [FACT], "warnings": []}}
+        chat = {"key": item["key"], "source": "slack", "draft": {"to": "slack", "text": "Yes, %s." % PRICE}}
+        mail = {"key": "gmail:t0000001", "source": "gmail",
+                "draft": {"to": "gmail", "text": "Yes, %s." % PRICE, "gmail_draft_id": "r0000001"}}
+        stored = [item, {"key": mail["key"], "research": {"brief": "b", "facts": [FACT], "warnings": []}}]
+        self.assertEqual(research.hold_back([chat, mail], {"example.com"}, stored), 2)
+        self.assertEqual(chat["draft"]["text"], "Yes, %s." % research.LEFT_OUT)
+        self.assertEqual(mail["research"]["facts"], [FACT])  # what research found stays with the item
+        self.assertEqual(len(mail["research"]["warnings"]), 1)
+
     def test_who_is_inside(self):
         org = research.org_domains(PREFERENCES + "\n- My role: synthetic\n")
         self.assertEqual(org, {"example.com"})

@@ -5,9 +5,10 @@ each with the link it came from, in the item's `research` (see instructions/rese
 the model marks internal may go only to people inside the person's organization: the mail
 domains named in preferences.md. A draft is for outsiders when it is a mail draft with any
 recipient outside those domains (or none are named), or any other draft the model did not mark
-as internal. Where such a draft still carries the exact words of an internal fact, Alfred takes
-them out of a chat reply, leaving a bracketed question so it cannot be sent unedited, and warns
-about a mail draft, which already sits in the mailbox where Alfred never changes it.
+as internal. Where such a draft still carries the exact words of an internal fact, found now or
+in an earlier research for the same item, Alfred takes them out, leaving a bracketed question so
+it cannot be sent or written unedited, and only warns about a mail draft already written, which
+sits in the mailbox where Alfred never changes it.
 """
 
 from __future__ import annotations
@@ -41,28 +42,38 @@ def for_outsiders(draft, org) -> bool:
     return draft.get("audience") != "internal"
 
 
-def hold_back(upserts, org) -> int:
-    """Keep internal facts out of each draft for outsiders, as the module says. Returns how many
-    drafts Alfred changed or warned about."""
+def _words(value):
+    """The exact words of a fact's value, matched only where they stand as their own words."""
+    return re.compile("%s%s%s" % ("(?<!\\w)" if re.match(r"\w", value) else "", re.escape(value),
+                                  "(?!\\w)" if re.search(r"\w$", value) else ""), re.IGNORECASE)
+
+
+def hold_back(upserts, org, items=()) -> int:
+    """Keep internal facts out of each draft for outsiders, as the module says, using what
+    research found for the upsert and what it found earlier for the same item in items. Returns
+    how many drafts Alfred changed or warned about."""
+    stored = {item.get("key"): item.get("research") or {} for item in items}
     caught = 0
     for up in upserts:
-        draft, research = up.get("draft") or {}, up.get("research") or {}
-        if not draft.get("text") or not for_outsiders(draft, org):
+        draft, earlier = up.get("draft") or {}, stored.get(up.get("key")) or {}
+        reply = dict(draft, to=merge.reply_to(up))
+        if not draft.get("text") or not for_outsiders(reply, org):
             continue
-        leaks = [fact for fact in research.get("facts") or []
+        research = up.get("research") or dict(earlier, warnings=[])
+        facts = research.get("facts") or []
+        leaks = [fact for fact in facts + [f for f in earlier.get("facts") or [] if f not in facts]
                  if fact.get("internal") and (fact.get("value") or "").strip()
-                 and fact["value"].strip().lower() in draft["text"].lower()]
+                 and _words(fact["value"].strip()).search(draft["text"])]
         if not leaks:
             continue
         caught += 1
-        if merge.in_mailbox(draft):
+        if merge.in_mailbox(reply) and draft.get("gmail_draft_id"):
             research.setdefault("warnings", []).extend(
                 "Check the %s draft before sending: it may show someone outside your organization "
-                "this internal fact: %s" % (sources.title(draft["to"]), fact.get("text", ""))
+                "this internal fact: %s" % (sources.title(reply["to"]), fact.get("text", ""))
                 for fact in leaks)
             up["research"] = research
             continue
         for fact in leaks:
-            draft["text"] = re.sub(re.escape(fact["value"].strip()), LEFT_OUT, draft["text"],
-                                   flags=re.IGNORECASE)
+            draft["text"] = _words(fact["value"].strip()).sub(LEFT_OUT, draft["text"])
     return caught

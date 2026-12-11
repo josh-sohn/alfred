@@ -357,10 +357,6 @@ class ReviewSendTest(unittest.TestCase):
             self.assertEqual(store.load_items()["items"][0]["status"], "sent")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class SessionSendTest(unittest.TestCase):
     """Sending a chat reply from the session: one `alfred send` command carrying the item and the
     exact text, which the guard always puts to the person, and which sends only that stored
@@ -430,3 +426,7 @@ class SessionSendTest(unittest.TestCase):
             self.assertEqual(again.returncode, 1)
             self.assertEqual(len(send_runs(paths)), 1)
             self.assertEqual(len(events(paths, "sent")), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

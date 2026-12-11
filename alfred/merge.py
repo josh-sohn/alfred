@@ -54,7 +54,7 @@ def clean_upsert(up) -> dict:
     if text:
         out["draft"] = {
             "text": text,
-            "to": draft.get("to", "none"),
+            "to": reply_to(up),
             "audience": "internal" if draft.get("audience") == "internal" else "external",
             "based_on": _trim(draft.get("based_on"), 120),
             "needs_input": has_open_question(text),
@@ -67,6 +67,11 @@ def clean_upsert(up) -> dict:
     else:
         out["draft"] = None
     return out
+
+
+def reply_to(up) -> str:
+    """Where an upsert's draft goes: through the source its item came from, or "none"."""
+    return "none" if (up.get("draft") or {}).get("to", "none") == "none" else str(up.get("source", ""))
 
 
 def clean_research(research):
@@ -150,6 +155,8 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
             existing["close_reason"] = None
             existing["sent"] = None
             existing["asked"] = new_asked(now_iso)
+            items.remove(existing)
+            items.append(existing)
             summary.reopened.append(existing)
         else:
             summary.updated.append(existing)
@@ -163,7 +170,9 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
             existing["draft"] = up["draft"]
         elif new_activity and old_draft and old_draft.get("gmail_draft_id"):
             old_draft["outdated"] = True
-        if up["research"] is not None:
+        if replaced and up["research"] is None:
+            existing["research"] = clean_research(dict(existing.get("research") or {}, warnings=[]))
+        elif up["research"] is not None:
             if not replaced:  # a warning about the draft that stays, stays with it
                 kept = (existing.get("research") or {}).get("warnings") or []
                 up["research"]["warnings"] = kept + [w for w in up["research"]["warnings"] if w not in kept]
@@ -316,10 +325,11 @@ def visible(doc, include_closed=False):
 
 def checklist(doc):
     """What is open for the person, in the order the session and the pane number it: the open
-    items, oldest first, so a new one joins at the end, and items first seen together in the
-    order the result listed them."""
+    items in the order they were first shown, so a new or reopened one joins at the end, and
+    items shown together in the order the result listed them."""
     return sorted((item for item in doc.get("items", []) if item.get("status") in OPEN),
-                  key=lambda item: item.get("first_seen_at") or "")
+                  key=lambda item: (item.get("asked") or {}).get("first_shown_at")
+                  or item.get("first_seen_at") or "")
 
 
 def apply_actions(doc, actions, now_iso) -> list:

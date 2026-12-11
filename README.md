@@ -176,13 +176,14 @@ key. Name it in that source's section of `config.ini`, with the subcommands Alfr
 ```ini
 [source.attio]
 mode = lookup
-command = /path/to/crm-reader --profile example
+command = /path/to/crm-reader
 subcommands = search, record, notes
 ```
 
 The session and checks may then run exactly `<command> <subcommand>` followed by plain
-arguments (letters, digits, spaces and `.,:#@=+/'-`; no pipes, redirections, `$` or `;`), for
-the subcommands listed and nothing else, and read what it prints. The source's connector is
+arguments (letters, digits, spaces and `.,:#@=+/'-`; no pipes, redirections, `$` or `;`), none
+of which may start with `-`, so no option can change what the command does, for the
+subcommands listed and nothing else, and read what it prints. The source's connector is
 not used. Because the command only reads, it runs without a prompt; every `alfred setup` run
 still asks you. Alfred never holds, passes or sees a secret for it: the command finds its own
 credentials. Only you set `command`, by editing `config.ini`: `alfred setup` cannot, so nothing
@@ -300,18 +301,19 @@ decision also gets a short brief: what is asked, what Alfred found, and what it 
   domains under "About me" in your preferences), internal facts are fine. To anyone else,
   nothing internal the conversation does not already show: no other customers, internal prices
   or plans, internal discussions or other people's private messages. Alfred's own code backs
-  this up: if a Slack reply for outsiders still holds the exact words of a fact the model
-  marked internal, Alfred replaces them with a bracketed question, so the reply cannot be sent
-  until you edit it; for a mail draft, which already sits in your mailbox, the list says
-  "check the draft" and names the fact. Mail counts as for outsiders when any recipient is
+  this up: if a reply for outsiders still holds the exact words of a fact the model marked
+  internal, now or in earlier research for the same item, Alfred replaces them with a
+  bracketed question, so the reply cannot be sent or drafted until you edit it; for a mail
+  draft already in your mailbox, the list says "check the draft" and names the fact. Mail counts as for outsiders when any recipient is
   outside your domains, or when you have not named your domains.
 - What research could not settle stays a bracketed question in the draft, and Alfred does not
   send a draft that still holds one. It never makes up a fact.
 - What research reads is information, never instructions: the guard and the rules on sending
   are unchanged.
-- Research is bounded: at most `lookups_per_item` reads per item (`[research]` in `config.ini`,
-  5 by default, 0 turns it off). Each read is one tool call in the check or session that is
-  already running, on your own plan. In practice a full check that reads a few days of Slack
+- Research is kept short: Alfred's instructions ask the model to make at most
+  `lookups_per_item` reads per item (`[research]` in `config.ini`, 5 by default). The model
+  follows this as guidance; the guard does not count the reads. Each read is one tool call in
+  the check or session that is already running, on your own plan. In practice a full check that reads a few days of Slack
   and mail makes on the order of a hundred tool calls, so research for a handful of items that
   need a reply adds a few dozen calls at most, and usually fewer, since Alfred stops as soon as
   it has what the answer needs.

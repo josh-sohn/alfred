@@ -495,7 +495,9 @@ class CheckTest(unittest.TestCase):
             script = fixture("check-script.json")
             script["steps"] = [{"tool": "Bash", "input": {"command": reader + " search 'Example Co'"}},
                                {"tool": "Bash", "input": {"command": reader + " notes deals 0000-0001"}},
-                               {"tool": "mcp__claude_ai_Attio__search-records", "input": {}}]
+                               {"tool": "mcp__claude_ai_Attio__search-records", "input": {}},
+                               {"tool": "Bash", "input": {"command": reader + " search --profile other"}},
+                               {"tool": "Bash", "input": {"command": reader + " search ''--output=/tmp/x"}}]
             paths, _ = setup(home, script)
             with open(paths.config_file, "a") as handle:
                 handle.write("\n[source.attio]\nmode = lookup\ncommand = %s\nsubcommands = search, record\n"
@@ -508,11 +510,14 @@ class CheckTest(unittest.TestCase):
             self.assertNotIn("Bash", argv[argv.index("--allowedTools") + 1].split(","))  # the guard allows it
             answers = [json.loads(line) for line in (run_dir / "stream.jsonl").read_text().splitlines()
                        if '"tool_result"' in line]
-            results = [event["message"]["content"][0] for event in answers][:3]
+            results = [event["message"]["content"][0] for event in answers][:5]
             self.assertEqual(results[0]["content"].strip(), "synthetic reader: search | Example Co")
             self.assertFalse(results[0]["is_error"])
             self.assertTrue(results[1]["is_error"])  # notes is not one of its subcommands
             self.assertTrue(results[2]["is_error"])  # nor is its connector used
+            self.assertTrue(results[3]["is_error"])  # an option could change what the reader does
+            self.assertTrue(results[4]["is_error"])  # however it is quoted
+            self.assertNotIn("synthetic reader", results[3]["content"] + results[4]["content"])
 
     def test_an_unattended_check_acts_for_nobody(self):
         with TempHome() as home:

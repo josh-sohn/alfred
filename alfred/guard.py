@@ -6,9 +6,10 @@ The harness passes the pending call as JSON on stdin ({"tool_name": ..., "tool_i
 Exit 2 blocks it and the message on stderr goes back to the model. Exit 0 lets it proceed: through
 the harness's own permission rules, or, for a command its rule gives a decision, with that
 decision printed on stdout ("ask": the person approves this one call in the CLI's permission
-prompt, whatever its permission mode; "allow": it runs without a prompt). A rule gives a decision
-for its tool with "decision", or for each command with "commands" (plain arguments) and
-"text_commands" (plain arguments and one quoted --text). Any tool without a rule is blocked, so
+prompt, whatever its permission mode; "allow": it runs without a prompt, and none of its
+arguments may be an option). A rule gives a decision for its tool with "decision", or for each
+command with "commands" (plain arguments) and "text_commands" (plain arguments and one quoted
+--text). Any tool without a rule is blocked, so
 a session can only call what Alfred listed for it.
 
 This file is deliberately standalone (standard library only, no package imports) because the
@@ -18,6 +19,7 @@ harness runs it with `python3 -I`, which ignores the environment and the current
 import json
 import os
 import re
+import shlex
 import sys
 
 BLOCK = 2
@@ -71,6 +73,15 @@ def _count_and_check(rules, tool, limit):
     return 0
 
 
+def _has_option(arguments):
+    """Does any argument, as the shell splits it, start with "-" (or not split at all)? A command
+    that runs without a prompt takes none, so nothing the model reads can change what it does."""
+    try:
+        return any(word.startswith("-") for word in shlex.split(arguments))
+    except ValueError:
+        return True
+
+
 def _decision(commands, text_commands, command):
     """The decision for a command that is one of commands with plain arguments, or one of
     text_commands with plain arguments and a quoted text, else None. Where two of them match,
@@ -80,7 +91,7 @@ def _decision(commands, text_commands, command):
         for prefix, decision in prefixes.items():
             rest = command[len(prefix):]
             if command.startswith(prefix) and (not rest or rest.startswith(" ")) and \
-                    grammar.fullmatch(rest):
+                    grammar.fullmatch(rest) and (decision != "allow" or not _has_option(rest)):
                 found.add(decision)
     if not found or not found <= set(DECISIONS):
         return None

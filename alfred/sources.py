@@ -149,7 +149,8 @@ class CommandReader:
     """A source in lookup mode read through a local read-only command config.ini names, instead
     of its connector. Alfred runs nothing itself and holds no secret for it: the command reads
     its own credentials. A session or a check may run exactly `<command> <subcommand>` with plain
-    arguments, for each subcommand config.ini lists, without a prompt, since it only reads."""
+    arguments, none of them an option, for each subcommand config.ini lists, without a prompt,
+    since it only reads."""
 
     def __init__(self, source, words, subcommands):
         self.source = source

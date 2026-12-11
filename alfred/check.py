@@ -427,7 +427,7 @@ def apply_checked(store, cfg, resolved, result, started, writes, report, event="
 
     def apply(doc):
         keep_own_drafts(doc, result, writes)
-        held_back.append(research.hold_back(result["upsert"], org))
+        held_back.append(research.hold_back(result["upsert"], org, doc.get("items", [])))
         summary = merge.apply_result(doc, result, iso(started), now_iso)
         for item in summary.new:
             item["asked"]["last_told_at"] = now_iso
