@@ -94,7 +94,7 @@ def cmd_check(args, paths):
         return 1
     if args.dry_run:
         print(render_dry_run(report.dry_items, report.dry_closes))
-        print("Dry run: nothing was saved and no draft was written.")
+        print("Dry run: nothing was saved.")
         return 0
     from alfred import notify
 
@@ -266,7 +266,7 @@ def build_parser():
     add("where", cmd_where, "print the config and state folders")
     p = add("check", cmd_check, "run one check now")
     p.add_argument("--dry-run", action="store_true",
-                   help="show what the check would list; save nothing and write no drafts")
+                   help="show what the check would list; save nothing")
     p = add("start", cmd_start, "open Alfred: your checklist, each item and its draft, and Alfred to talk to")
     how = p.add_mutually_exclusive_group()
     how.add_argument("--chat", action="store_true",

@@ -53,7 +53,7 @@ def seed(home, source="gmail", status=None, **draft):
         merge.apply_result(doc, {"upsert": [up], "close": [], "skip": [], "sources": []},
                            iso(now_utc()), iso(now_utc()))
         item = doc["items"][0]
-        if source == "gmail":  # what keep_own_drafts records from the check's create call
+        if source == "gmail":  # what keep_own_drafts records from a create call
             item["draft"].update(recipients=up["draft"]["recipients"], subject=up["draft"]["subject"])
         if status:
             merge.set_status(doc, item["id"], status, iso(now_utc()))
@@ -330,21 +330,6 @@ class RedraftRulesTest(unittest.TestCase):
         self.assertEqual(gmail.tools("draft"), [CREATE])
 
 
-    def test_a_check_records_the_subject_it_wrote_and_still_gets_no_draft_reading_tool(self):
-        from test_check import last_run, setup
-
-        from alfred.check import run_check
-
-        with TempHome() as home:
-            fixture = json.loads((FIXTURES / "check-script.json").read_text())
-            fixture["steps"][-1]["input"]["subject"] = "Re: Sync next week"
-            paths, cfg = setup(home, fixture)
-            self.assertTrue(run_check(paths, cfg).ok)
-            self.assertEqual(merge.find(Store(paths).load_items(), MAIL)["draft"]["subject"], "Re: Sync next week")
-            allowed, denied = argv_of(last_run(paths))
-            for tool in (GET, UPDATE, "mcp__claude_ai_Gmail__delete_draft"):
-                self.assertIn(tool, denied)
-                self.assertNotIn(tool, allowed)
 
 
 class SlackRedraftTest(unittest.TestCase):

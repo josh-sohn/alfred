@@ -101,8 +101,8 @@ write. Alfred reads them on every check, and its drafts follow your style.
 
 ## 9. Try a check
 
-Press **c** in the app to check every watched source now; mail replies are saved as drafts in
-your mailbox. Or preview from a shell without saving anything or writing any draft:
+Press **c** in the app to check every watched source now, or preview from a shell without
+saving anything:
 
 ```sh
 alfred check --dry-run

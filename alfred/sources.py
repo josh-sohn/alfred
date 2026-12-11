@@ -3,13 +3,14 @@ and lookup.md for a source that can be looked up only.
 
 A source names tools by the bare names the service's own MCP server publishes. The harness
 adapter maps each bare name to the name it actually exposes, using the server hint in "match".
-Roles: read (a check may call), draft (a check may call to leave a draft, never to send),
-send (only a send session after the person's yes), send_read (a send session may re-read),
-redraft_read and redraft_write (only the two sessions of a fresh draft the person asked for:
-the first reads, the second makes one write that Alfred's code chose). The redraft roles are
-optional: a connection without those tools still checks and sends, and only a fresh draft is
-refused. A check never gets a tool from any role but read and draft. probe names the read tools
-the watcher's quick "anything new?" look may call; each must also be a read tool.
+Roles: read (a check may call), draft (only the chat session may call, each call with the
+person's yes, to leave a draft, never to send), send (only a send session after the person's
+yes), send_read (a send session may re-read), redraft_read and redraft_write (only the two
+sessions of a fresh draft the person asked for: the first reads, the second makes one write
+that Alfred's code chose). The redraft roles are optional: a connection without those tools
+still checks and sends, and only a fresh draft is refused. A check never gets a tool from any
+role but read. probe names the read tools the watcher's quick "anything new?" look may call;
+each must also be a read tool.
 "interval_minutes" is how often the watcher looks, unless config.ini says otherwise.
 "default_mode" is the mode the setup proposes: watched for communication and work tracking
 (chat, mail, issues), lookup for every other connector, which is there for context.

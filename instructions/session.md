@@ -60,10 +60,8 @@ list.
 Read `setup.json` first, with your file-reading tool. If `complete` is false, go through the
 setup with the person (see "Setup") before anything else. Then catch up. For each source in
 `context.json`, find activity since its `since`, re-check the open items, and write the
-result, all as `CHECK.md` and the source files say, with one difference: research and write
-each draft's text in the result, but create no mail draft (see "Drafts in the session").
-Then answer: in the app, with one short line on what you found; in the chat, as "The
-checklist" says.
+result, all as `CHECK.md` and the source files say (see "Drafts in the session"). Then answer:
+in the app, with one short line on what you found; in the chat, as "The checklist" says.
 
 ## When Alfred wakes you
 

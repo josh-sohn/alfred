@@ -30,26 +30,25 @@ with `gone`.
 
 ## Drafts
 
-`drafts_to` is `mailbox-draft`. Unless `dry_run` is true:
+`drafts_to` is `mailbox-draft`: the draft goes into the mailbox only when the person chooses
+so, never as part of a check. Alfred keeps one draft per thread for each round of the
+conversation. `drafts.json` lists the threads that already have one that still stands.
 
-Alfred writes one draft per thread for each round of the conversation, and never reads,
-changes or deletes a draft unless the person asks for a fresh draft, which is never part of a
-check. `drafts.json` lists the threads whose draft still stands.
+- A thread in `drafts.json`: leave `draft` out of the item, even when new mail arrived. Alfred
+  tells the person the draft was written before the latest mail.
+- Any other thread whose item needs a reply: return the reply in `draft` with `"to": "gmail"`,
+  a plain-text `text`, `recipients` set to the addresses the reply goes to, and `subject` set to
+  `Re: <subject>`. Set `refs.message_id` to the message being answered.
 
-- A thread in `drafts.json`: call no draft tool for it, even when new mail arrived, and leave
-  `draft` out of the item. Alfred tells the person the draft was written before the latest
-  mail.
-- Any other thread whose item needs a reply: call the create-draft tool with
-  `replyToMessageId` set to the message being answered, `to` set to the people the reply goes
-  to, subject `Re: <subject>`, and a plain-text `body`. Return its id as `gmail_draft_id` and
-  its `viewUrl` as `url`.
+Only in the chat session, once the person chose to have the draft created: call the
+create-draft tool with `replyToMessageId` set to that message, `to` and `subject` as in the
+stored draft, and its text as a plain-text `body`. Return its id as `gmail_draft_id` and its
+`viewUrl` as `url`. The tool takes only those four arguments; any other, such as cc, bcc, HTML
+or attachments, is blocked, and so is a call without `replyToMessageId`. Alfred records only a
+draft the create call made on that item's thread, and shows the person the body and recipients
+the call wrote, not what you report.
 
-The create-draft tool takes only `replyToMessageId`, `to`, `subject` and a plain-text `body`;
-any other argument, such as cc, bcc, HTML or attachments, is blocked, and so is a call without
-`replyToMessageId`. Alfred records only a draft the create call made on that item's thread, and
-shows the person the body and recipients the call wrote, not what you report. Never read,
-change, send, delete or forward drafts, and never send, delete or forward mail. Return `"to": "gmail"`.
-When `dry_run` is true, call no draft tool and return the draft text only.
+Never read, change, send, delete or forward drafts, and never send, delete or forward mail.
 
 ## Anything new?
 

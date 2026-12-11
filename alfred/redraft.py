@@ -6,8 +6,8 @@ Creating the shown draft is one session that may make exactly one call, the crea
 exactly the recipients, subject and text on screen and the message the item answers; the guard
 blocks anything else, and nothing is written if the stored draft changed since it was shown.
 
-A check only ever creates mail drafts. A fresh draft is the one path that may read or update
-one, and only as Alfred's own code decides, never the model:
+A check never writes a mail draft. A fresh draft is the one path that may read or update one,
+and only as Alfred's own code decides, never the model:
 
 1. A first session re-reads the conversation and, for mail, fetches the item's draft. It has no
    tool that writes. It returns the new text.
@@ -21,7 +21,7 @@ one, and only as Alfred's own code decides, never the model:
 
 For Slack nothing is written anywhere but the list: the new text waits for the person's choice
 again, as any Slack reply does. Nothing is ever sent. A redraft holds the check lock, so no
-check writes on the same thread meanwhile. The person's note stays in the private state folder:
+check changes the list meanwhile. The person's note stays in the private state folder:
 on the item and in the run folder the session reads, never in an event or a notice.
 """
 

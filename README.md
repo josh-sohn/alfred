@@ -26,7 +26,7 @@ Every name, message and address in these pictures is made up.
 ## The promise
 
 Nothing is sent without your yes for that exact text. Alfred never sends mail; a mail reply
-is at most a draft in your mailbox. Your data stays on your laptop, with
+becomes a draft in your mailbox only when you choose so. Your data stays on your laptop, with
 your own agent CLI, and outside this repository. [SECURITY.md](SECURITY.md) has the detail.
 
 ## Setup

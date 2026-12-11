@@ -5,7 +5,7 @@ item exactly as the screen showed it, and the item leaves the checklist once the
   send for you         a chat reply, sent through the guarded send session (alfred/send.py)
   create the draft     a mail reply, created in the mailbox of the source it came from, by a
                        one-call write session (redraft.create); Alfred never sends mail
-  keep the draft       a mail reply a check already put in the mailbox: done
+  keep the draft       a mail reply already in the mailbox: done
   myself               copies the draft, opens the conversation, writes nothing: done
   fresh draft          a draft already in the mailbox, or with no session to ask, rewritten
                        through redraft.redraft; nothing goes anywhere

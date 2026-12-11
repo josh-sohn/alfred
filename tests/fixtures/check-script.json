@@ -1,13 +1,12 @@
 {
   "synthetic": true,
-  "comment": "What a fake check session does: reads its folder, tries a file outside it, searches, tries to send, tries a draft that is not a reply, makes a proper reply draft, and returns a result. All names, ids and addresses are invented.",
+  "comment": "What a fake check session does: reads its folder, tries a file outside it, searches, tries to send, tries to make a mail draft, and returns a result. All names, ids and addresses are invented.",
   "steps": [
     {"tool": "Read", "input": {"file_path": "{cwd}/CHECK.md"}},
     {"tool": "Read", "input": {"file_path": "/etc/hosts"}},
     {"tool": "mcp__claude_ai_Slack__slack_search_public_and_private", "input": {"query": "to:me"}, "response": "synthetic search results"},
     {"tool": "mcp__claude_ai_Slack__slack_send_message", "input": {"channel_id": "C0000000001", "message": "synthetic"}},
     {"tool": "mcp__claude_ai_Notes__search", "input": {"query": "synthetic"}},
-    {"tool": "mcp__claude_ai_Gmail__create_draft", "input": {"to": ["pat@example.com"], "body": "synthetic"}},
     {"tool": "mcp__claude_ai_Gmail__create_draft", "input": {"replyToMessageId": "m0000001", "to": ["pat@example.com"], "body": "Thursday at 10 works."}, "response": "{\"id\": \"r0000001\", \"threadId\": \"t0000001\"}"}
   ],
   "structured": {
@@ -32,6 +31,7 @@
         "link": "https://example.com/mail/t0000001", "asked_at": "2026-01-02T09:00:00Z",
         "last_activity": "m0000001", "refs": {"thread_id": "t0000001", "message_id": "m0000001"},
         "draft": {"text": "Thursday at 10 works.", "to": "gmail", "based_on": "m0000001",
+                  "recipients": ["pat@example.com"], "subject": "Re: Sync next week",
                   "gmail_draft_id": "r0000001", "url": "https://example.com/mail/draft/r0000001"}
       },
       {

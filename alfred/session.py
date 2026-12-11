@@ -18,7 +18,7 @@ writes only work/out/.
 The model never writes Alfred's files. It writes a result to out/result.json, and at the end of
 each turn Alfred's Stop hook validates it and merges it into the list exactly as a check's
 result is merged. In the chat, a hook that runs after each mail-draft call records the call and
-its answer, so the list shows only a draft the session's own create call made, as for a check.
+its answer, so the list shows only a draft the session's own create call made.
 
 A session started again on the same day resumes that day's conversation, in either mode, so a
 follow-up has the earlier thread in mind. Every opening message names the mode, and so does
@@ -187,7 +187,8 @@ def refresh(paths, cfg, resolved, store, now) -> None:
              "orchestrator_gets_text": cfg.ask_include_text}
     if extra["mode"] == CHAT:
         extra["send_command"] = send_command()
-    check.prepare(paths, cfg, resolved, lookups, store, now, False, work, extra=extra)
+    roles = ("read", "draft") if extra["mode"] == CHAT else ("read",)
+    check.prepare(paths, cfg, resolved, lookups, store, now, work, roles, extra)
     write_json(work / "setup.json", setup.status(paths, cfg))
     checklist = paths.checklist_file if paths.checklist_file.exists() else REPO_DIR / "templates" / "checklist.md"
     (work / "CHECKLIST.md").write_text(checklist.read_text(encoding="utf-8"), encoding="utf-8")
