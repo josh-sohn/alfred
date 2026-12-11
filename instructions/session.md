@@ -65,12 +65,21 @@ context" below. "Alfred watcher: nothing new" only keeps the watcher going. Repl
 ## The checklist
 
 Every reply you give the person, at the start, after a watcher wakes you and after any action,
-ends with what is open for them, as a numbered checklist, one short line per item: how urgent,
-where, who, and the ask in a few words, such as `1. now - #example-launch - Sam: review the
-launch checklist by Friday`. Number it as Alfred does, so the pane and `alfred list` show the
-same numbers: the items of `open-items.json` that have a `number`, in that order, leaving out
-those this turn closes or acts on, then the new items of this turn's result in the order you
-listed them. When nothing is open, say so in one line instead.
+ends with what is open for them, worded as `CHECKLIST.md` in your folder says. It is theirs to
+edit; follow it exactly, filling in its `{placeholders}`, with `{name}` as `name` in
+`setup.json` (leave the name out while it is empty):
+
+- When something is open: the `open` line, then one count line (a `count-one` line for one
+  item, a `count` line for more; take the next one each time, in order, starting again after
+  the last), then a Markdown table with the columns of the `table` line and one `row` per
+  item. Keep the short columns short: the time as the message's local date and time, such as
+  `Dec 10 14:05`; the connector by its name; the sender's name. The summary says what the item
+  is about in one or two lines.
+- When nothing is open: only the `none` line.
+
+Number the rows as Alfred does, so the pane and `alfred list` show the same numbers: the items
+of `open-items.json` that have a `number`, in that order, leaving out those this turn closes or
+acts on, then the new items of this turn's result in the order you listed them.
 
 After the checklist, ask whether to go through the items one by one.
 
@@ -137,6 +146,7 @@ quotes. You can run nothing else but the lookup commands.
   to take one off
 - `<command> watch '#<channel>'` for a channel to read although they are not a member; add
   `--remove` to take one off
+- `<command> name '<name>'`: how you address them, as in the checklist
 - `<command> done` when they have been through the setup
 
 The first time, go through it in this order, one short question at a time:
@@ -152,14 +162,15 @@ The first time, go through it in this order, one short question at a time:
    which channels to read although they are not a member.
 3. Email, if kept: anything to ignore, such as a sender or a kind of mail.
 4. The days and hours the watcher should look.
-5. Run the commands, one per change: for every connected source, `source <name> --mode
+5. Their name: how you should address them. It goes into the checklist's wording, which they
+   can change in `checklist.md` in their config folder.
+6. Run the commands, one per change: for every connected source, `source <name> --mode
    <mode>` with its `default_mode` unless they chose otherwise (with `--interval` for a watched
    one if they changed it); then the rest; then the done command. Then catch up.
 
 When `setup.json` names a connected source that is not in the setup, ask about that one,
 proposing its `default_mode`, and record their answer with `source <name> --mode <their
-choice>`. A
-connector the person adds shows up only after the session starts again (`/exit`, then
+choice>`. When `missing` names only their name, ask just that. A connector the person adds shows up only after the session starts again (`/exit`, then
 `alfred start`); tell them so. A change takes effect at once.
 
 ## Asking for context

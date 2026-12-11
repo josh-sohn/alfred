@@ -134,8 +134,8 @@ Linear) are watched by default. Every other connector (Google Drive, Notion, Att
 only to look things up by default, for context on what comes up in the watched ones. Alfred
 asks whether to change any of that, making a connector watched, lookup only or off, and how
 often to look at each watched one. Then Slack: which of your
-channels to ignore, and which channels to read although you are not a member. Then email, and
-the days and hours to watch. The setup is kept in `~/.config/alfred` (`config.ini` and
+channels to ignore, and which channels to read although you are not a member. Then email, the
+days and hours to watch, and how Alfred should address you. The setup is kept in `~/.config/alfred` (`config.ini`, `checklist.md` and
 `preferences.md`). The template sets up Slack and Gmail; every other connector gets a section in
 `config.ini` once you decide on it. Every start checks the setup, and Alfred asks about anything
 missing, such as a connector you connected since.
@@ -201,9 +201,11 @@ replies wait in the list for your choice. Ask it about anything on the list or i
 Started again on the same day, it picks up that day's conversation, so a follow-up in a thread
 it saw earlier has that thread in mind.
 
-Every answer the session gives ends with what is open for you, as a numbered checklist, one
-line per item: how urgent, where, who, and the ask. The pane and `alfred list` show the same
-numbers. Alfred then offers to go through the items one by one: for each, what is asked and what
+Every answer the session gives ends with what is open for you, as a numbered table: when, the
+connector, who, and what it is about. The pane and `alfred list` show the same numbers. The
+wording around it is in `~/.config/alfred/checklist.md`, yours to edit: a greeting, a count line
+that changes each time so it does not go stale, the table's columns, and the line for when
+nothing is open. It addresses you by the name you give in the setup (`alfred setup name`). Alfred then offers to go through the items one by one: for each, what is asked and what
 its research found, with links, and your choice. Acknowledge closes it (nothing to do).
 Respond shows the draft; for mail, Alfred writes the draft to your mailbox only now, and your
 agent CLI asks you to approve that write. "I'll send it myself" shows the text to copy and

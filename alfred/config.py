@@ -154,7 +154,9 @@ class Config:
         self.lookups_per_item = _int(research, "lookups_per_item", LOOKUPS_PER_ITEM)
         if self.lookups_per_item < 0:
             raise ConfigError("lookups_per_item must be 0 or more")
-        self.setup_done = _bool((parser["setup"] if parser.has_section("setup") else {}).get("done"), False)
+        setup = parser["setup"] if parser.has_section("setup") else {}
+        self.setup_done = _bool(setup.get("done"), False)
+        self.name = " ".join((setup.get("name") or "").split())  # how Alfred addresses the person
         self.sources = {}
         self.listed = set()  # the sources config.ini has a section for
         self.obsolete = ["[%s] %s: %s; delete that line" % (section, key, why)

@@ -21,6 +21,7 @@ from alfred import sources as sources_mod
 from alfred.paths import REPO_DIR
 from alfred.state import read_json, write_private
 
+NAME_LIMIT = 60
 IGNORE_HEADING = "Ignore"
 WATCH_HEADING = "Watched channels"
 HEADING = re.compile(r"^\s*##\s+(.*?)\s*$")
@@ -54,6 +55,8 @@ def status(paths, cfg) -> dict:
     found = connected(cfg, cache.get("tools") or [], adapter)
     known = sources_mod.load_all()
     missing = [] if cfg.setup_done else ["the setup has not been gone through yet"]
+    if not cfg.name:
+        missing.append("how Alfred should address the person (their name)")
     rows = []
     for name, source in sorted(known.items()):
         if name in found and name not in cfg.listed:
@@ -71,7 +74,8 @@ def status(paths, cfg) -> dict:
                     and not any(hint and hint in _letters(server.get("name")) for hint in hints))
     return {"complete": not missing, "missing": missing, "sources": rows,
             "connected_without_source": others, "days": config_mod.format_days(cfg.days),
-            "hours": config_mod.format_hours(cfg.hours), "command": command_prefix().strip()}
+            "hours": config_mod.format_hours(cfg.hours), "name": cfg.name,
+            "command": command_prefix().strip()}
 
 
 def modes(source, chosen=None) -> list:
@@ -239,6 +243,12 @@ def run(paths, args, out=print) -> int:
         code = _write_config(paths, "schedule", values, out)
     elif args.action == "done":
         code = _write_config(paths, "setup", [("done", "yes")], out)
+    elif args.action == "name":
+        name = " ".join(args.name.split())
+        if not name or len(name) > NAME_LIMIT:
+            out("Not changed: say the name, at most %d characters." % NAME_LIMIT)
+            return 1
+        code = _write_config(paths, "setup", [("name", name)], out)
     else:
         heading = IGNORE_HEADING if args.action == "ignore" else WATCH_HEADING
         code = _write_preferences(paths, heading, args.entry, args.remove, out)
@@ -250,7 +260,7 @@ def run(paths, args, out=print) -> int:
 def add_parser(sub, func) -> None:
     """The `alfred setup` command and its actions."""
     text = ("show or change the setup: which sources are watched or looked up in, intervals, hours, "
-            "Slack channels to ignore or watch")
+            "Slack channels to ignore or watch, and how Alfred addresses you")
     p = sub.add_parser("setup", help=text, description=text)
     p.set_defaults(func=func)
     actions = p.add_subparsers(dest="action", metavar="action")
@@ -272,3 +282,5 @@ def add_parser(sub, func) -> None:
         p.add_argument("entry")
         p.add_argument("--remove", action="store_true")
     actions.add_parser("done", help="record that the setup was gone through")
+    p = actions.add_parser("name", help="how Alfred addresses you, as in its checklist")
+    p.add_argument("name")

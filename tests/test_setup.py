@@ -148,8 +148,12 @@ class StatusTest(unittest.TestCase):
             alfred_setup(home, "source", "attio", "--mode", "off")
             alfred_setup(home, "done")
             status = json.loads((paths.session_work / "setup.json").read_text())
-            self.assertEqual(status["missing"], ["Drive is connected but not in the setup",
+            self.assertEqual(status["missing"], ["how Alfred should address the person (their name)",
+                                                 "Drive is connected but not in the setup",
                                                  "Notion is connected but not in the setup"])
+            self.assertEqual(alfred_setup(home, "name", "  Example   Person ").stdout.strip(),
+                             "config.ini [setup]: name = Example Person")
+            self.assertEqual(alfred_setup(home, "name", "x" * 61).returncode, 1)
             alfred_setup(home, "source", "drive", "--mode", "lookup")
             alfred_setup(home, "source", "notion", "--mode", "watched", "--interval", "60")
             status = json.loads((paths.session_work / "setup.json").read_text())
@@ -158,6 +162,12 @@ class StatusTest(unittest.TestCase):
             self.assertEqual(cfg.watched_sources(), ["gmail", "linear", "notion", "slack"])
             self.assertEqual(cfg.lookup_sources(), ["drive"])
             self.assertEqual({row["name"]: row["mode"] for row in status["sources"]}["drive"], "lookup")
+            self.assertEqual(status["name"], "Example Person")
+            # the checklist's wording, from the person's own editable copy
+            self.assertEqual(paths.checklist_file.read_text(), (REPO / "templates" / "checklist.md").read_text())
+            paths.checklist_file.write_text("open: Synthetic {name}\n")
+            alfred_setup(home, "name", "Example")
+            self.assertEqual((paths.session_work / "CHECKLIST.md").read_text(), "open: Synthetic {name}\n")
 
 
 def reader_config(paths, mode="lookup"):

@@ -147,6 +147,9 @@ def refresh(paths, cfg, resolved, store, now) -> None:
     check.prepare(paths, cfg, resolved, lookups, store, now, False, work, extra={
         "orchestrator": bool(cfg.ask_command), "orchestrator_gets_text": cfg.ask_include_text})
     write_json(work / "setup.json", setup.status(paths, cfg))
+    checklist = paths.checklist_file if paths.checklist_file.exists() else REPO_DIR / "templates" / "checklist.md"
+    (work / "CHECKLIST.md").write_text(checklist.read_text(encoding="utf-8"), encoding="utf-8")
+    (work / "CHECKLIST.md").chmod(0o600)
 
 
 def reconfigure(paths) -> None:

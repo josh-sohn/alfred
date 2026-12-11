@@ -46,6 +46,10 @@ class Paths:
         return self.config_dir / "preferences.md"
 
     @property
+    def checklist_file(self) -> Path:
+        return self.config_dir / "checklist.md"
+
+    @property
     def style_dir(self) -> Path:
         return self.config_dir / "style"
 
