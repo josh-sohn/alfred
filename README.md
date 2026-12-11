@@ -120,14 +120,18 @@ tool disappears from the session.
 
 ## First use
 
+`alfred start` is how you start Claude as Alfred: it launches Claude Code restricted to
+Alfred's instructions, its guard and its tools, with no tool that sends.
+
 The first time you run `alfred start`, Alfred makes your private config from the templates
 and walks you through the setup in the session. It lists every connector it finds connected in
 your agent CLI that it can watch (Slack, Gmail, Linear, Notion, Google Drive, Attio), all kept by
 default, and asks which to keep and how often to look at each. Then Slack: which of your
 channels to ignore, and which channels to read although you are not a member. Then email, and
 the days and hours to watch. The setup is kept in `~/.config/alfred` (`config.ini` and
-`preferences.md`). Every start checks it, and Alfred asks about anything missing, such as a
-connector you added since.
+`preferences.md`). The template sets up Slack and Gmail; every other connector gets a section in
+`config.ini` once you decide on it. Every start checks the setup, and Alfred asks about anything
+missing, such as a connector you connected since.
 
 Later, say it in plain words: "I added Linear", "watch #example-launch", "ignore #example-noise".
 Alfred shows you the change as one `alfred setup` command, and your agent CLI asks you to
@@ -167,10 +171,15 @@ When the session needs such context, it writes its question to a file. At the en
 Alfred runs your `ask_command` once per question, with JSON on stdin: a request id, the
 question, and the item's source and link. `{request_id}` in the command becomes that id. The
 message's excerpt goes too only with `include_text = yes`; otherwise the session is told to ask
-in its own words, and Alfred refuses a question that repeats the message word for word. While
-questions wait, at most a day, the watcher runs your `reply_command`, which prints JSON. Any
-object in it with a waiting `request_id` and a `reply` (text, or an object with `body` or
-`text`) is an answer: Alfred puts it in the session's folder and wakes the session.
+in its own words, and Alfred refuses a question that repeats the message word for word. A
+question must be about an item on the list. While questions wait, at most a day, the watcher
+runs your `reply_command`, which prints JSON in one of two shapes. Each answer it holds for a
+waiting question goes into the session's folder and wakes the session.
+
+- Alfred's own: a list of `{"request_id": "...", "reply": "<the answer>"}`.
+- firstmate's `fm-inbox.sh receipts` output (`"schema": "fm-inbox-receipts.v1"`): each note in
+  its `pending` and `handled` lists carries a `request_id`, and the note's `reply` carries the
+  answer in its `body`.
 
 Any command that works that way will do:
 

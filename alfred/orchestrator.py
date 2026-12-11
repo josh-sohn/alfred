@@ -5,9 +5,11 @@ Off unless config.ini names ask_command; then nothing is called and nothing chan
 never runs a command itself: it writes its questions to out/ask.json, and at the end of its turn
 Alfred runs ask_command once per question, with JSON on stdin (alfred.question.v1): a request
 id, the question, and the item's source and link, plus the item's excerpt only when include_text
-is on. While questions wait, the watcher runs reply_command, which prints JSON, and takes as an
-answer any object in it whose "request_id" is a waiting one and whose "reply" is text, or an
-object with "body" or "text". Each answer is copied into the session folder
+is on. A question must be about an item on the list. While questions wait, the watcher runs
+reply_command, which prints JSON in one of two shapes: Alfred's own, a list of
+{"request_id": ..., "reply": "<text>"}, or firstmate's `fm-inbox.sh receipts`
+(fm-inbox-receipts.v1), whose pending and handled notes carry a request_id and a reply whose body
+is the answer. Each answer is copied into the session folder
 (replies/<request id>.json) and wakes the session. Alfred keeps the questions, not the answers,
 in asks.json in the private state folder; a question waits at most a day.
 """
@@ -29,6 +31,7 @@ COMMAND_TIMEOUT_SECONDS = 30
 WAIT_HOURS = 24
 QUOTE_CHARS = 40  # this much of a message's text, word for word, counts as quoting it
 REPLY_LIMIT = 4000
+FIRSTMATE_RECEIPTS = "fm-inbox-receipts.v1"
 
 
 def ask_schema():
@@ -79,10 +82,13 @@ def send(paths, cfg, ask_path, retry_allowed):
         asks = None
     errors = validate(asks, ask_schema()) if asks is not None else ["out/ask.json is not JSON"]
     doc = store.load_items()
-    if not errors and not cfg.ask_include_text:
-        errors = ["question %d quotes the message; ask in your own words" % (number + 1)
-                  for number, ask in enumerate(asks["asks"])
-                  if quotes(ask["question"], (merge.find(doc, ask["key"]) or {}).get("excerpt"))]
+    for number, ask in enumerate(asks["asks"] if not errors else [], 1):
+        item = merge.find(doc, ask["key"])
+        if item is None:
+            errors.append("question %d is about %s, which is not on the list; put it in "
+                          "out/result.json first" % (number, ask["key"]))
+        elif not cfg.ask_include_text and quotes(ask["question"], item.get("excerpt")):
+            errors.append("question %d quotes the message; ask in your own words" % number)
     if errors:
         if retry_allowed:
             return 2, "Alfred did not send out/ask.json: %s. Fix it and write it again." % "; ".join(errors[:3])
@@ -104,10 +110,9 @@ def send(paths, cfg, ask_path, retry_allowed):
 
 def _ask(paths, cfg, store, doc, ask) -> bool:
     request_id = "alfred-%s" % uuid.uuid4().hex[:16]
-    item = merge.find(doc, ask["key"]) or {}
+    item = merge.find(doc, ask["key"])
     question = {"schema": "alfred.question.v1", "request_id": request_id,
-                "question": ask["question"], "source": item.get("source") or ask["key"].split(":", 1)[0],
-                "link": item.get("link") or ""}
+                "question": ask["question"], "source": item["source"], "link": item.get("link") or ""}
     if cfg.ask_include_text and item.get("excerpt"):
         question["excerpt"] = item["excerpt"]
     command = [word.replace("{request_id}", request_id) for word in cfg.ask_command]
@@ -119,22 +124,24 @@ def _ask(paths, cfg, store, doc, ask) -> bool:
     return code == 0
 
 
-def _replies_in(value, waiting, found):
-    """Walk the reply command's JSON for answers to waiting questions."""
-    if isinstance(value, dict):
-        request_id = value.get("request_id")
-        reply = value.get("reply")
-        if isinstance(reply, dict):
-            reply = reply.get("body") or reply.get("text")
+def _replies_in(printed, waiting) -> dict:
+    """{request id: answer} for the waiting questions the reply command's JSON answers. It is
+    either Alfred's own shape, a list of {"request_id", "reply": text}, or firstmate's receipts,
+    whose pending and handled notes carry a request_id and a reply with the answer in its body."""
+    if isinstance(printed, list):
+        pairs = [(row.get("request_id"), row.get("reply")) for row in printed if isinstance(row, dict)]
+    elif isinstance(printed, dict) and printed.get("schema") == FIRSTMATE_RECEIPTS:
+        notes = [note for group in ("pending", "handled") for note in printed.get(group) or []
+                 if isinstance(note, dict)]
+        pairs = [(note.get("request_id"), note["reply"].get("body") if isinstance(note.get("reply"), dict)
+                  else None) for note in notes]
+    else:
+        return {}
+    found = {}
+    for request_id, reply in pairs:
         if request_id in waiting and isinstance(reply, str) and reply.strip():
             found.setdefault(request_id, reply.strip()[:REPLY_LIMIT])
-        children = value.values()
-    elif isinstance(value, list):
-        children = value
-    else:
-        return
-    for child in children:
-        _replies_in(child, waiting, found)
+    return found
 
 
 def collect(paths, cfg, now) -> list:
@@ -161,8 +168,7 @@ def collect(paths, cfg, now) -> list:
         printed = json.loads(out) if code == 0 else None
     except ValueError:
         printed = None
-    found = {}
-    _replies_in(printed, set(waiting), found)
+    found = _replies_in(printed, set(waiting))
     if not found:
         return []
     folder = paths.session_work / "replies"

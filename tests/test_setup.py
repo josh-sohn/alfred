@@ -64,7 +64,7 @@ class CommandTest(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertEqual(proc.stdout.strip(), "config.ini [source.linear]: enabled = yes, interval_minutes = 120")
             text = paths.config_file.read_text()
-            self.assertIn("# Read tools only: mentions, assignments", text)  # the template's comments stay
+            self.assertIn("# If `alfred doctor` cannot find a tool, pin it", text)  # the template's comments stay
             cfg = config_mod.load(paths.config_file)
             self.assertIn("linear", cfg.enabled_sources())
             self.assertEqual(cfg.sources["linear"].interval_minutes, 120)
@@ -105,18 +105,26 @@ class StatusTest(unittest.TestCase):
             self.assertFalse(status["complete"])
             rows = {row["name"]: row for row in status["sources"]}
             self.assertTrue(rows["linear"]["connected"])
+            self.assertFalse(rows["linear"]["in_setup"])
             self.assertFalse(rows["linear"]["enabled"])
+            self.assertEqual(rows["linear"]["interval_minutes"], 120)
             self.assertEqual(rows["slack"]["interval_minutes"], 15)
             self.assertEqual(status["connected_without_source"],
                              ["claude.ai Claude Docs", "claude.ai Google Docs", "claude.ai Notes"])
             self.assertEqual(status["hours"], "08:00-18:00")
 
-            paths.config_file.write_text(paths.config_file.read_text().replace("[source.notion]", "[source.unused]"))
+            alfred_setup(home, "source", "linear", "--enabled", "yes")
+            alfred_setup(home, "source", "attio", "--enabled", "no")
             alfred_setup(home, "done")
             status = json.loads((paths.session_work / "setup.json").read_text())
-            self.assertEqual(status["missing"], ["Notion is connected but not in the setup"])
-            alfred_setup(home, "source", "notion", "--enabled", "no")
-            self.assertTrue(json.loads((paths.session_work / "setup.json").read_text())["complete"])
+            self.assertEqual(status["missing"], ["Drive is connected but not in the setup",
+                                                 "Notion is connected but not in the setup"])
+            alfred_setup(home, "source", "drive", "--enabled", "no")
+            alfred_setup(home, "source", "notion", "--enabled", "yes", "--interval", "60")
+            status = json.loads((paths.session_work / "setup.json").read_text())
+            self.assertTrue(status["complete"])
+            self.assertEqual(config_mod.load(paths.config_file).enabled_sources(),
+                             ["gmail", "linear", "notion", "slack"])
 
 
 class SessionTest(unittest.TestCase):

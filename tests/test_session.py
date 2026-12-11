@@ -37,6 +37,13 @@ def started(paths):
     return command
 
 
+def closed(paths):
+    """The session's agent CLI has exited: its pid belongs to no running process."""
+    proc = subprocess.Popen([sys.executable, "-c", ""])
+    proc.wait()
+    session.update_state(paths, lambda state: state.update(pid=proc.pid))
+
+
 def option(command, name):
     return command[command.index(name) + 1]
 
@@ -125,17 +132,35 @@ class StartTest(unittest.TestCase):
         with TempHome() as home:
             paths, cfg = setup(home)
             first = option(started(paths), "--session-id")
+            session.on_end(paths, cfg, event(paths))
             again = started(paths)  # no turn ended yet: nothing to resume
             self.assertNotIn("--resume", again)
             session.on_stop(paths, cfg, event(paths))
+            closed(paths)
             resumed = started(paths)
             self.assertEqual(option(resumed, "--resume"), option(again, "--session-id"))
             self.assertNotEqual(first, option(again, "--session-id"))
             self.assertTrue(session.load_state(paths)["resumed"])
 
             session.update_state(paths, lambda state: state.update(day="2000-01-01"))
+            closed(paths)
             tomorrow = started(paths)
             self.assertNotIn("--resume", tomorrow)
+
+    def test_a_second_start_while_the_session_is_open_is_refused(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            started(paths)
+            record_create(paths)
+            before = session.load_state(paths)
+            said = []
+            self.assertEqual(session.start(paths, execute=lambda *a: self.fail("started"), out=said.append), 1)
+            self.assertIn("already running in another terminal", said[-1])
+            self.assertEqual(session.load_state(paths), before)
+            write_result(paths, fixture("check-script.json")["structured"])
+            self.assertEqual(session.on_stop(paths, cfg, event(paths))[0], 0)
+            gmail = [i for i in Store(paths).load_items()["items"] if i["source"] == "gmail"][0]
+            self.assertEqual(gmail["draft"]["gmail_draft_id"], "r0000001")
 
     def test_with_no_source_ready_the_session_still_starts_for_the_setup(self):
         with TempHome() as home:
@@ -246,6 +271,7 @@ class HookTest(unittest.TestCase):
             started(paths)
             record_create(paths, "r0000006", "t0000006")
             session.update_state(paths, lambda state: state.update(day="2000-01-01"))
+            closed(paths)
             started(paths)
             logged = [json.loads(line) for line in paths.events_file.read_text().splitlines()]
             self.assertIn(("unshown_draft", "r0000006"), [(e["event"], e.get("draft")) for e in logged])

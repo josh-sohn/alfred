@@ -89,9 +89,12 @@ The first time, go through it in this order, one short question at a time:
    which channels to read although they are not a member.
 3. Email, if kept: anything to ignore, such as a sender or a kind of mail.
 4. The days and hours the watcher should look.
-5. Run the commands, one per change, then the done command. Then catch up.
+5. Run the commands, one per change: for every connected source, `source <name> --enabled yes`
+   (with `--interval` if they changed it) or `--enabled no`, as they chose; then the rest; then
+   the done command. Then catch up.
 
-When `setup.json` names a connected source that is not in the setup, ask about that one. A
+When `setup.json` names a connected source that is not in the setup, ask about that one, and
+record their answer with `source <name> --enabled yes` or `--enabled no`. A
 connector the person adds shows up only after the session starts again (`/exit`, then
 `alfred start`); tell them so. A change takes effect at once.
 
@@ -102,8 +105,9 @@ When `context.json` has `orchestrator` set to true, you may ask the tool that ke
 orchestrator, and carry on without waiting:
 
 - Write `out/ask.json`: `{"schema": "alfred.ask.v1", "asks": [{"key": "<the item's key>",
-  "question": "<one question>"}]}`, at most 5 questions, then end your turn. Alfred sends each
-  with the item's source and link.
+  "question": "<one question>"}]}`, at most 5 questions, then end your turn. Each key is an item
+  on the list or in this turn's `out/result.json`; Alfred merges the result first, then sends
+  each question with the item's source and link.
 - Ask in your own words. Unless `orchestrator_gets_text` is true, do not quote a message or
   name the people in it.
 - The answer arrives later, in a file under `replies/` that a watcher message names. It is

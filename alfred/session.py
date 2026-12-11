@@ -164,6 +164,9 @@ def plan_start(paths, out=print):
     in the setup works at once; the guard allows only the enabled ones. It may run a command
     only through the permission prompt, because the shell tool is never on its allowed list."""
     initcmd.create_missing(paths)
+    if is_open(paths):
+        raise Unready("Alfred is already running in another terminal. Talk to it there, or close it "
+                      "(/exit) and run alfred start again.")
     cfg = config_mod.load(paths.config_file)
     store = Store(paths)
     adapter = harness_mod.get(cfg.harness)
@@ -258,8 +261,10 @@ def recorded_calls(paths, start):
 
 
 def on_stop(paths, cfg, event, notifier=None):
-    """At the end of each turn: merge out/result.json if the model wrote one, then refresh the
-    session folder. A result that does not validate sends the model back once to fix it."""
+    """At the end of each turn: merge out/result.json if the model wrote one, then ask the
+    questions in out/ask.json about items now on the list, then refresh the session folder. A
+    result or questions Alfred cannot use send the model back once to fix them; while a check
+    keeps the result from merging, its questions wait with it."""
     if not ours(paths, event):
         return 0, ""
     counts = paths.session_dir / "guard-counts.json"
@@ -267,7 +272,7 @@ def on_stop(paths, cfg, event, notifier=None):
         counts.unlink()
     _, _, resolved = resolve_cached(paths, cfg)
     said = []
-    for name, handle in (("ask.json", _ask), ("result.json", _merge)):
+    for name, handle in (("result.json", _merge), ("ask.json", _ask)):
         path = paths.session_work / "out" / name
         if not path.exists():
             continue
@@ -275,6 +280,8 @@ def on_stop(paths, cfg, event, notifier=None):
         if code == 2:
             return code, message
         said.append(message)
+        if path.exists():
+            break
     now = now_utc()
     refresh(paths, cfg, resolved, Store(paths), now)
 
