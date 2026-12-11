@@ -312,6 +312,11 @@ class TalkAboutItemTest(unittest.TestCase):
             _, app = app_for(home, conversation=conversation)
             press(app, "down", "enter", "t", "r", "enter")
             self.assertEqual((app.screen, len(conversation.sent)), ("talk_item", 1))
+            app.handle(("said", "Alfred could not use the session's result: upsert is missing."))
+            app.handle(("turn_end", ("item", True, "Redrafted. Type r and press enter.")))
+            self.assertIn("could not use the session's result: upsert is missing.", screen(app))
+            press(app, "r", "enter")
+            self.assertEqual((app.screen, len(conversation.sent)), ("talk_item", 2))
             press(app, "esc")
             self.assertEqual(app.screen, "item")
 

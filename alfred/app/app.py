@@ -454,9 +454,11 @@ class App:
         if not text:
             return
         if self.proposal is not None and text in ("y", "n"):
+            self.talk_input = ""
             if self.answerable():
-                self.talk_input = ""
                 self.decide(text == "y")
+            else:
+                self.say("A new change is showing. Type y or n again.", "warn")
             return
         if not self.session_ready():
             self.say(self.session_note(), "warn")
@@ -512,12 +514,14 @@ class App:
     def item_says(self, item_id, who, value) -> int:
         said = self.item_talk.setdefault(item_id, [])
         said.append((who, value))
-        del said[:-TRANSCRIPT_LIMIT]
+        if self.talking is None:
+            del said[:-TRANSCRIPT_LIMIT]
         return len(said) - 1
 
     def add(self, who, text) -> None:
         self.transcript.append((who, text))
-        del self.transcript[:-TRANSCRIPT_LIMIT]
+        if self.streaming is None:
+            del self.transcript[:-TRANSCRIPT_LIMIT]
 
     # Setup changes the session proposed, each run only on y.
 
@@ -633,6 +637,7 @@ class App:
             self.watching = False
             self.redrafting = None
             self.talking = None
+            self.streaming = None
             self.say("Alfred's session ended: %s" % self.exited, "warn")
         elif name == "watch_news":
             self.add("note", value.replace("Alfred watcher: ", "").split(". Read")[0])
@@ -687,7 +692,7 @@ class App:
         turn, self.talking = self.talking, None
         if turn["reply"] is None and text:
             self.item_says(turn["id"], "alfred", text)
-        self.said = []  # the merge's summary: the redraft below says what changed for this item
+        said, self.said = self.said, []
         self.reload()
         if not ok:
             self.item_says(turn["id"], "note", "Alfred could not finish that: %s" % (
@@ -696,6 +701,9 @@ class App:
         if row is not None and redraft.shown_mail(row.item) != turn["before"]:
             self.item_says(turn["id"], "redraft", copy.deepcopy(row.item))
             self.talk_redraft = row.id
+        else:
+            for line in said:
+                self.item_says(turn["id"], "note", line)
         self.take_proposals()
 
     def turn_end(self, kind, ok, text) -> None:
@@ -712,7 +720,7 @@ class App:
         if not ok:
             self.say("Alfred could not finish that: %s" % (text or "the turn failed")[:200], "warn")
         elif kind == "change":
-            self.redrafted(text)
+            self.redrafted(" ".join(said) or text)
         elif kind in ("start", "watcher") and self.screen != "talk":
             line = (text.strip().split("\n") or [""])[0] or (said[-1] if said else "")
             if line:
@@ -721,7 +729,8 @@ class App:
             self.redrafting = None
         self.take_proposals()
 
-    def redrafted(self, text) -> None:
+    def redrafted(self, why) -> None:
+        """The session's redraft turn ended: show the new draft, or why there is none."""
         if not self.redrafting:
             return
         item_id, before = self.redrafting
@@ -730,7 +739,7 @@ class App:
             self.say("That item left the list while Alfred redrafted it.", "warn")
             return
         if redraft.shown_mail(row.item) == before:
-            self.say("The draft did not change. %s" % (text.strip().split("\n") or [""])[0], "warn")
+            self.say("The draft did not change. %s" % why.strip().split("\n")[0], "warn")
             return
         if self.screen in ("respond", "item") and self.open_id == item_id:
             self.screen = "respond"

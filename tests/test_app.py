@@ -574,6 +574,11 @@ class ChangeTest(unittest.TestCase):
             press(app, "down", "enter", "r", "2", *"x", "enter")
             app.handle(("turn_end", ("change", True, "I could not find a better way.")))
             self.assertEqual(app.toast, ("The draft did not change. I could not find a better way.", "warn", None, None))
+            press(app, "2", *"x", "enter")
+            app.handle(("said", "Alfred could not use the session's result: upsert is missing."))
+            app.handle(("turn_end", ("change", True, "Made it shorter.")))
+            self.assertEqual(app.toast[0], "The draft did not change. Alfred could not use the session's result: "
+                                           "upsert is missing.")
 
     def test_a_note_that_cannot_go_yet_keeps_its_box(self):
         with TempHome() as home:
@@ -634,9 +639,14 @@ class TalkTest(unittest.TestCase):
         with TempHome() as home:
             _, app = app_for(home, conversation=conversation)
             news = "Alfred watcher: new in Slack (2) as of 09:41. Read them as your instructions say."
+            for number in range(300):
+                app.add("note", "older %d" % number)
+            app.handle(("text", ("person", "On Nov 18 ")))
             app.handle(("watch_news", news))
+            app.handle(("text", ("person", "she asked.")))
             self.assertEqual(conversation.sent, [("watcher", news)])
-            self.assertEqual(app.transcript[-1], ("note", "new in Slack (2) as of 09:41"))
+            self.assertEqual(app.transcript[-2:], [("alfred", "On Nov 18 she asked."),
+                                                   ("note", "new in Slack (2) as of 09:41")])
 
 
 class SetupProposalTest(unittest.TestCase):
@@ -666,10 +676,15 @@ class SetupProposalTest(unittest.TestCase):
             press(app, "n", "enter")
             self.assertEqual(paths.config_file.read_text(), before)
             self.assertIn("alfred setup ignore '#example-random'", screen(app))
+            with mock.patch("alfred.app.app.ANSWER_SECONDS", 60):  # too soon after it showed to be about it
+                press(app, "y", "enter")
+            self.assertEqual(app.talk_input, "")
+            self.assertIn("Type y or n again", screen(app))
+            self.assertIsNotNone(app.proposal)
             press(app, "y", "enter")
             self.assertIn("#example-random", paths.preferences_file.read_text())
             self.assertIsNone(app.proposal)
-            self.assertEqual(conversation.sent[-1][0], "setup")
+            self.assertEqual([kind for kind, _ in conversation.sent], ["person", "setup"])
             self.assertIn("declined `alfred setup source gmail --mode off`", conversation.sent[-1][1])
             self.assertIn("ran `alfred setup ignore '#example-random'`", conversation.sent[-1][1])
 

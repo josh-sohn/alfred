@@ -89,7 +89,7 @@ new items join the list.
 
 **Talking to Alfred.** **t** opens a drawer to ask anything. On an open item, ask for more or a
 deeper dive: Alfred says where it looked, answers with links, and redrafts if that changes the
-reply. **r** then responds with the new draft.
+reply. Then type **r** and press enter to respond with the new draft.
 
 ![Talking about an item: Alfred looked in Linear and Notion, answered with links, and redrafted](docs/screens/talk-item.png)
 

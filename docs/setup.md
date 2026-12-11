@@ -66,7 +66,8 @@ Alfred opens its talk drawer and walks you through the setup, one short question
 5. **Your name.** How Alfred addresses you.
 
 Each answer is shown as one exact command, such as `alfred setup ignore '#example-random'`.
-Press **y** to run it or **n** to decline. Alfred never changes your setup without that **y**.
+Type **y** to run it or **n** to decline, then press enter. Alfred never changes your setup
+without that **y**.
 
 ## 7. Tune your sources
 
