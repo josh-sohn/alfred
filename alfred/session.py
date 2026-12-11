@@ -24,7 +24,8 @@ import shlex
 import sys
 import uuid
 
-from alfred import check
+from alfred import check, initcmd, setup
+from alfred import config as config_mod
 from alfred import harness as harness_mod
 from alfred.harness import ToolCall
 from alfred.paths import REPO_DIR
@@ -83,16 +84,26 @@ def resolve_cached(paths, cfg):
 
 
 def guard_rules(adapter, paths, resolved) -> dict:
-    """The session reads its own folder, writes only out/, and calls the read and draft tools
-    of the enabled sources, with each draft tool's own argument rules."""
+    """The session reads its own folder, writes only out/, calls the read and draft tools of the
+    enabled sources with each draft tool's own argument rules, and runs only `alfred setup`."""
     work = paths.session_work
     allow = {adapter.READ_TOOL: {"path_prefix": str(work)},
-             adapter.WRITE_TOOL: {"path_prefix": str(work / "out")}}
+             adapter.WRITE_TOOL: {"path_prefix": str(work / "out")},
+             adapter.SHELL_TOOL: {"command_prefix": setup.command_prefix(),
+                                  "allowed_keys": ["command", "description", "timeout"]}}
     for found in resolved.values():
         allow.update(found.guard_rules("read"))
         allow.update(found.guard_rules("draft"))
     return {"allow": allow, "counter_file": str(paths.session_dir / "guard-counts.json"),
             "log_file": str(paths.session_dir / "guard.log")}
+
+
+def write_guard_rules(paths, cfg, adapter, tools) -> dict:
+    """The rules file the guard reads before each call, so a setup change applies at once."""
+    resolved, _ = check.resolve_enabled(cfg, tools, adapter)
+    rules = guard_rules(adapter, paths, resolved)
+    write_json(paths.session_dir / "guard-rules.json", rules)
+    return rules
 
 
 def recorded_tools(resolved) -> list:
@@ -114,12 +125,25 @@ def refresh(paths, cfg, resolved, store, now) -> None:
         directory.chmod(0o700)
     check.prepare(paths, cfg, resolved, store, now, False, work, extra={
         "orchestrator": bool(cfg.ask_command), "orchestrator_gets_text": cfg.ask_include_text})
+    write_json(work / "setup.json", setup.status(paths, cfg))
 
 
-def start(paths, cfg, execute=None, out=print) -> int:
-    """Prepare the session folder and replace this process with the agent CLI's session."""
+def reconfigure(paths) -> None:
+    """After `alfred setup` changed the setup: apply it to the open session's guard and folder."""
+    if not paths.session_file.exists():
+        return
+    cfg = config_mod.load(paths.config_file)
+    adapter, tools, resolved = resolve_cached(paths, cfg)
+    write_guard_rules(paths, cfg, adapter, tools)
+    refresh(paths, cfg, resolved, Store(paths), now_utc())
+
+
+def start(paths, execute=None, out=print) -> int:
+    """Prepare the session folder and replace this process with the agent CLI's session. On
+    first use this makes the private config from the templates; the session then walks the
+    person through the setup."""
     try:
-        command, work = plan_start(paths, cfg, out)
+        command, work = plan_start(paths, out)
     except Unready as exc:
         out(str(exc))
         return 1
@@ -132,44 +156,49 @@ def _execute(command, cwd):
     os.execvp(command[0], command)
 
 
-def plan_start(paths, cfg, out=print):
+def plan_start(paths, out=print):
     """Everything up to starting the agent CLI: (command, folder to start it in). The process
-    that starts the CLI keeps its pid, which is how the hooks know the session is still open."""
-    paths.ensure()
+    that starts the CLI keeps its pid, which is how the hooks know the session is still open.
+
+    The session may call the read and draft tools of every connected source, so turning one on
+    in the setup works at once; the guard allows only the enabled ones. It may run a command
+    only through the permission prompt, because the shell tool is never on its allowed list."""
+    initcmd.create_missing(paths)
+    cfg = config_mod.load(paths.config_file)
     store = Store(paths)
     adapter = harness_mod.get(cfg.harness)
     problem = adapter.available()
     if problem:
         raise Unready("Cannot start Alfred: %s." % problem)
     run_dir = check.new_run_dir(paths, "start")
-    tools, error = check.tool_list(paths, cfg, adapter, run_dir)
+    tools, error = check.tool_list(paths, cfg, adapter, run_dir, refresh=True)
     check.prune_runs(paths)
     if error:
         raise Unready("Cannot start Alfred: %s." % error)
     resolved, problems = check.resolve_enabled(cfg, tools, adapter)
     for name, issues in sorted(problems.items()):
         out("%s is not ready: %s" % (name, "; ".join(issues)))
-    if not resolved:
-        raise Unready("No source is ready: run `alfred doctor`.")
+    reachable = setup.connected(cfg, tools, adapter)
     now = now_utc()
     state = _begin(paths, now)
     refresh(paths, cfg, resolved, store, now)
-    rules_path = paths.session_dir / "guard-rules.json"
-    rules = guard_rules(adapter, paths, resolved)
-    write_json(rules_path, rules)
+    rules = write_guard_rules(paths, cfg, adapter, tools)
     from alfred.watcher import HOOK_TIMEOUT_SECONDS
 
-    settings = adapter.session_settings(rules_path, {
+    settings = adapter.session_settings(paths.session_dir / "guard-rules.json", {
         "stop": (hook_command("stop"), STOP_TIMEOUT_SECONDS),
         "wake": (hook_command("wake"), HOOK_TIMEOUT_SECONDS),
-        "record": (hook_command("record"), recorded_tools(resolved)),
+        "record": (hook_command("record"), recorded_tools(reachable)),
         "end": hook_command("end"),
     })
-    deny = sorted(t for t in tools if adapter.is_connection_tool(t) and t not in rules["allow"])
+    allow = set(rules["allow"]) - {adapter.SHELL_TOOL}
+    for found in reachable.values():
+        allow.update(found.tools("read") + found.tools("draft"))
+    deny = sorted(t for t in tools if adapter.is_connection_tool(t) and t not in allow)
     hhmm = now.astimezone().strftime("%H:%M")
     command = adapter.session_command(
         (RESUME_PROMPT if state["resumed"] else START_PROMPT) % hhmm,
-        allow=sorted(rules["allow"]), deny=deny, settings=settings,
+        allow=sorted(allow), deny=deny, settings=settings,
         system_prompt=(REPO_DIR / "instructions" / "session.md").read_text(encoding="utf-8"),
         session_id=state["session_id"], resume=state["resumed"], model=cfg.model)
     store.event("session_start", resumed=state["resumed"], sources=sorted(resolved))

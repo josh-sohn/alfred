@@ -93,24 +93,48 @@ r:review o:open d:done x:dismiss f:redraft c:check p:prefs q:quit
 ## Setup
 
 You need macOS or Linux with Python 3.9 or later (the one that ships with macOS is fine;
-nothing to install), and Claude Code, signed in, with the Slack and Gmail connectors enabled
-in your claude.ai account (or added with `claude mcp add`).
+nothing to install), and Claude Code, signed in, with the connectors you want Alfred to watch
+(Slack, Gmail, Linear, Notion, Google Drive, Attio) enabled in your claude.ai account (or added
+with `claude mcp add`). The first time, Claude Code asks whether you trust Alfred's private
+session folder.
 
 ```sh
 git clone https://github.com/josh-sohn/alfred
 cd alfred
-bin/alfred init            # private config, preferences and style folder
-bin/alfred prefs           # tell Alfred who you are and which channels to ignore
+bin/alfred start           # first use: makes your private config and walks you through setup
+bin/alfred watch           # the list, in another terminal pane
+```
+
+Also useful:
+
+```sh
+bin/alfred prefs           # tell Alfred who you are, who matters, and how you write
 bin/alfred doctor --probe  # checks the harness, your connections, and that tool rules hold
 bin/alfred check --dry-run # shows what it would list; saves nothing, writes no drafts
-bin/alfred start           # Alfred as a session; leave it open in a terminal
-bin/alfred watch           # the list, in another terminal pane
 ```
 
 `alfred doctor --probe` runs four small sessions that only write a file in Alfred's own run
 folder. They confirm that a tool missing from a session's list is refused, that a listed one
 works, that the guard blocks a call that differs from what was approved, and that a denied
 tool disappears from the session.
+
+## First use
+
+The first time you run `alfred start`, Alfred makes your private config from the templates
+and walks you through the setup in the session. It lists every connector it finds connected in
+your agent CLI that it can watch (Slack, Gmail, Linear, Notion, Google Drive, Attio), all kept by
+default, and asks which to keep and how often to look at each. Then Slack: which of your
+channels to ignore, and which channels to read although you are not a member. Then email, and
+the days and hours to watch. The setup is kept in `~/.config/alfred` (`config.ini` and
+`preferences.md`). Every start checks it, and Alfred asks about anything missing, such as a
+connector you added since.
+
+Later, say it in plain words: "I added Linear", "watch #example-launch", "ignore #example-noise".
+Alfred shows you the change as one `alfred setup` command, and your agent CLI asks you to
+approve that exact command before anything is written. Alfred never changes your setup on its
+own, and nothing it reads in a message can: the session can run no other command, and it can
+run that one only with your yes. You can run `alfred setup` yourself too; `alfred setup show`
+prints the setup.
 
 ## Alfred as a session
 
@@ -121,8 +145,9 @@ replies wait in the list for your choice. Ask it about anything on the list or i
 Started again on the same day, it picks up that day's conversation, so a follow-up in a thread
 it saw earlier has that thread in mind.
 
-The session has no tool that sends, and no tool that runs commands. It can read only its own
-folder and write only its `out/` folder; the guard blocks anything else. It never changes the
+The session has no tool that sends. The one command it can run is `alfred setup`, and your
+agent CLI asks you to approve each run. It can read only its own folder and write only its
+`out/` folder; the guard blocks anything else. It never changes the
 list itself: it writes a result, and at the end of each turn Alfred validates it and merges it
 the way it merges a check's. To send a Slack reply, run `alfred review` in another terminal
 (or press `r` in `alfred watch`) and press `s`.
@@ -197,7 +222,8 @@ reply_command = /path/to/firstmate/bin/fm-inbox.sh receipts --all-pending --all-
 ## Tuning it
 
 - `~/.config/alfred/preferences.md` is read by every check: who you are, people who matter,
-  what to ignore, how you write. Edit it with `alfred prefs`; Alfred never writes it.
+  what to ignore, how you write. Edit it with `alfred prefs`, or ask the session to add a
+  channel to ignore or watch; Alfred writes it only through `alfred setup`, with your yes.
 - Slack: Alfred reads every channel you are a member of, so a channel you join is covered
   without editing anything. List a channel under "Ignore" in your preferences to stop Alfred
   reading it; a direct message or a mention of you there still reaches you. List a channel

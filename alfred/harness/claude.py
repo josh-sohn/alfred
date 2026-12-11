@@ -8,8 +8,10 @@ Unattended runs use `claude -p` with:
                               anything not listed for the session and checks arguments
   --json-schema               the final answer arrives as result.structured_output
 The session the person starts (`alfred start`) is interactive and uses:
-  --restricted                no tool that runs commands, user and project settings ignored,
-                              file tools confined to the session folder
+  --restricted                user and project settings ignored, file tools confined to the
+                              session folder, and no tool that runs commands except the one
+                              --tools names (the guard lets it run only `alfred setup`, and it
+                              is never on the allowed list, so each run asks the person)
   --tools / --allowedTools / --disallowedTools / --settings
                               as above, with Alfred's own hooks added to the guard
   --append-system-prompt      Alfred's session instructions
@@ -37,6 +39,7 @@ READ_TOOL = "Read"
 WRITE_TOOL = "Write"
 STRUCTURED_TOOL = "StructuredOutput"
 FAST_MODEL = "haiku"  # the fast tier, for the watcher's quick looks
+SHELL_TOOL = "Bash"
 GUARD = Path(__file__).resolve().parent.parent / "guard.py"
 LIST_PROMPT = "Reply with the single word ok. Do not call any tool."
 
@@ -105,7 +108,7 @@ def session_settings(rules_path, hooks) -> str:
 
 
 def session_command(prompt, allow, deny, settings, system_prompt, session_id, resume, model=None,
-                    tools=READ_TOOL + "," + WRITE_TOOL):
+                    tools=",".join((READ_TOOL, WRITE_TOOL, SHELL_TOOL))):
     """The interactive session the person talks to. The opening prompt comes first, because the
     tool-list options take every word that follows them."""
     command = _base_command() + [

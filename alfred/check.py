@@ -63,12 +63,13 @@ def prune_runs(paths, keep=KEEP_RUNS):
         shutil.rmtree(old, ignore_errors=True)
 
 
-def tool_list(paths, cfg, adapter, run_dir):
-    """The harness's full tool list, from the cache or a fresh content-free listing run."""
+def tool_list(paths, cfg, adapter, run_dir, refresh=False):
+    """The harness's full tool list, from the cache or (when it is old, or refresh is set) a
+    fresh content-free listing run."""
     cache = read_json(paths.tools_cache, None)
     fresh = cache and cache.get("harness") == cfg.harness and cache.get("tools") and \
         parse_iso(cache.get("at")) and parse_iso(cache["at"]) > now_utc() - timedelta(days=TOOLS_MAX_AGE_DAYS)
-    if fresh:
+    if fresh and not refresh:
         return cache["tools"], None
     list_dir = run_dir / "list"
     list_dir.mkdir()

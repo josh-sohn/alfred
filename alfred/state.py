@@ -37,21 +37,24 @@ def read_json(path, default):
         return default
 
 
-def write_json(path, data) -> None:
+def write_private(path, text) -> None:
     """Write a private file atomically: readers see the old or the new file, never half of one."""
     path = Path(path)
     tmp = path.with_name(".%s.%d.tmp" % (path.name, os.getpid()))
     fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, indent=2, sort_keys=True, ensure_ascii=False)
-            handle.write("\n")
+            handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(str(tmp), str(path))
     finally:
         if tmp.exists():
             tmp.unlink()
+
+
+def write_json(path, data) -> None:
+    write_private(path, json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
 
 
 def append_jsonl(path, entry) -> None:

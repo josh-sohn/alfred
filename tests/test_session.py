@@ -26,10 +26,10 @@ def setup(home):
     return paths, config_mod.load(paths.config_file)
 
 
-def started(paths, cfg):
+def started(paths):
     """Run `alfred start` up to the point of starting the CLI; return the command it would run."""
     calls = []
-    code = session.start(paths, cfg, execute=lambda command, cwd: calls.append((command, cwd)),
+    code = session.start(paths, execute=lambda command, cwd: calls.append((command, cwd)),
                          out=lambda text: None)
     assert code == 0 and len(calls) == 1, code
     command, cwd = calls[0]
@@ -68,10 +68,11 @@ class StartTest(unittest.TestCase):
     def test_start_runs_a_restricted_session_with_no_send_tool(self):
         with TempHome() as home:
             paths, cfg = setup(home)
-            command = started(paths, cfg)
+            command = started(paths)
             self.assertIn("--restricted", command)
-            self.assertEqual(option(command, "--tools"), "Read,Write")
+            self.assertEqual(option(command, "--tools"), "Read,Write,Bash")
             allowed = option(command, "--allowedTools").split(",")
+            self.assertNotIn("Bash", allowed)  # every command asks the person
             denied = option(command, "--disallowedTools").split(",")
             self.assertIn(CREATE, allowed)
             self.assertIn("mcp__claude_ai_Slack__slack_list_user_channels", allowed)
@@ -108,7 +109,7 @@ class StartTest(unittest.TestCase):
     def test_the_session_reads_its_folder_writes_only_out_and_cannot_send(self):
         with TempHome() as home:
             paths, cfg = setup(home)
-            started(paths, cfg)
+            started(paths)
             work = paths.session_work
             self.assertEqual(guard(paths, "Read", {"file_path": str(work / "context.json")}), 0)
             self.assertEqual(guard(paths, "Read", {"file_path": str(paths.items_file)}), 2)
@@ -123,36 +124,46 @@ class StartTest(unittest.TestCase):
     def test_a_second_start_the_same_day_resumes_the_conversation(self):
         with TempHome() as home:
             paths, cfg = setup(home)
-            first = option(started(paths, cfg), "--session-id")
-            again = started(paths, cfg)  # no turn ended yet: nothing to resume
+            first = option(started(paths), "--session-id")
+            again = started(paths)  # no turn ended yet: nothing to resume
             self.assertNotIn("--resume", again)
             session.on_stop(paths, cfg, event(paths))
-            resumed = started(paths, cfg)
+            resumed = started(paths)
             self.assertEqual(option(resumed, "--resume"), option(again, "--session-id"))
             self.assertNotEqual(first, option(again, "--session-id"))
             self.assertTrue(session.load_state(paths)["resumed"])
 
             session.update_state(paths, lambda state: state.update(day="2000-01-01"))
-            tomorrow = started(paths, cfg)
+            tomorrow = started(paths)
             self.assertNotIn("--resume", tomorrow)
 
-    def test_start_refuses_when_no_source_is_ready(self):
+    def test_with_no_source_ready_the_session_still_starts_for_the_setup(self):
         with TempHome() as home:
             paths, cfg = setup(home)
             tools = home.root / "tools.json"
             tools.write_text(json.dumps({"synthetic": True, "tools": [], "servers": []}))
             home.set(FAKE_CLAUDE_TOOLS=str(tools))
             said = []
-            self.assertEqual(session.start(paths, cfg, execute=lambda *a: self.fail("started"),
+            self.assertEqual(session.start(paths, execute=lambda *a: None, out=said.append), 0)
+            self.assertTrue(any("slack is not ready" in line for line in said))
+            status = json.loads((paths.session_work / "setup.json").read_text())
+            self.assertFalse(status["complete"])
+
+    def test_start_refuses_without_the_agent_cli(self):
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            home.set(ALFRED_CLAUDE_BIN="/nonexistent/claude")
+            said = []
+            self.assertEqual(session.start(paths, execute=lambda *a: self.fail("started"),
                                            out=said.append), 1)
-            self.assertIn("No source is ready", said[-1])
+            self.assertIn("Cannot start Alfred", said[-1])
 
 
 class HookTest(unittest.TestCase):
     def test_stop_merges_the_result_like_a_check(self):
         with TempHome() as home:
             paths, cfg = setup(home)
-            started(paths, cfg)
+            started(paths)
             record_create(paths)
             result = fixture("check-script.json")["structured"]
             write_result(paths, result)
@@ -176,7 +187,7 @@ class HookTest(unittest.TestCase):
     def test_a_draft_id_no_create_call_of_the_session_made_is_not_shown(self):
         with TempHome() as home:
             paths, cfg = setup(home)
-            started(paths, cfg)
+            started(paths)
             write_result(paths, fixture("check-script.json")["structured"])
             self.assertEqual(session.on_stop(paths, cfg, event(paths))[0], 0)
             gmail = [i for i in Store(paths).load_items()["items"] if i["source"] == "gmail"][0]
@@ -185,7 +196,7 @@ class HookTest(unittest.TestCase):
     def test_a_result_that_does_not_validate_goes_back_once(self):
         with TempHome() as home:
             paths, cfg = setup(home)
-            started(paths, cfg)
+            started(paths)
             write_result(paths, {"schema": "alfred.result.v1", "sources": []})
             code, message = session.on_stop(paths, cfg, event(paths))
             self.assertEqual(code, 2)
@@ -199,7 +210,7 @@ class HookTest(unittest.TestCase):
     def test_hooks_of_an_older_session_do_nothing(self):
         with TempHome() as home:
             paths, cfg = setup(home)
-            started(paths, cfg)
+            started(paths)
             write_result(paths, fixture("check-script.json")["structured"])
             other = {"session_id": str(uuid.uuid4())}
             self.assertEqual(session.on_stop(paths, cfg, other), (0, ""))
@@ -210,7 +221,7 @@ class HookTest(unittest.TestCase):
     def test_the_draft_limit_holds_per_turn(self):
         with TempHome() as home:
             paths, cfg = setup(home)
-            started(paths, cfg)
+            started(paths)
             draft = {"replyToMessageId": "m0000001", "body": "x"}
             for _ in range(25):
                 self.assertEqual(guard(paths, CREATE, draft), 0)
@@ -221,7 +232,7 @@ class HookTest(unittest.TestCase):
     def test_end_names_a_draft_no_result_showed(self):
         with TempHome() as home:
             paths, cfg = setup(home)
-            started(paths, cfg)
+            started(paths)
             record_create(paths, "r0000005", "t0000005")
             session.on_end(paths, cfg, event(paths, reason="prompt_input_exit"))
             logged = [json.loads(line) for line in paths.events_file.read_text().splitlines()]
@@ -232,7 +243,7 @@ class HookTest(unittest.TestCase):
     def test_the_cli_hook_never_fails_with_exit_2(self):
         with TempHome() as home:
             paths, cfg = setup(home)
-            started(paths, cfg)
+            started(paths)
             paths.config_file.write_text("[alfred]\nharness = other\n")
             proc = subprocess.run([sys.executable, str(REPO / "bin" / "alfred"), "hook", "stop"],
                                   input=json.dumps(event(paths)).encode(), stdout=subprocess.PIPE,
@@ -242,7 +253,7 @@ class HookTest(unittest.TestCase):
     def test_the_cli_hook_sends_a_bad_result_back_with_exit_2(self):
         with TempHome() as home:
             paths, cfg = setup(home)
-            started(paths, cfg)
+            started(paths)
             write_result(paths, {"schema": "something else"})
             proc = subprocess.run([sys.executable, str(REPO / "bin" / "alfred"), "hook", "stop"],
                                   input=json.dumps(event(paths)).encode(), stdout=subprocess.PIPE,

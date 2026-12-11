@@ -12,9 +12,13 @@ harness runs it with `python3 -I`, which ignores the environment and the current
 
 import json
 import os
+import re
 import sys
 
 BLOCK = 2
+# What may follow a command_prefix: words, spaces and a few marks, so the shell sees one command
+# with plain arguments (no ; | & $ ` ( ) < > \ " or new line can start another).
+PLAIN_ARGUMENTS = re.compile(r"[\w .,:#@=+/'-]*")
 
 
 def _block(reason):
@@ -76,6 +80,13 @@ def check(rules, event):
         base = os.path.realpath(prefix)
         if not real or not (real == base or real.startswith(base + os.sep)):
             return _block("%s may only use files inside %s" % (tool, base))
+
+    command_prefix = rule.get("command_prefix")
+    if command_prefix is not None:
+        command = args.get("command") or ""
+        if not command.startswith(command_prefix) or \
+                not PLAIN_ARGUMENTS.fullmatch(command[len(command_prefix):]):
+            return _block("%s may only run %s with plain arguments" % (tool, command_prefix.strip()))
 
     only = rule.get("allowed_keys")
     if only is not None:

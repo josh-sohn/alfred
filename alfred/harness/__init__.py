@@ -16,6 +16,8 @@ An adapter module provides:
   is_connection_tool(name) -> bool          is it an MCP (connection) tool
   READ_TOOL, WRITE_TOOL                     the harness's built-in file tools
   FAST_MODEL                                the model for the watcher's quick looks
+  SHELL_TOOL                                the tool that runs a command, which the session may
+                                            use only for `alfred setup`, after the person's yes
 A new adapter is also added to HARNESSES and get() below.
 """
 

@@ -1,0 +1,236 @@
+"""Alfred's setup: which sources it reads and how often the watcher looks at each, the working
+days and hours, and the Slack channels to ignore or to watch. It lives in config.ini and
+preferences.md in the private config folder.
+
+The session walks the person through it on first use and changes it later when they ask, but
+the session never writes either file. `alfred setup` does, one change per command, and the
+session can run that command only through the agent CLI's permission prompt, which shows the
+person the exact command for them to approve. The guard lets the session run nothing else.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shlex
+
+from alfred import config as config_mod
+from alfred import harness as harness_mod
+from alfred import sources as sources_mod
+from alfred.paths import REPO_DIR
+from alfred.state import read_json, write_private
+
+IGNORE_HEADING = "Ignore"
+WATCH_HEADING = "Watched channels"
+HEADING = re.compile(r"^\s*##\s+(.*?)\s*$")
+SECTION = re.compile(r"^\s*\[([^\]]+)\]\s*$")
+
+
+def command_prefix() -> str:
+    """How the session starts every setup command; the guard allows nothing else to run."""
+    return "%s setup " % shlex.quote(str(REPO_DIR / "bin" / "alfred"))
+
+
+def connected(cfg, tools, adapter) -> dict:
+    """Every source whose tools the agent CLI shows, enabled or not."""
+    found = {}
+    for name, source in sources_mod.load_all().items():
+        pins = cfg.sources[name].tools if name in cfg.sources else {}
+        resolved, _ = sources_mod.resolve(source, tools, adapter, pins)
+        if resolved:
+            found[name] = resolved
+    return found
+
+
+def _letters(text) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(text).lower())
+
+
+def status(paths, cfg) -> dict:
+    """The setup as it stands, from config.ini and the cached tool list, with what is missing."""
+    adapter = harness_mod.get(cfg.harness)
+    cache = read_json(paths.tools_cache, None) or {}
+    found = connected(cfg, cache.get("tools") or [], adapter)
+    known = sources_mod.load_all()
+    missing = [] if cfg.setup_done else ["the setup has not been gone through yet"]
+    rows = []
+    for name, source in sorted(known.items()):
+        if name in found and name not in cfg.listed:
+            missing.append("%s is connected but not in the setup" % source.title)
+        chosen = cfg.sources.get(name)
+        rows.append({"name": name, "title": source.title, "connected": name in found,
+                     "in_setup": name in cfg.listed, "enabled": name in cfg.enabled_sources(),
+                     "interval_minutes": (chosen.interval_minutes if chosen else None) or source.interval_minutes})
+    hints = [_letters(server.get("match")) for source in known.values() for server in source.servers]
+    others = sorted(server.get("name") or "" for server in cache.get("servers") or []
+                    if server.get("status") == "connected"
+                    and not any(hint and hint in _letters(server.get("name")) for hint in hints))
+    return {"complete": not missing, "missing": missing, "sources": rows,
+            "connected_without_source": others, "days": config_mod.format_days(cfg.days),
+            "hours": config_mod.format_hours(cfg.hours), "command": command_prefix().strip()}
+
+
+# Editing the two files, keeping everything else in them as the person wrote it.
+
+def set_option(text, section, key, value) -> str:
+    """config.ini text with `key = value` in [section]: replaced where the key is, else added
+    after the section's last setting, with the section added at the end if it is missing."""
+    lines = text.splitlines()
+    line = "%s = %s" % (key, value)
+    start = next((i for i, row in enumerate(lines)
+                  if SECTION.match(row) and SECTION.match(row).group(1).strip() == section), None)
+    if start is None:
+        return "\n".join(lines + ([""] if lines and lines[-1].strip() else []) + ["[%s]" % section, line]) + "\n"
+    end = next((i for i in range(start + 1, len(lines)) if SECTION.match(lines[i])), len(lines))
+    option = re.compile(r"^%s\s*[=:]" % re.escape(key))
+    last = start
+    for i in range(start + 1, end):
+        if option.match(lines[i]):
+            lines[i] = line
+            return "\n".join(lines) + "\n"
+        if lines[i].strip() and not lines[i].lstrip().startswith(("#", ";")):
+            last = i
+    lines.insert(last + 1, line)
+    return "\n".join(lines) + "\n"
+
+
+def _section_bounds(lines, heading):
+    start = next((i for i, row in enumerate(lines)
+                  if HEADING.match(row) and HEADING.match(row).group(1).lower() == heading.lower()), None)
+    if start is None:
+        return None, None
+    end = next((i for i in range(start + 1, len(lines)) if HEADING.match(lines[i])), len(lines))
+    return start, end
+
+
+def _names(entry, bullet) -> bool:
+    """Is this bullet about this entry? "#launch" names "- #launch: customer reviews"."""
+    entry = entry.strip().lower().lstrip("#")
+    text = bullet.strip()[1:].strip().lower().lstrip("#")
+    return bool(entry) and (text == entry or text.startswith(entry + ":") or text.startswith(entry + " "))
+
+
+def add_entry(text, heading, entry):
+    """preferences.md text with `- entry` under `## heading`; (text, whether it changed)."""
+    lines = text.splitlines()
+    start, end = _section_bounds(lines, heading)
+    if start is None:
+        lines += ([""] if lines and lines[-1].strip() else []) + ["## %s" % heading, "", "- %s" % entry]
+        return "\n".join(lines) + "\n", True
+    bullets = [i for i in range(start + 1, end) if lines[i].lstrip().startswith("-")]
+    if any(_names(entry, lines[i]) for i in bullets):
+        return text, False
+    placeholders = [i for i in bullets if lines[i].strip() == "-"]
+    if placeholders:
+        lines[placeholders[0]] = "- %s" % entry
+    else:
+        at = bullets[-1] + 1 if bullets else max(i for i in range(start, end) if lines[i].strip()) + 1
+        lines[at:at] = ["- %s" % entry] if bullets else ["", "- %s" % entry]
+    return "\n".join(lines) + "\n", True
+
+
+def remove_entry(text, heading, entry):
+    """preferences.md text without the bullets under `## heading` about entry."""
+    lines = text.splitlines()
+    start, end = _section_bounds(lines, heading)
+    if start is None:
+        return text, False
+    drop = {i for i in range(start + 1, end) if lines[i].lstrip().startswith("-") and _names(entry, lines[i])}
+    if not drop:
+        return text, False
+    return "\n".join(row for i, row in enumerate(lines) if i not in drop) + "\n", True
+
+
+# The command.
+
+def _current(path, template) -> str:
+    return path.read_text(encoding="utf-8") if path.exists() else \
+        (REPO_DIR / "templates" / template).read_text(encoding="utf-8")
+
+
+def _write_config(paths, section, values, out) -> int:
+    text = _current(paths.config_file, "config.ini")
+    for key, value in values:
+        text = set_option(text, section, key, value)
+    try:
+        config_mod.loads(text)
+    except config_mod.ConfigError as exc:
+        out("Not changed: %s." % exc)
+        return 1
+    write_private(paths.config_file, text)
+    out("config.ini [%s]: %s" % (section, ", ".join("%s = %s" % pair for pair in values)))
+    return 0
+
+
+def _write_preferences(paths, heading, entry, remove, out) -> int:
+    entry = " ".join(entry.split())
+    if not entry:
+        out("Not changed: say what to add.")
+        return 1
+    text = _current(paths.preferences_file, "preferences.md")
+    text, changed = (remove_entry if remove else add_entry)(text, heading, entry)
+    if not changed:
+        out("Not changed: preferences.md already %s %s under %s." % (
+            "has no" if remove else "has", entry, heading))
+        return 0
+    write_private(paths.preferences_file, text)
+    out("preferences.md, %s: %s %s" % (heading, "removed" if remove else "added", entry))
+    return 0
+
+
+def run(paths, args, out=print) -> int:
+    """One `alfred setup` command: print the setup, or make one change and say exactly what."""
+    from alfred import session
+
+    paths.ensure()
+    if args.action == "show":
+        out(json.dumps(status(paths, config_mod.load(paths.config_file)), indent=2))
+        return 0
+    if args.action == "source":
+        known = sources_mod.load_all()
+        if args.name not in known:
+            out("Not changed: Alfred has no source called %s. It has: %s." % (args.name, ", ".join(sorted(known))))
+            return 1
+        values = [(key, value) for key, value in (("enabled", args.enabled), ("interval_minutes", args.interval))
+                  if value is not None]
+        if not values:
+            out("Not changed: say --enabled yes or no, or --interval MINUTES.")
+            return 1
+        code = _write_config(paths, "source.%s" % args.name, values, out)
+    elif args.action == "hours":
+        values = [(key, value) for key, value in (("days", args.days), ("hours", args.hours)) if value]
+        if not values:
+            out("Not changed: say --days or --hours.")
+            return 1
+        code = _write_config(paths, "schedule", values, out)
+    elif args.action == "done":
+        code = _write_config(paths, "setup", [("done", "yes")], out)
+    else:
+        heading = IGNORE_HEADING if args.action == "ignore" else WATCH_HEADING
+        code = _write_preferences(paths, heading, args.entry, args.remove, out)
+    if code == 0:
+        session.reconfigure(paths)
+    return code
+
+
+def add_parser(sub, func) -> None:
+    """The `alfred setup` command and its actions."""
+    text = "show or change the setup: sources, intervals, hours, Slack channels to ignore or watch"
+    p = sub.add_parser("setup", help=text, description=text)
+    p.set_defaults(func=func)
+    actions = p.add_subparsers(dest="action", metavar="action")
+    actions.required = True
+    actions.add_parser("show", help="print the setup and what is missing, as JSON")
+    p = actions.add_parser("source", help="turn a source on or off, or change its interval")
+    p.add_argument("name")
+    p.add_argument("--enabled", choices=["yes", "no"])
+    p.add_argument("--interval", type=int, metavar="MINUTES")
+    p = actions.add_parser("hours", help="the days and hours the watcher looks")
+    p.add_argument("--days", help="for example mon,tue,wed,thu,fri")
+    p.add_argument("--hours", help="for example 08:00-18:00")
+    for action, about in (("ignore", "a Slack channel ('#name'), sender or kind of message to ignore"),
+                          ("watch", "a Slack channel ('#name') to read though you are not a member")):
+        p = actions.add_parser(action, help=about)
+        p.add_argument("entry")
+        p.add_argument("--remove", action="store_true")
+    actions.add_parser("done", help="record that the setup was gone through")

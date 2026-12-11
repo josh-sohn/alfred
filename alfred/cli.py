@@ -33,9 +33,10 @@ def cmd_init(args, paths):
 
 
 def cmd_doctor(args, paths):
+    from alfred import harness as harness_mod
+    from alfred import setup
     from alfred.check import resolve_enabled
     from alfred.doctor import run_doctor
-    from alfred import harness as harness_mod
 
     cfg = _load(paths)
 
@@ -48,6 +49,8 @@ def cmd_doctor(args, paths):
                 len(found.tools("read")), len(found.tools("draft")), len(found.tools("send"))))
         for name, issues in sorted(problems.items()):
             report.line(False, name, "; ".join(issues))
+        for missing in setup.status(paths, cfg)["missing"]:
+            report.todo("setup", "%s: `alfred start` walks you through it" % missing)
 
     return run_doctor(paths, cfg, probe=args.probe, source_checks=source_checks)
 
@@ -101,9 +104,13 @@ def cmd_watch(args, paths):
 def cmd_start(args, paths):
     from alfred.session import start
 
-    if _need_init(paths):
-        return 1
-    return start(paths, _load(paths))
+    return start(paths)
+
+
+def cmd_setup(args, paths):
+    from alfred.setup import run
+
+    return run(paths, args)
 
 
 def cmd_hook(args, paths):
@@ -238,6 +245,9 @@ def build_parser():
     p.add_argument("--dry-run", action="store_true",
                    help="show what the check would list; save nothing and write no drafts")
     add("start", cmd_start, "start Alfred as a session you talk to; it reads, decides and drafts")
+    from alfred.setup import add_parser as add_setup
+
+    add_setup(sub, cmd_setup)
     p = add("hook", cmd_hook, "used by the session's agent CLI, not by hand")
     p.add_argument("event", choices=["stop", "record", "end", "wake"])
     add("watch", cmd_watch, "the pane: the list, with a key for each action")

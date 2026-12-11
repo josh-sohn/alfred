@@ -110,7 +110,9 @@ class Config:
         self.ask_command = _command(orchestrator, "ask_command")
         self.reply_command = _command(orchestrator, "reply_command")
         self.ask_include_text = _bool(orchestrator.get("include_text"), False)
+        self.setup_done = _bool((parser["setup"] if parser.has_section("setup") else {}).get("done"), False)
         self.sources = {}
+        self.listed = set()  # the sources config.ini has a section for
         for section in parser.sections():
             if not section.startswith("source."):
                 continue
@@ -125,6 +127,7 @@ class Config:
                 raise ConfigError("[%s] interval_minutes must be %d or more"
                                   % (section, MIN_INTERVAL_MINUTES))
             self.sources[name] = SourceConfig(name, _bool(body.get("enabled"), True), tools, interval)
+            self.listed.add(name)
         if not self.sources:
             for name in DEFAULT_SOURCES:
                 self.sources[name] = SourceConfig(name, True, {})
@@ -167,9 +170,14 @@ def _bool(value, default):
     raise ConfigError("%r is not yes or no" % value)
 
 
-def load(path) -> Config:
+def _parser():
     parser = configparser.ConfigParser(interpolation=None)
     parser.optionxform = str  # keep tool names exactly as written
+    return parser
+
+
+def load(path) -> Config:
+    parser = _parser()
     path = Path(path)
     if path.exists():
         try:
@@ -177,3 +185,21 @@ def load(path) -> Config:
         except configparser.Error as exc:
             raise ConfigError(str(exc))
     return Config(parser)
+
+
+def loads(text) -> Config:
+    """The settings a config.ini with this text would give, or ConfigError."""
+    parser = _parser()
+    try:
+        parser.read_string(text)
+    except configparser.Error as exc:
+        raise ConfigError(str(exc))
+    return Config(parser)
+
+
+def format_days(days) -> str:
+    return ", ".join(DAY_NAMES[day] for day in sorted(days))
+
+
+def format_hours(hours) -> str:
+    return "-".join("%02d:%02d" % divmod(minute, 60) for minute in hours)

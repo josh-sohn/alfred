@@ -1,7 +1,8 @@
 # My preferences
 
 Every check reads this file. Write in plain words; short lines work best.
-Alfred reads this file and never writes it.
+Alfred changes it only when you ask it to in the session, and only after you approve the exact
+change.
 
 ## About me
 
