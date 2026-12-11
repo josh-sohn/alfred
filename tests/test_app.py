@@ -485,7 +485,8 @@ class SetupProposalTest(unittest.TestCase):
             self.assertFalse((paths.session_work / "out" / "setup.json").exists())
             self.assertEqual(app.screen, "talk")
             text = screen(app)
-            self.assertIn("SETUP CHANGE  alfred setup source gmail --mode off", text)
+            self.assertIn("SETUP CHANGE", text)
+            self.assertIn("alfred setup source gmail --mode off", text)
             self.assertIn("was not shown", text)
             self.assertEqual(paths.config_file.read_text(), before)
             press(app, *"q", "enter")  # nothing but y or n answers a setup change
@@ -499,6 +500,72 @@ class SetupProposalTest(unittest.TestCase):
             self.assertEqual(conversation.sent[-1][0], "setup")
             self.assertIn("declined `alfred setup source gmail --mode off`", conversation.sent[-1][1])
             self.assertIn("ran `alfred setup ignore '#example-random'`", conversation.sent[-1][1])
+
+
+    def test_a_long_command_is_shown_whole_at_80_columns(self):
+        with TempHome() as home:
+            _, app = app_for(home, conversation=StubConversation())
+            self.propose(home.paths(), [["watch", "#example-launch-readiness-and-rollback-0000"]])
+            app.handle(("turn_end", ("person", True, "One setup change.")))
+            self.assertIn("alfred setup watch '#example-launch-readiness-and-rollback-0000'",
+                          words(screen(app, 80, 26)))
+
+
+class OfferTest(unittest.TestCase):
+    """A yes or no Alfred offers after an action: the question is readable, and yes acts on the
+    item the offer is about, whichever item is open when it comes."""
+
+    def test_yes_acts_on_the_item_the_offer_is_about(self):
+        with TempHome() as home:
+            paths, app = app_for(home)
+            release = threading.Event()
+            written = []
+
+            class Unreadable(Recording):
+                @classmethod
+                def fresh(cls, paths, cfg, item, note, cancel):
+                    release.wait(5)
+                    return actions.Done(
+                        "Nothing changed: Alfred could not read the draft in your mailbox, or it is gone.",
+                        offer=("Write a new draft beside it?", "writing a new draft",
+                               lambda cancel_new: written.append(item["key"]) or actions.Done("Written.")))
+            app.effects = Unreadable
+            for key in ("down", "down", "enter", "r", "2", *"shorter", "enter"):
+                app.key(key)
+            mail_id = app.open_id
+            app.key("esc")
+            app.key("esc")
+            press(app, "up", "enter")  # the Slack item is open when the offer comes
+            release.set()
+            settle(app)
+            bar = screen(app, 80, 26).splitlines()[-1]
+            self.assertIn("Write a new draft beside it?", bar)
+            app.key("y")
+            self.assertEqual(app.worker.item_id, mail_id)
+            settle(app)
+            self.assertEqual(written, [MAIL])
+
+
+class RedraftTrackingTest(unittest.TestCase):
+    def test_a_second_change_waits_for_the_first(self):
+        conversation = StubConversation()
+        with TempHome() as home:
+            _, app = app_for(home, conversation=conversation)
+            press(app, "down", "enter", "r", "2", *"shorter", "enter", "esc", "n", "r", "2")
+            self.assertEqual(app.screen, "respond")
+            self.assertIn("still redrafting another draft", app.toast[0])
+            self.assertEqual(len(conversation.sent), 1)
+
+    def test_a_change_to_the_recipients_alone_is_a_new_draft(self):
+        conversation = StubConversation()
+        with TempHome() as home:
+            paths, app = app_for(home, conversation=conversation)
+            press(app, "down", "down", "enter", "r", "2", *"cc sam", "enter")
+            Store(paths).update_items(lambda doc: merge.find(doc, MAIL)["draft"].update(
+                recipients=["dana@example.com", "sam@example.com"]))
+            app.handle(("turn_end", ("change", True, "Added Sam.")))
+            self.assertIn("new draft", app.toast[0])
+            self.assertIn("sam@example.com", screen(app))
 
 
 class ConversationTest(unittest.TestCase):

@@ -83,7 +83,7 @@ def keys(canvas, state, pairs, note=None) -> None:
     y = canvas.h - 1
     canvas.fill(0, y, canvas.w, 1, "bar")
     if state.confirm:
-        question = "%s %s" % (state.toast[0] if state.toast else "", state.confirm[0])
+        question = "%s %s" % (state.confirm[0], state.toast[0] if state.toast else "")
         x = canvas.runs(1, y, [(" ? ", "brand"), (" " + cut(clean(question), canvas.w - 30), "barlit")])
         canvas.runs(x + 2, y, [(" y ", "cap"), (" yes", "capt"), ("  ", "bar"), (" n ", "cap"), (" no", "capt")])
         return
@@ -608,10 +608,11 @@ def transcript_lines(state, cols) -> list:
                 first = False
         out.append([])
     if state.proposal:
-        out.append([(" " * 12, "drawer"), ("SETUP CHANGE  ", "drawer_a"),
-                    (cut(state.proposal.command, cols - 50), "drawer_b"), ("    ", "drawer"),
-                    (" y ", "drawer_cap"), (" run it   ", "drawer_capt"), (" n ", "drawer_cap"),
-                    (" no", "drawer_capt")])
+        out.append([(" " * 12, "drawer"), ("SETUP CHANGE", "drawer_a")])
+        for line in wrap(clean(state.proposal.command), text_w):
+            out.append([(" " * 12, "drawer"), (line, "drawer_b")])
+        out.append([(" " * 12, "drawer"), (" y ", "drawer_cap"), (" run it   ", "drawer_capt"),
+                    (" n ", "drawer_cap"), (" no", "drawer_capt")])
     return out
 
 

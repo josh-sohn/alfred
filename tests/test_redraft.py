@@ -446,6 +446,17 @@ class CreateShownTest(unittest.TestCase):
             self.assertIn("whom the reply goes to", create(paths, cfg, store.load_items()["items"][0]).message)
             self.assertEqual(runs(paths, "redraft-write"), [])
 
+    def test_hidden_characters_in_the_recipients_or_subject_are_not_created(self):
+        from alfred.redraft import create
+
+        with TempHome() as home:
+            paths, cfg, store, _ = self.unwritten(home)
+            for change in ({"recipients": ["pat@exam\u200bple.com"]}, {"subject": "Re: Sync\u202e next week"}):
+                store.update_items(lambda doc: doc["items"][0]["draft"].update(
+                    dict({"recipients": SHOWN_ARGS["to"], "subject": SHOWN_ARGS["subject"]}, **change)))
+                self.assertIn("cannot show", create(paths, cfg, store.load_items()["items"][0]).message)
+            self.assertEqual(runs(paths, "redraft-write"), [])
+
 
 class AppAndShellTest(unittest.TestCase):
     def test_changing_a_draft_in_the_mailbox_offers_a_new_one_when_it_cannot_be_read(self):

@@ -17,7 +17,7 @@ import os
 import queue
 
 from alfred import config as config_mod
-from alfred import desktop, herdr, merge, setup
+from alfred import desktop, herdr, merge, redraft, setup
 from alfred.app import actions, art, model, views
 from alfred.state import Store, iso, now_utc
 
@@ -78,9 +78,9 @@ class App:
         self.proposals = []
         self.answered = []  # what became of each setup change, for the session
         self.toast = None  # (text, "ok" | "warn", the command it ran or None)
-        self.confirm = None  # (question, label, action) waiting for y or n
+        self.confirm = None  # (question, label, action, item id) waiting for y or n
         self.worker = None
-        self.redrafting = None  # (item id, the draft text before) while the session redrafts
+        self.redrafting = None  # (item id, the draft as shown before) while the session redrafts
         self.exited = None  # why the session ended, once it has
         self.watching = conversation is not None
         self.witty_turn = 0
@@ -165,11 +165,11 @@ class App:
         if key == "resize":
             return True
         if self.confirm is not None:
-            question, label, action = self.confirm
+            question, label, action, item_id = self.confirm
             if key in ("y", "n", "esc"):
                 self.confirm = None
                 if key == "y":
-                    self.run(label, self.open_id, action)
+                    self.run(label, item_id, action)
             return True
         self.toast = None
         handler = {"list": self._list_key, "sources": self._sources_key, "item": self._item_key,
@@ -304,8 +304,11 @@ class App:
         if self.worker is not None and self.worker.item_id == row.id:
             self.say("Still working on this one: %s." % self.worker.label, "warn")
             return True
-        if self.redrafting and self.redrafting[0] == row.id and key != "2":
+        if self.redrafting and self.redrafting[0] == row.id:
             self.say("Alfred is still redrafting; the new text will show here first.", "warn")
+            return True
+        if self.redrafting and key == "2":
+            self.say("Alfred is still redrafting another draft; change this one once that shows.", "warn")
             return True
         if key == "2":
             self.screen = "change"
@@ -359,7 +362,7 @@ class App:
             self.run("writing a fresh draft", row.id,
                      lambda cancel: self.effects.fresh(self.paths, self.cfg, item, note, cancel))
             return
-        self.redrafting = (row.id, draft.get("text") or "")
+        self.redrafting = (row.id, redraft.shown_mail(row.item))
         self.conversation.send("change", "Alfred app: change the draft for %s (%s): %s" % (
             row.id, row.item["key"], note))
         self.say("Alfred is redrafting with your note; the new text shows here before anything goes.")
@@ -450,7 +453,7 @@ class App:
         self.talk_scroll = 0
         self.item_says(row.id, "you", text)
         self.talking = {"id": row.id, "number": row.number, "tools": [], "looked": None, "reply": None,
-                        "before": (row.item.get("draft") or {}).get("text") or ""}
+                        "before": redraft.shown_mail(row.item)}
         self.conversation.send("item", "Alfred app: talk about item %s (%s), #%d on the checklist: %s" % (
             row.id, row.item["key"], row.number, text))
 
@@ -582,11 +585,14 @@ class App:
         elif name == "action_done":
             worker, done = value
             self.worker = None
+            row = next((r for r in self.rows if r.id == worker.item_id), None)
             if done.offer is not None:
-                self.confirm = done.offer
+                question, label, action = done.offer
+                if row is not None:
+                    question = "#%d: %s" % (row.number, question)
+                self.confirm = (question, label, action, worker.item_id)
                 self.say(done.message, "warn")
                 return
-            row = next((r for r in self.rows if r.id == worker.item_id), None)
             if row is None:
                 self.reload()
                 self.say(done.message, "ok" if worker.item_id is None or done.closed else "warn")
@@ -626,7 +632,7 @@ class App:
             self.item_says(turn["id"], "note", "Alfred could not finish that: %s" % (
                 text or "the turn failed")[:200])
         row = next((r for r in self.rows if r.id == turn["id"]), None)
-        if row is not None and ((row.item.get("draft") or {}).get("text") or "") != turn["before"]:
+        if row is not None and redraft.shown_mail(row.item) != turn["before"]:
             self.item_says(turn["id"], "redraft", copy.deepcopy(row.item))
             self.talk_redraft = row.id
         self.take_proposals()
@@ -664,7 +670,7 @@ class App:
         if row is None:
             self.say("That item left the list while Alfred redrafted it.", "warn")
             return
-        if ((row.item.get("draft") or {}).get("text") or "") == before:
+        if redraft.shown_mail(row.item) == before:
             self.say("The draft did not change. %s" % (text.strip().split("\n") or [""])[0], "warn")
             return
         if self.screen in ("respond", "change", "item") and self.open_id == item_id:

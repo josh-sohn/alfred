@@ -37,7 +37,7 @@ from alfred.jsonschema import load_schema, validate
 from alfred.paths import REPO_DIR
 from alfred.send import let_through
 from alfred.state import Busy, DirLock, Hangup, Store, iso, now_utc, read_json, write_json
-from alfred.text import draft_text, has_open_question
+from alfred.text import clean, draft_text, has_open_question
 
 PROMPT = ("Read ./REDRAFT.md in this folder and follow it exactly. Return only the JSON result it "
           "describes.")
@@ -407,6 +407,9 @@ def create(paths, cfg, shown, cancel=None) -> RedraftResult:
     recipients, reply_to, subject, text = shown_mail(item)
     if has_open_question(text):
         return RedraftResult("error", "The draft still has a question for you. Change it first.")
+    if subject != clean(subject) or any(r != clean(r) for r in recipients):
+        return RedraftResult("error", "Not created: the recipients or subject hold characters the screen "
+                                      "cannot show. Change the message to fix it.")
     if not reply_to or not recipients or not all(EMAIL.fullmatch(r) for r in recipients):
         return RedraftResult("error", "Not created: Alfred does not know whom the reply goes to or "
                                       "which message it answers. Change the message to fix it.")
