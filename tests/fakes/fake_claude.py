@@ -3,7 +3,9 @@
 It emits Claude Code's stream-json events and enforces the same rules the real CLI showed in
 content-free probes: a tool removed by --disallowedTools is absent, a call that needs approval
 and is not in --allowedTools is denied (nobody can approve), and every PreToolUse hook from
---settings runs before a call and blocks it on exit code 2.
+--settings runs before a call and blocks it on exit code 2. A hook's "allow" decision approves
+the call; its "ask" needs the person, so here, unattended, the call is denied. A Bash call that
+runs is run by the shell, and its output is the answer.
 
 FAKE_CLAUDE_TOOLS   JSON file with "tools" and "servers" the session can see
 FAKE_CLAUDE_SCRIPT  JSON file: {"steps": [{"tool", "input", "response", "error", "die", "pause"}],
@@ -66,6 +68,8 @@ def emit(event):
 
 
 def run_hooks(settings, tool, tool_input):
+    """(why the call is blocked or None, the hooks' permission decision or None)."""
+    decision = None
     for entry in ((settings or {}).get("hooks") or {}).get("PreToolUse") or []:
         if not re.fullmatch(entry.get("matcher") or ".*", tool):
             continue
@@ -74,8 +78,11 @@ def run_hooks(settings, tool, tool_input):
                 {"tool_name": tool, "tool_input": tool_input}).encode(), stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE)
             if proc.returncode == 2:
-                return proc.stderr.decode(errors="replace").strip()
-    return None
+                return proc.stderr.decode(errors="replace").strip(), None
+            if proc.returncode == 0 and proc.stdout.strip():
+                output = json.loads(proc.stdout)
+                decision = (output.get("hookSpecificOutput") or {}).get("permissionDecision") or decision
+    return None, decision
 
 
 def substitute(value, cwd):
@@ -133,13 +140,13 @@ def main():
         if tool not in visible:
             result, error = "No such tool available: %s" % tool, True
         else:
-            blocked = run_hooks(opts["settings"], tool, tool_input)
-            auto = tool in AUTO_ALLOWED or (
+            blocked, decision = run_hooks(opts["settings"], tool, tool_input)
+            auto = decision == "allow" or tool in AUTO_ALLOWED or (
                 tool == "Read" and os.path.realpath(tool_input.get("file_path", "")).startswith(cwd))
             if blocked:
                 result, error = "PreToolUse:%s hook error: %s" % (tool, blocked), True
                 denials.append({"tool_name": tool, "tool_input": tool_input})
-            elif not auto and tool not in opts["allowed"]:
+            elif decision == "ask" or (not auto and tool not in opts["allowed"]):
                 result, error = "Permission for this tool use was denied.", True
                 denials.append({"tool_name": tool, "tool_input": tool_input})
             else:
@@ -154,6 +161,10 @@ def main():
                 elif tool == "Read":
                     with open(tool_input["file_path"]) as handle:
                         result = handle.read()
+                elif tool == "Bash":
+                    proc = subprocess.run(tool_input["command"], shell=True, cwd=cwd,
+                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                    result, error = proc.stdout.decode(errors="replace"), proc.returncode != 0
                 else:
                     result = step.get("response", "ok")
                     error = bool(step.get("error"))

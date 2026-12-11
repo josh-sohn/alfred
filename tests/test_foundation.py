@@ -107,6 +107,29 @@ class ConfigTest(unittest.TestCase):
             config_mod.loads("[source.drive]\nmode = sometimes\n")
         self.assertIn("watched, lookup, off", str(caught.exception))
 
+    def test_a_source_read_through_a_command(self):
+        cfg = config_mod.loads("[source.attio]\nmode = lookup\n"
+                               "command = /opt/example/reader --profile 'two words'\n"
+                               "subcommands = search, record; notes\n")
+        attio = cfg.sources["attio"]
+        self.assertEqual(attio.command, ["/opt/example/reader", "--profile", "two words"])
+        self.assertEqual(attio.subcommands, ("search", "record", "notes"))
+        self.assertIsNone(config_mod.loads("[source.drive]\nmode = lookup\n").sources["drive"].command)
+        for text, said in (
+                ("[source.attio]\ncommand = /opt/example/reader\nsubcommands = search\n", "only be looked up"),
+                ("[source.attio]\nmode = lookup\ncommand = /opt/example/reader\n", "needs subcommands"),
+                ("[source.attio]\nmode = lookup\nsubcommands = search\n", "needs a command"),
+                ("[source.attio]\nmode = lookup\ncommand = /opt/example/reader\nsubcommands = search|rm\n",
+                 "not one plain word"),
+                ("[source.attio]\nmode = lookup\ncommand = /opt/example/reader\nsubcommands = a b\n",
+                 "not one plain word"),
+                ("[source.attio]\nmode = lookup\ncommand = 'unclosed\nsubcommands = search\n",
+                 "not a command line")):
+            with self.subTest(text=text):
+                with self.assertRaises(config_mod.ConfigError) as caught:
+                    config_mod.loads(text)
+                self.assertIn(said, str(caught.exception))
+
     def test_bad_values_are_config_errors(self):
         cases = [
             ("[alfred]\ncheck_timeout_minutes = soon\n", "check_timeout_minutes", "soon"),

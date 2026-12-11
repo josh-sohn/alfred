@@ -143,9 +143,9 @@ Later, say it in plain words: "I added Linear", "only look things up in Drive",
 Alfred shows you the change as one `alfred setup` command, and your agent CLI asks you to
 approve that exact command before anything is written. It asks even in a permission mode that
 approves commands by itself, such as auto mode: Alfred's guard puts every `alfred setup` run to
-you. Alfred never changes your setup on its
-own, and nothing it reads in a message can: the session can run no other command, and it can
-run that one only with your yes. You can run `alfred setup` yourself too; `alfred setup show`
+you. Alfred never changes your setup on its own, and nothing it reads in a message can: the
+only other commands the session can run are the read-only lookup commands you named yourself,
+and it can run `alfred setup` only with your yes. You can run `alfred setup` yourself too; `alfred setup show`
 prints the setup.
 
 ## Watched, lookup only, or off
@@ -162,6 +162,29 @@ Each source is in one of three modes (`mode` in its `[source.<name>]` section of
   the session. Drive, Notion and Attio can be in lookup mode.
 - **off**: Alfred does not use it at all.
 
+### Looking up through a local command
+
+A source in lookup mode can be read through a command on your own machine instead of the
+connector in your agent CLI, for example a small reader that uses another account's read-only
+key. Name it in that source's section of `config.ini`, with the subcommands Alfred may run:
+
+```ini
+[source.attio]
+mode = lookup
+command = /path/to/crm-reader --profile example
+subcommands = search, record, notes
+```
+
+The session and checks may then run exactly `<command> <subcommand>` followed by plain
+arguments (letters, digits, spaces and `.,:#@=+/'-`; no pipes, redirections, `$` or `;`), for
+the subcommands listed and nothing else, and read what it prints. The source's connector is
+not used. Because the command only reads, it runs without a prompt; every `alfred setup` run
+still asks you. Alfred never holds, passes or sees a secret for it: the command finds its own
+credentials. Only you set `command`, by editing `config.ini`: `alfred setup` cannot, so nothing
+the session reads can make it run a command of its choosing. A source read through a command
+can be in lookup mode or off, never watched. `sources/attio/lookup.md` names the subcommands
+Alfred expects from an Attio reader; `alfred doctor` checks that the command exists.
+
 A `[source.<name>]` section from an earlier version that says `enabled = yes` or `no` still
 works and means watched or off; `alfred doctor` names it, and the next `alfred setup source`
 for it writes `mode` in its place.
@@ -175,10 +198,10 @@ replies wait in the list for your choice. Ask it about anything on the list or i
 Started again on the same day, it picks up that day's conversation, so a follow-up in a thread
 it saw earlier has that thread in mind.
 
-The session has no tool that sends. The one command it can run is `alfred setup`, and your
-agent CLI asks you to approve each run. It can read only its own folder and write only its
-`out/` folder; the guard blocks anything else. It never changes the
-list itself: it writes a result, and at the end of each turn Alfred validates it and merges it
+The session has no tool that sends. The commands it can run are `alfred setup`, and your
+agent CLI asks you to approve each run, and any read-only lookup commands you named in
+`config.ini`. It can read only its own folder and write only its `out/` folder; the guard
+blocks anything else. It never changes the list itself: it writes a result, and at the end of each turn Alfred validates it and merges it
 the way it merges a check's. To send a Slack reply, run `alfred review` in another terminal
 (or press `r` in `alfred watch`) and press `s`.
 

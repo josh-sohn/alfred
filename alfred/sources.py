@@ -14,8 +14,9 @@ the watcher's quick "anything new?" look may call; each must also be a read tool
 
 A source is watched, looked up only, or off (config.ini's mode). A watched source is read for
 new activity. A source in lookup mode is never watched and never read for new activity: a
-session or a check may call its lookup tools, read tools named in "lookup", only to look up
-something an item names, as its lookup.md says. A source without lookup tools cannot be in
+session or a check may use it only to look up something an item names, as its lookup.md says,
+through its lookup tools (read tools named in "lookup"), or through a local read-only command
+config.ini names for it instead of its connector. A source without lookup.md cannot be in
 lookup mode.
 """
 
@@ -23,6 +24,7 @@ from __future__ import annotations
 
 import copy
 import json
+import shlex
 from pathlib import Path
 
 from alfred.paths import REPO_DIR
@@ -54,7 +56,7 @@ class Source:
             for role in ("probe", "lookup"):
                 if not set(server.get(role, [])) <= set(server.get("read", [])):
                     raise SourceError("%s: every %s tool must also be a read tool" % (directory, role))
-        if self.can_look_up and not self.lookup_instructions.exists():
+        if any(server.get("lookup") for server in self.servers) and not self.can_look_up:
             raise SourceError("%s: lookup tools are listed but lookup.md is missing" % directory)
 
     @property
@@ -67,8 +69,8 @@ class Source:
 
     @property
     def can_look_up(self) -> bool:
-        """Can this source be in lookup mode: does it name tools to look something up with?"""
-        return any(server.get("lookup") for server in self.servers)
+        """Can this source be in lookup mode: does it say how to look something up in it?"""
+        return self.lookup_instructions.exists()
 
 
 def load_all(repo_dir=REPO_DIR) -> dict:
@@ -99,6 +101,40 @@ class Resolved:
             if bare in self.names:
                 rules[self.names[bare]] = rule
         return rules
+
+    # A source in lookup mode, read through its connector.
+
+    def lookup_context(self) -> dict:
+        return {"tools": {bare: actual for bare, actual in self.names.items()
+                          if bare in self.server.get("lookup", [])}}
+
+    def lookup_rules(self) -> dict:
+        return self.guard_rules("lookup")
+
+    def lookup_commands(self) -> dict:
+        return {}
+
+
+class CommandReader:
+    """A source in lookup mode read through a local read-only command config.ini names, instead
+    of its connector. Alfred runs nothing itself and holds no secret for it: the command reads
+    its own credentials. A session or a check may run exactly `<command> <subcommand>` with plain
+    arguments, for each subcommand config.ini lists, without a prompt, since it only reads."""
+
+    def __init__(self, source, words, subcommands):
+        self.source = source
+        self.command = " ".join(shlex.quote(word) for word in words)
+        self.subcommands = list(subcommands)
+
+    def lookup_context(self) -> dict:
+        return {"command": self.command, "subcommands": self.subcommands}
+
+    def lookup_rules(self) -> dict:
+        return {}
+
+    def lookup_commands(self) -> dict:
+        """What the shell tool may run, each with the guard's decision for it."""
+        return {"%s %s" % (self.command, sub): "allow" for sub in self.subcommands}
 
 
 def _find(bare, hint, available, adapter, pins):

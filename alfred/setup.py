@@ -28,7 +28,7 @@ SECTION = re.compile(r"^\s*\[([^\]]+)\]\s*$")
 
 
 def command_prefix() -> str:
-    """How the session starts every setup command; the guard allows nothing else to run."""
+    """How the session starts every setup command, the one command the guard puts to the person."""
     return "%s setup " % shlex.quote(str(REPO_DIR / "bin" / "alfred"))
 
 
@@ -59,9 +59,10 @@ def status(paths, cfg) -> dict:
         if name in found and name not in cfg.listed:
             missing.append("%s is connected but not in the setup" % source.title)
         chosen = cfg.sources.get(name)
-        rows.append({"name": name, "title": source.title, "connected": name in found,
+        rows.append({"name": name, "title": source.title,
+                     "connected": name in found or bool(chosen and chosen.command),
                      "in_setup": name in cfg.listed, "mode": chosen.mode if chosen else config_mod.OFF,
-                     "modes": modes(source),
+                     "modes": modes(source, chosen), "through_command": bool(chosen and chosen.command),
                      "interval_minutes": (chosen.interval_minutes if chosen else None) or source.interval_minutes})
     hints = [_letters(server.get("match")) for source in known.values() for server in source.servers]
     others = sorted(server.get("name") or "" for server in cache.get("servers") or []
@@ -72,9 +73,12 @@ def status(paths, cfg) -> dict:
             "hours": config_mod.format_hours(cfg.hours), "command": command_prefix().strip()}
 
 
-def modes(source) -> list:
-    """The modes this source can be in: lookup only if it names tools to look something up with."""
-    return [mode for mode in config_mod.MODES if mode != config_mod.LOOKUP or source.can_look_up]
+def modes(source, chosen=None) -> list:
+    """The modes this source can be in: lookup only if it says how to look something up in it,
+    and not watched while config.ini has it read through a command."""
+    return [mode for mode in config_mod.MODES
+            if (mode != config_mod.LOOKUP or source.can_look_up)
+            and (mode != config_mod.WATCHED or not (chosen and chosen.command))]
 
 
 # Editing the two files, keeping everything else in them as the person wrote it.
@@ -214,14 +218,14 @@ def run(paths, args, out=print) -> int:
             out("Not changed: Alfred has no source called %s. It has: %s." % (args.name, ", ".join(sorted(known))))
             return 1
         source = known[args.name]
-        if args.mode and args.mode not in modes(source):
+        if args.mode == config_mod.LOOKUP and not source.can_look_up:
             out("Not changed: %s cannot be looked up only; it can be %s." % (
                 source.title, " or ".join(modes(source))))
             return 1
         values = [(key, value) for key, value in (("mode", args.mode), ("interval_minutes", args.interval))
                   if value is not None]
         if not values:
-            out("Not changed: say --mode %s, or --interval MINUTES." % " or ".join(modes(source)))
+            out("Not changed: say --mode %s, or --interval MINUTES." % " or ".join(config_mod.MODES))
             return 1
         # mode replaces an earlier version's enabled, which would only confuse a reader
         code = _write_config(paths, "source.%s" % args.name, values, out,

@@ -164,8 +164,10 @@ class DoctorTest(unittest.TestCase):
             paths.ensure()
             paths.config_file.write_text("[setup]\ndone = yes\n[source.slack]\nmode = watched\n"
                                          "[source.gmail]\nenabled = no\n[source.drive]\nmode = lookup\n"
-                                         "[source.linear]\nmode = lookup\n[source.notion]\nmode = off\n"
-                                         "[source.attio]\nmode = off\n")
+                                         "[source.linear]\nmode = lookup\n[source.notion]\nmode = lookup\n"
+                                         "command = /nonexistent/reader\nsubcommands = search\n"
+                                         "[source.attio]\nmode = lookup\ncommand = %s -I reader.py\n"
+                                         "subcommands = search, record\n" % sys.executable)
             proc = subprocess.run([sys.executable, str(REPO / "bin" / "alfred"), "doctor"],
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=home.env(),
                                   universal_newlines=True)
@@ -176,7 +178,9 @@ class DoctorTest(unittest.TestCase):
             self.assertIn("FAIL  linear   Linear cannot be looked up only; set it to watched or off", lines)
             self.assertIn("todo  config   [source.gmail] enabled: replaced by mode (watched, lookup, off); "
                           "`alfred setup source gmail --mode off` writes it in its place", lines)
-            self.assertFalse([line for line in lines if "notion" in line or "attio" in line])
+            self.assertIn("ok    attio    lookup only, through a command: search, record", lines)
+            self.assertIn("FAIL  notion   lookup only, through a command: /nonexistent/reader was not found",
+                          lines)
 
     def test_doctor_without_config(self):
         with TempHome() as home:

@@ -24,6 +24,8 @@ KEEP_RUNS = 20
 OVERLAP_MINUTES = 15
 SEEN_DAYS = 30
 TOOLS_MAX_AGE_DAYS = 7
+# The arguments a session may give the shell tool: the command, and what the CLI shows about it.
+SHELL_KEYS = ["command", "description", "timeout"]
 
 
 class CheckReport:
@@ -102,13 +104,30 @@ def resolve_watched(cfg, tools, adapter, repo_dir=REPO_DIR):
 
 
 def resolve_lookups(cfg, tools, adapter, repo_dir=REPO_DIR):
-    """The sources in lookup mode as these tools resolve them, and the problems of the others."""
+    """The sources in lookup mode, each read through its command (a sources.CommandReader) or
+    its connector as these tools resolve it, and the problems of the others."""
     known = sources_mod.load_all(repo_dir)
-    names = [name for name in cfg.lookup_sources() if name not in known or known[name].can_look_up]
-    lookups, problems = _resolve(names, cfg, tools, adapter, repo_dir)
-    for name in set(cfg.lookup_sources()) - set(names):
-        problems[name] = ["%s cannot be looked up only; set it to watched or off" % known[name].title]
+    readers, problems, connector = {}, {}, []
+    for name in cfg.lookup_sources():
+        chosen = cfg.sources[name]
+        if name in known and not known[name].can_look_up:
+            problems[name] = ["%s cannot be looked up only; set it to watched or off" % known[name].title]
+        elif name in known and chosen.command:
+            readers[name] = sources_mod.CommandReader(known[name], chosen.command, chosen.subcommands)
+        else:
+            connector.append(name)
+    lookups, more = _resolve(connector, cfg, tools, adapter, repo_dir)
+    lookups.update(readers)
+    problems.update(more)
     return lookups, problems
+
+
+def lookup_commands(lookups) -> dict:
+    """The lookup commands the shell tool may run, each with the guard's decision for it."""
+    commands = {}
+    for found in lookups.values():
+        commands.update(found.lookup_commands())
+    return commands
 
 
 def since_for(seen, name, now, cfg):
@@ -163,8 +182,7 @@ def write_context(paths, cfg, resolved, lookups, store, now, dry_run, run_dir, e
     for name, found in sorted(lookups.items()):
         _private_write(run_dir / ("lookup-%s.md" % name),
                        found.source.lookup_instructions.read_text(encoding="utf-8"))
-        context_lookups.append({"name": name, "tools": {
-            bare: actual for bare, actual in found.names.items() if bare in found.server.get("lookup", [])}})
+        context_lookups.append(dict({"name": name}, **found.lookup_context()))
     local = now.astimezone()
     context = {
         "now": iso(now), "local_time": local.strftime("%Y-%m-%d %H:%M %Z"),
@@ -261,7 +279,10 @@ def guard_rules(adapter, run_dir, resolved, lookups, dry_run):
     if structured:
         allow[structured] = {}
     for found in lookups.values():
-        allow.update(found.guard_rules("lookup"))
+        allow.update(found.lookup_rules())
+    commands = lookup_commands(lookups)
+    if commands:
+        allow[adapter.SHELL_TOOL] = {"commands": commands, "allowed_keys": SHELL_KEYS}
     for found in resolved.values():
         allow.update(found.guard_rules("read"))
         if not dry_run:
@@ -349,9 +370,11 @@ def _run(paths, cfg, adapter, store, run_dir, started, dry_run, cancel, report):
     structured = getattr(adapter, "STRUCTURED_TOOL", None)
     allow = [tool for tool in sorted(rules["allow"]) if tool != structured]
     deny = sorted(t for t in tools if adapter.is_connection_tool(t) and t not in rules["allow"])
-    outcome = adapter.run(run_dir, CHECK_PROMPT, allow=allow, deny=deny,
-                          guard_rules=run_dir / "guard-rules.json", schema=result_schema(),
-                          model=cfg.model, timeout=cfg.timeout_minutes * 60, cancel=cancel)
+    builtin = [adapter.READ_TOOL] + ([adapter.SHELL_TOOL] if adapter.SHELL_TOOL in rules["allow"] else [])
+    outcome = adapter.run(run_dir, CHECK_PROMPT, allow=[tool for tool in allow if tool != adapter.SHELL_TOOL],
+                          deny=deny, guard_rules=run_dir / "guard-rules.json", schema=result_schema(),
+                          model=cfg.model, timeout=cfg.timeout_minutes * 60, tools=",".join(builtin),
+                          cancel=cancel)
     writes = draft_writes(resolved, outcome.tool_calls)
     unshown = writes
     try:

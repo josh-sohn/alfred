@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import signal
 import sys
 
@@ -50,7 +51,15 @@ def cmd_doctor(args, paths):
             report.line(True, name, "watched: %d read, %d draft, %d send tool(s) found" % (
                 len(found.tools("read")), len(found.tools("draft")), len(found.tools("send"))))
         for name in sorted(lookups):
-            report.line(True, name, "lookup only: %d lookup tool(s) found" % len(lookups[name].tools("lookup")))
+            command = cfg.sources[name].command
+            if command:
+                found = shutil.which(command[0])
+                report.line(bool(found), name, "lookup only, through a command: %s" % (
+                    ", ".join(cfg.sources[name].subcommands) if found else
+                    "%s was not found" % command[0]))
+            else:
+                report.line(True, name, "lookup only: %d lookup tool(s) found"
+                            % len(lookups[name].tools("lookup")))
         for name, issues in sorted(problems.items()):
             report.line(False, name, "; ".join(issues))
         for missing in setup.status(paths, cfg)["missing"]:

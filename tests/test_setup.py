@@ -2,9 +2,12 @@
 run that command. Synthetic config only; nothing here touches a real config folder."""
 
 import json
+import shlex
 import subprocess
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 import helpers  # noqa: F401
 from helpers import REPO, TempHome
@@ -14,6 +17,8 @@ from alfred import session, setup
 from test_session import guard, guard_answer, option, started
 
 LINEAR = "mcp__claude_ai_Linear__get_notifications"
+ATTIO_SEARCH = "mcp__claude_ai_Attio__search-records"
+READER = REPO / "tests" / "fakes" / "fake_reader.py"
 DRIVE_SEARCH = "mcp__claude_ai_Google_Drive__search_files"
 DRIVE_RECENT = "mcp__claude_ai_Google_Drive__list_recent_files"
 
@@ -152,6 +157,34 @@ class StatusTest(unittest.TestCase):
             self.assertEqual({row["name"]: row["mode"] for row in status["sources"]}["drive"], "lookup")
 
 
+def reader_config(paths, mode="lookup"):
+    """config.ini with Attio read through the synthetic reader instead of its connector."""
+    paths.ensure()
+    paths.config_file.write_text((REPO / "templates" / "config.ini").read_text() + (
+        "\n[source.attio]\nmode = %s\ncommand = %s -I %s\nsubcommands = search, record\n"
+        % (mode, sys.executable, READER)))
+    return "%s -I %s" % (shlex.quote(sys.executable), shlex.quote(str(READER)))
+
+
+class GuardTest(unittest.TestCase):
+    def answer(self, commands, command):
+        with tempfile.TemporaryDirectory() as folder:
+            rules = Path(folder) / "rules.json"
+            rules.write_text(json.dumps({"allow": {"Bash": {"commands": commands}}}))
+            proc = subprocess.run([sys.executable, "-I", str(REPO / "alfred" / "guard.py"), str(rules)],
+                                  input=json.dumps({"tool_name": "Bash", "tool_input": {"command": command}}),
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        output = json.loads(proc.stdout) if proc.stdout.strip() else {}
+        return proc.returncode, (output.get("hookSpecificOutput") or {}).get("permissionDecision")
+
+    def test_a_command_rule_can_never_turn_a_prompt_into_none(self):
+        commands = {"/x/alfred setup": "ask", "/x/alfred": "allow"}  # a careless lookup command
+        self.assertEqual(self.answer(commands, "/x/alfred setup done"), (0, "ask"))
+        self.assertEqual(self.answer(commands, "/x/alfred list"), (0, "allow"))
+        self.assertEqual(self.answer({"/x/reader search": "deny"}, "/x/reader search a"), (2, None))
+        self.assertEqual(self.answer({"/x/reader search": "allow"}, "/x/reader searchall"), (2, None))
+
+
 class SessionTest(unittest.TestCase):
     def test_the_session_can_run_only_the_setup_command_with_plain_arguments(self):
         with TempHome() as home:
@@ -212,6 +245,40 @@ class SessionTest(unittest.TestCase):
             self.assertEqual(guard(paths, DRIVE_SEARCH, {}), 2)
             self.assertEqual(json.loads((work / "context.json").read_text())["lookups"], [])
             self.assertFalse(list(work.glob("*-drive.md")))
+
+    def test_a_source_read_through_a_command_runs_only_its_subcommands_and_never_its_connector(self):
+        with TempHome() as home:
+            paths = home.paths()
+            reader = reader_config(paths)
+            command = started(paths)
+            self.assertNotIn(ATTIO_SEARCH, option(command, "--allowedTools").split(","))
+            self.assertEqual(guard(paths, ATTIO_SEARCH, {}), 2)  # its connector is not used
+            context = json.loads((paths.session_work / "context.json").read_text())
+            self.assertEqual(context["lookups"], [{"name": "attio", "command": reader,
+                                                   "subcommands": ["search", "record"]}])
+            self.assertTrue((paths.session_work / "lookup-attio.md").exists())
+            for call in ({"command": reader + " search Example Co"},
+                         {"command": reader + " record companies 0000-0001", "description": "Look up"}):
+                with self.subTest(call=call):
+                    # it only reads, so it runs without a prompt
+                    self.assertEqual(guard_answer(paths, "Bash", call), (0, "allow"))
+            for text in (reader + " notes companies 0000-0001", reader + " search a; true",
+                         reader + " search $(id)", reader + " search a > /tmp/x", reader + "x search a",
+                         "python3 -I " + str(READER) + " search a"):
+                with self.subTest(text=text):
+                    self.assertEqual(guard(paths, "Bash", {"command": text}), 2)
+            self.assertEqual(guard(paths, "Bash", {"command": reader + " search a",
+                                                   "run_in_background": True}), 2)
+            prefix = setup.command_prefix()
+            self.assertEqual(guard_answer(paths, "Bash", {"command": prefix + "done"}), (0, "ask"))
+            rows = {row["name"]: row for row in json.loads((paths.session_work / "setup.json").read_text())["sources"]}
+            self.assertEqual((rows["attio"]["modes"], rows["attio"]["through_command"]), (["lookup", "off"], True))
+
+            proc = alfred_setup(home, "source", "attio", "--mode", "watched")
+            self.assertTrue(proc.stdout.startswith("Not changed: [source.attio] a source read through a "
+                                                   "command can only be looked up in"), proc.stdout)
+            alfred_setup(home, "source", "attio", "--mode", "off")
+            self.assertEqual(guard(paths, "Bash", {"command": reader + " search a"}), 2)
 
     def test_a_setup_change_without_a_session_touches_no_session_folder(self):
         with TempHome() as home:

@@ -98,14 +98,16 @@ def guard_rules(adapter, paths, resolved, lookups) -> dict:
     """The session reads its own folder, writes only out/, calls the read and draft tools of the
     watched sources with each draft tool's own argument rules and the lookup tools of the
     sources in lookup mode, and runs only `alfred setup`, each run put to the person in the
-    permission prompt whatever the CLI's permission mode."""
+    permission prompt whatever the CLI's permission mode, and the lookup commands of sources
+    read through a command, without a prompt since they only read."""
     work = paths.session_work
     allow = {adapter.READ_TOOL: {"path_prefix": str(work)},
              adapter.WRITE_TOOL: {"path_prefix": str(work / "out")},
-             adapter.SHELL_TOOL: {"commands": {setup.command_prefix().strip(): "ask"},
-                                  "allowed_keys": ["command", "description", "timeout"]}}
+             adapter.SHELL_TOOL: {"commands": dict(check.lookup_commands(lookups),
+                                                   **{setup.command_prefix().strip(): "ask"}),
+                                  "allowed_keys": check.SHELL_KEYS}}
     for found in lookups.values():
-        allow.update(found.guard_rules("lookup"))
+        allow.update(found.lookup_rules())
     for found in resolved.values():
         allow.update(found.guard_rules("read"))
         allow.update(found.guard_rules("draft"))
@@ -221,8 +223,9 @@ def plan_start(paths, out=print):
         "end": (hook_command("end"), END_TIMEOUT_SECONDS),
     })
     allow = set(rules["allow"]) - {adapter.SHELL_TOOL}
-    for found in reachable.values():
-        allow.update(found.tools("read") + found.tools("draft"))
+    for name, found in reachable.items():
+        if name not in cfg.sources or not cfg.sources[name].command:  # else read through its command
+            allow.update(found.tools("read") + found.tools("draft"))
     deny = sorted(t for t in tools if adapter.is_connection_tool(t) and t not in allow)
     hhmm = now.astimezone().strftime("%H:%M")
     command = adapter.session_command(

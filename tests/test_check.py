@@ -489,6 +489,31 @@ class CheckTest(unittest.TestCase):
             self.assertEqual([item["key"] for item in Store(paths).load_items()["items"]], [slack["key"]])
             self.assertNotIn("drive", Store(paths).load_seen().get("sources", {}))
 
+    def test_a_lookup_command_runs_in_a_check_and_its_output_reaches_the_model(self):
+        with TempHome() as home:
+            reader = "%s -I %s" % (sys.executable, REPO_DIR / "tests" / "fakes" / "fake_reader.py")
+            script = fixture("check-script.json")
+            script["steps"] = [{"tool": "Bash", "input": {"command": reader + " search 'Example Co'"}},
+                               {"tool": "Bash", "input": {"command": reader + " notes deals 0000-0001"}},
+                               {"tool": "mcp__claude_ai_Attio__search-records", "input": {}}]
+            paths, _ = setup(home, script)
+            with open(paths.config_file, "a") as handle:
+                handle.write("\n[source.attio]\nmode = lookup\ncommand = %s\nsubcommands = search, record\n"
+                             % reader)
+            report = run_check(paths, config_mod.load(paths.config_file))
+            self.assertTrue(report.ok, report.error)
+            run_dir = last_run(paths)
+            argv = json.loads((run_dir / "fake-argv.json").read_text())
+            self.assertEqual(argv[argv.index("--tools") + 1], "Read,Bash")
+            self.assertNotIn("Bash", argv[argv.index("--allowedTools") + 1].split(","))  # the guard allows it
+            answers = [json.loads(line) for line in (run_dir / "stream.jsonl").read_text().splitlines()
+                       if '"tool_result"' in line]
+            results = [event["message"]["content"][0] for event in answers][:3]
+            self.assertEqual(results[0]["content"].strip(), "synthetic reader: search | Example Co")
+            self.assertFalse(results[0]["is_error"])
+            self.assertTrue(results[1]["is_error"])  # notes is not one of its subcommands
+            self.assertTrue(results[2]["is_error"])  # nor is its connector used
+
     def test_missing_connection_is_reported(self):
         with TempHome() as home:
             tools = home.root / "tools.json"
