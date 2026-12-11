@@ -129,7 +129,7 @@ class MergeTest(unittest.TestCase):
     def test_draft_is_stored_as_the_screen_shows_it(self):
         doc = {"items": []}
         up = upsert()
-        up["draft"]["text"] = "\nSure,\u200b  Thursday\u202e.\tThanks \n\nSam\n"
+        up["draft"]["text"] = "\nSure,\u200b  Thursday\u202e.\tThanks \ufdd0\n\nSam\n"
         merge.apply_result(doc, result(up), T0, T0)
         self.assertEqual(doc["items"][0]["draft"]["text"], "Sure, Thursday. Thanks\n\nSam")
         lines = [line.strip(" │") for line in item_view(doc["items"][0]).splitlines()]

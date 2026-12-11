@@ -1,7 +1,7 @@
 """A grid of terminal cells the views draw into, and that the terminal then shows: each cell a
 character and a style name (see theme.py). Drawing is pure, so a screen can be tested as text.
 
-Only printable text reaches a cell: control and format characters (escape codes, bidi marks)
+Only printable text reaches a cell: the characters alfred/text.py hides (escape codes, bidi marks)
 are dropped here, whatever the caller passed, so nothing a message says can move the cursor,
 recolour or retitle the terminal. A wide character takes two cells; a combining mark joins the
 cell before it.
@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import unicodedata
 
-HIDDEN = ("Cc", "Cf", "Co", "Cs", "Cn", "Zl", "Zp")
+from alfred.text import HIDDEN
+
 JOINING = ("Mn", "Me")
 ELLIPSIS = "…"
 

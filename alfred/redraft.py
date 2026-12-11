@@ -29,6 +29,7 @@ reads, never in an event or a notice.
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from alfred import harness as harness_mod
 from alfred import merge
@@ -129,8 +130,11 @@ def fetched_draft(calls, tool, args):
 def still_alfreds(fields, draft):
     """(own, rest): own when the draft holds exactly what Alfred last wrote, with nothing the
     person added; rest is Gmail's quoted history under Alfred's text, kept on an update. The
-    fetch asks for every populated field, so a field that is absent is empty."""
+    fetch asks for every populated field, so a field that is absent is empty. A character this
+    Python does not know, which Alfred never writes, is the person's."""
     if not fields or "plaintextBody" not in fields:
+        return False, ""
+    if any(unicodedata.category(char) == "Cn" for char in str(fields["plaintextBody"])):
         return False, ""
     body, mine = draft_text(fields.get("plaintextBody")), draft_text(draft.get("text"))
     if not mine:

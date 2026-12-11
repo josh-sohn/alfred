@@ -194,6 +194,7 @@ class MailRedraftTest(unittest.TestCase):
     def test_a_draft_the_person_touched_is_left_alone_and_a_new_one_written_beside_it(self):
         touched = [{"plaintextBody": OLD + " Also bringing the numbers."},
                    {"plaintextBody": OLD + "\n\nThanks, Sam"},
+                   {"plaintextBody": OLD + " \ufdd0"},
                    {"ccRecipients": ["sam@example.com"]}, {"bccRecipients": ["sam@example.com"]},
                    {"attachmentIds": ["a0000001"]}, {"attachments": [{"filename": "synthetic.pdf"}]},
                    {"toRecipients": ["pat@example.com", "sam@example.com"]},

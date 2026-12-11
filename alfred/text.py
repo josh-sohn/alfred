@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
-HIDDEN = ("Cc", "Cf", "Co", "Cs")
+HIDDEN = ("Cc", "Cf", "Co", "Cs", "Cn", "Zl", "Zp")
 QUESTION = re.compile(r"\[[^\]\n]*\?\]")
 
 
@@ -18,7 +18,7 @@ def clean(text, limit=None) -> str:
     text = "" if text is None else str(text)
     out = []
     for char in text:
-        if char in "\n\r\t":
+        if char in "\n\r\t\u2028\u2029":
             out.append(" ")
         elif unicodedata.category(char) in HIDDEN:
             continue
