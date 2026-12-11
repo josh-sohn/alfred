@@ -402,8 +402,7 @@ def create(paths, cfg, shown, cancel=None) -> RedraftResult:
     if draft.get("gmail_draft_id"):
         return RedraftResult("error", "The draft is already in %s." % where)
     if shown_mail(item) != shown_mail(shown):
-        return RedraftResult("changed", "Not created: the draft changed since it was shown. Here it "
-                                        "is again.")
+        return RedraftResult("changed", "Not created: the draft changed since it was shown.")
     recipients, reply_to, subject, text = shown_mail(item)
     recipients, subject = [clean(r) for r in recipients], clean(subject)
     if has_open_question(text):

@@ -103,7 +103,7 @@ def send_item(paths, cfg, shown, cancel=None) -> SendResult:
         return SendResult("error", "This item has no Slack reply waiting for your choice.")
     if approval(item) != approval(shown):
         return SendResult("changed", "Not sent: the draft or where it goes changed since it was "
-                                     "shown. Here it is again.")
+                                     "shown.")
     if has_open_question(draft["text"]):
         return SendResult("error", "The draft still has a question for you. Change the message first.")
     adapter = harness_mod.get(cfg.harness)

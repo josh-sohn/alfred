@@ -542,7 +542,11 @@ class App:
         here = self.open_id == row.id and self.screen in views.ITEM_SCREENS
         self.reload()
         if not here:
-            self.say(done.message, "ok" if done.closed else "warn")
+            number = next((r.number for r in self.rows if r.id == row.id), row.number)
+            message = "#%d: %s" % (number, done.message)
+            if done.changed:
+                message += " Open #%d to see the new text." % number
+            self.say(message, "ok" if done.closed else "warn")
             return
         if done.changed and self.open_row() is not None:
             self.open(row.id, "respond")
