@@ -213,7 +213,8 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
 
 def housekeeping(doc, now) -> bool:
     """Retire quiet items, drop long-closed ones, and keep each open item's draft as the screen
-    shows it, whichever version of Alfred stored it. Returns True if it changed."""
+    shows it and its asked time in the one form readers parse, whichever version of Alfred
+    stored it. Returns True if it changed."""
     changed = False
     keep_after = iso(now - timedelta(days=KEEP_CLOSED_DAYS))
     stale_before = iso(now - timedelta(days=STALE_AFTER_DAYS))
@@ -234,6 +235,11 @@ def housekeeping(doc, now) -> bool:
         shown = draft_text(draft.get("text"))
         if item.get("status") in OPEN and shown != (draft.get("text") or ""):
             draft["text"] = shown
+            changed = True
+        asked = parse_moment(item.get("asked_at"))
+        asked_at = iso(asked) if asked else ""
+        if item.get("status") in OPEN and asked_at != (item.get("asked_at") or ""):
+            item["asked_at"] = asked_at
             changed = True
         kept.append(item)
     doc["items"] = kept

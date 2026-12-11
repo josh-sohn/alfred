@@ -244,6 +244,19 @@ class RenderTest(unittest.TestCase):
         empty = render_list({"items": []}, {}, now)
         self.assertIn("Nothing needs you", empty)
 
+    def test_a_time_stored_by_an_older_alfred_is_read(self):
+        # The version before stored asked_at as the model wrote it: valid ISO 8601 UTC with
+        # milliseconds or an offset. Asked 09:00 UTC, now 10:00 UTC: one hour of waiting.
+        now = datetime(2026, 1, 5, 10, tzinfo=timezone.utc)
+        for stamp in ("2026-01-05T09:00:00.123Z", "2026-01-05T09:00:00+00:00",
+                      "2026-01-05T10:00:00+01:00"):
+            doc = {"items": []}
+            merge.apply_result(doc, result(upsert(where="#example")), T0, T0)
+            doc["items"][0]["asked_at"] = stamp
+            self.assertTrue(merge.housekeeping(doc, now))
+            self.assertIn("(#example, 1h)", render_list(doc, {}, now), stamp)
+            self.assertFalse(merge.housekeeping(doc, now))
+
     def test_the_list_shows_each_fact_and_its_link_whole(self):
         # The README promises every fact under its item "with the link it came from", so the
         # person can check it: at the default width a long fact wraps, and no part is cut.
