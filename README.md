@@ -38,7 +38,7 @@ The short version is below. For every step in detail, see the
 
 You need macOS or Linux with Python 3.9 or later (the one that ships with macOS is fine;
 nothing to install), and [Claude Code](https://claude.com/claude-code), signed in, with the
-connectors you want (Slack, Gmail, Linear, Notion, Google Drive, Attio) enabled.
+connectors you want (Slack, Gmail, Linear, Jira, Notion, Google Drive, Attio) enabled.
 
 ```sh
 git clone https://github.com/josh-sohn/alfred
