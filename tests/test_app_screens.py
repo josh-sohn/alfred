@@ -461,6 +461,19 @@ class ItemBodyTest(unittest.TestCase):
                 self.assertEqual(lines[frame - 1][x:].strip(), "")
                 self.assertIn("https://example.com/doc/0000", lines[frame - 2])
 
+    def test_without_a_draft_an_fyi_item_needs_no_reply_and_any_other_has_no_draft_yet(self):
+        now = now_utc()
+        decide, chat = upserts(now)[:2]
+        for item, shown in ((decide, "No draft yet."), (dict(decide, kind="fyi"), "No reply needed."),
+                            (dict(chat, kind="fyi"), "╭─ DRAFT")):
+            with self.subTest(kind=item["kind"], draft=bool(item.get("draft"))), TempHome() as home:
+                _, app = app_for(home, items=0, extra=[item])
+                press(app, "enter")
+                text = screen(app, 115, 60)
+                self.assertIn(shown, text)
+                for other in {"No draft yet.", "No reply needed.", "╭─ DRAFT"} - {shown}:
+                    self.assertNotIn(other, text)
+
     def test_at_80_columns_the_rail_folds_into_one_line(self):
         with TempHome() as home:
             _, app = app_for(home)

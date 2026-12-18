@@ -594,10 +594,12 @@ def linked(line, style, link="link"):
 
 
 def draft_frame(lines, item, lead="DRAFT", indent=0, styles=None) -> None:
-    """The draft in a frame titled with where it goes; for mail, To and Subject over it."""
+    """The draft in a frame titled with where it goes; for mail, To and Subject over it. Without
+    one, a line saying so; an fyi item expects no answer, so for it no draft is coming."""
     draft = item.get("draft") or {}
     if not draft.get("text"):
-        lines.add([("No draft yet.", styles[2] if styles else "dim")], indent=indent)
+        missing = "No reply needed." if item.get("kind") == "fyi" else "No draft yet."
+        lines.add([(missing, styles[2] if styles else "dim")], indent=indent)
         return
     room = lines.w - indent - 6
     header = []
