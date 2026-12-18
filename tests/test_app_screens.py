@@ -158,6 +158,30 @@ class SettingsTabTest(unittest.TestCase):
             click(app, "settings")  # the tab's name, clicked, is the same as tab
             self.assertEqual(app.screen, "settings")
 
+    def test_jira_shows_like_linear_once_its_connector_is_connected(self):
+        from alfred.state import read_json, write_json
+
+        with TempHome() as home:
+            paths, app = self.open_tab(home)
+            self.assertNotIn("Jira", screen(app, 115, 40))  # known, not connected: not listed at all
+            cache = read_json(paths.tools_cache, {})
+            cache["tools"] += ["mcp__claude_ai_Atlassian__%s" % name for name in (  # synthetic names
+                "getAccessibleAtlassianResources", "atlassianUserInfo", "searchJiraIssuesUsingJql",
+                "getJiraIssue", "getVisibleJiraProjects")]
+            cache["servers"].append({"name": "claude.ai Atlassian", "status": "connected"})
+            write_json(paths.tools_cache, cache)
+            app.reload()
+            jira = self.on(app, "jira")
+            self.assertEqual((jira.mode, jira.modes), ("off", ["watched", "off"]))
+            self.assertNotIn("Atlassian", [c.title for c in app.connections])  # Jira's own connector
+            press(app, "left")
+            self.assertEqual(app.toast[2], "alfred setup source jira --mode watched")
+            press(app, "enter")
+            text = screen(app, 115, 40)
+            self.assertIn("Always reaches you: Mentions of you, issues assigned to you", text)
+            self.assertRegex(text, r"READ IN FULL\n +none yet: a to add a project or board, such as ENG")
+            self.assertIn("· status changes  always", text)
+
     def test_each_key_writes_exactly_what_alfred_setup_source_writes(self):
         with TempHome() as home, TempHome() as other:
             paths, app = self.open_tab(home)
