@@ -24,6 +24,8 @@ LIMITS = {"key": 300, "title": 200, "why": 240, "from": 120, "where": 160, "exce
 DRAFT_LIMIT = 6000
 BRIEF_LIMIT = 800
 MAX_FACTS = 8
+MESSAGE_LIMIT = 8000
+MAX_MESSAGES = 20
 COPIED = ("kind", "urgency", "title", "why", "from", "where", "excerpt", "link", "asked_at",
           "last_activity")
 
@@ -51,6 +53,7 @@ def clean_upsert(up) -> dict:
     out["refs"] = {str(k): _trim(v, 200) for k, v in (up.get("refs") or {}).items()
                    if isinstance(v, (str, int, float))}
     out["research"] = clean_research(up.get("research"))
+    out["messages"] = clean_messages(up.get("messages"))
     draft = up.get("draft") or {}
     text = draft_text(_trim(draft.get("text"), DRAFT_LIMIT))
     if text:
@@ -74,6 +77,21 @@ def clean_upsert(up) -> dict:
 def reply_to(up) -> str:
     """Where an upsert's draft goes: through the source its item came from, or "none"."""
     return "none" if (up.get("draft") or {}).get("to", "none") == "none" else str(up.get("source", ""))
+
+
+def clean_messages(messages) -> list:
+    """The conversation as the source gave it, oldest first: the newest MAX_MESSAGES, each one's
+    sender, recipients, time (ISO 8601 UTC, or empty when unreadable) and text, trimmed, and
+    whether it is the message that asks."""
+    out = []
+    for message in (messages or [])[-MAX_MESSAGES:]:
+        if not isinstance(message, dict):
+            continue
+        sent = parse_moment(message.get("at"))
+        out.append({"from": _trim(message.get("from"), LIMITS["from"]),
+                    "to": _trim(message.get("to"), LIMITS["where"]), "at": iso(sent) if sent else "",
+                    "text": _trim(message.get("text"), MESSAGE_LIMIT), "asks": bool(message.get("asks"))})
+    return out
 
 
 def clean_research(research):
@@ -143,6 +161,7 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
             for field in COPIED:
                 item[field] = up[field]
             item["refs"] = up["refs"]
+            item["messages"] = up["messages"]
             item["draft"] = up["draft"]
             item["research"] = up["research"]
             item["status"] = open_status(item)
@@ -171,6 +190,7 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
         for field in COPIED:
             existing[field] = up[field]
         existing["refs"] = up["refs"] or existing.get("refs") or {}
+        existing["messages"] = up["messages"] or ([] if new_activity else existing.get("messages") or [])
         old_draft = existing.get("draft")
         keep_edit = old_draft and old_draft.get("edited") and (user_acted or not new_activity)
         replaced = new_round or (up["draft"] is not None and not keep_edit)
@@ -344,9 +364,11 @@ def visible(doc, include_closed=False):
 
 
 def checklist(doc):
-    """What is open for the person, in the order the app, the chat and `alfred list` number it: the open
-    items in the order they were first shown, so a new or reopened one joins at the end, and
-    items shown together in the order the result listed them."""
+    """What is open for the person, in the order that numbers each item wherever it is named:
+    the app, the session and `alfred list` give an item its place here as its number. It is the
+    order the open items were first shown, so a new or reopened one joins at the end, and items
+    shown together keep the order the result listed them in. The app may show the rows in
+    another order; their numbers stay these."""
     return sorted((item for item in doc.get("items", []) if item.get("status") in OPEN),
                   key=lambda item: (item.get("asked") or {}).get("first_shown_at")
                   or item.get("first_seen_at") or "")

@@ -1,4 +1,4 @@
-"""Alfred's app, the screens of the second round: the bat signal and the moon, the sources tab,
+"""Alfred's app, the screens of the second round: the bat signal and the moon, the settings tab,
 one item with the rail beside its body, and talking about one item. Synthetic data only."""
 
 import unittest
@@ -7,7 +7,7 @@ from unittest import mock
 
 import helpers  # noqa: F401
 from helpers import TempHome, press
-from test_app import SLACK, StubConversation, app_for, screen, seed, upserts
+from test_app import SLACK, StubConversation, app_for, click, screen, seed, upserts
 
 from alfred import config as config_mod
 from alfred import merge, setup
@@ -115,7 +115,7 @@ class CellAspectTest(unittest.TestCase):
             os.close(follower)
 
 
-class SourcesTabTest(unittest.TestCase):
+class SettingsTabTest(unittest.TestCase):
     def open_tab(self, home, extra=""):
         paths, cfg = seed(home)
         if extra:
@@ -125,59 +125,98 @@ class SourcesTabTest(unittest.TestCase):
         press(app, "tab")
         return paths, app
 
-    def test_tab_switches_between_the_checklist_and_the_sources(self):
+    def on(self, app, name):
+        """Put the cursor on a connection, as ↑ and ↓ would."""
+        app.setting_key = ("connection", name)
+        return next(c for c in app.connections if c.name == name)
+
+    def test_tab_switches_between_the_checklist_and_the_settings(self):
         with TempHome() as home:
             _, app = self.open_tab(home)
-            text = screen(app)
-            self.assertEqual(app.screen, "sources")
-            self.assertIn("What I watch for you, sir, and how often I look.", text)
-            for column in ("SOURCE", "MODE", "EVERY", "LAST LOOK", "NEXT LOOK", "SINCE YOU LOOKED"):
+            text = screen(app, 115, 40)
+            self.assertEqual(app.screen, "settings")
+            self.assertIn("What I watch for you, sir, how often I look, and how I work.", text)
+            self.assertIn("CONNECTED TO YOUR ACCOUNT", text)
+            for column in ("CONNECTION", "MODE", "EVERY", "LAST LOOK", "NEXT LOOK", "SINCE YOU LOOKED"):
                 self.assertIn(column, text)
-            self.assertIn("Looks Mon-Fri, 08:00-18:00.", text)
-            narrow = screen(app, 80, 26)
+            # what the agent CLI shows connected, and only that: Jira is known but not connected
+            self.assertEqual([c.title for c in app.connections],
+                             ["Gmail", "Linear", "Slack", "Attio", "Drive", "Notion",
+                              "Claude Docs", "Google Docs", "Notes"])
+            self.assertNotIn("Jira", text)
+            self.assertRegex(text, r"Notion +watched +off +· +looked up when an item needs it")
+            self.assertRegex(text, r"Google Docs +Alfred cannot read it yet")
+            self.assertRegex(text, r"Looking hours +Mon-Fri, 08:00-18:00 +↵ change")
+            self.assertRegex(text, r"What I call you +Rowan +↵ change")
+            narrow = screen(app, 80, 40)
             self.assertNotIn("LAST LOOK", narrow)
             self.assertIn("NEXT", narrow)
             self.assertTrue(all(len(line) <= 80 for line in narrow.splitlines()))
             press(app, "tab")
             self.assertEqual(app.screen, "list")
 
+    def test_jira_shows_like_linear_once_its_connector_is_connected(self):
+        from alfred.state import read_json, write_json
+
+        with TempHome() as home:
+            paths, app = self.open_tab(home)
+            self.assertNotIn("Jira", screen(app, 115, 40))  # known, not connected: not listed at all
+            cache = read_json(paths.tools_cache, {})
+            cache["tools"] += ["mcp__claude_ai_Atlassian__%s" % name for name in (  # synthetic names
+                "getAccessibleAtlassianResources", "atlassianUserInfo", "searchJiraIssuesUsingJql",
+                "getJiraIssue", "getVisibleJiraProjects")]
+            cache["servers"].append({"name": "claude.ai Atlassian", "status": "connected"})
+            write_json(paths.tools_cache, cache)
+            app.reload()
+            jira = self.on(app, "jira")
+            self.assertEqual((jira.mode, jira.modes), ("off", ["watched", "off"]))
+            self.assertNotIn("Atlassian", [c.title for c in app.connections])  # Jira's own connector
+            press(app, "left")
+            self.assertEqual(app.toast[2], "alfred setup source jira --mode watched")
+            press(app, "enter")
+            text = screen(app, 115, 40)
+            self.assertIn("Always reaches you: Mentions of you, issues assigned to you", text)
+            self.assertRegex(text, r"READ IN FULL\n +none yet: a to add a project or board, such as ENG")
+            self.assertIn("· status changes  always", text)
+
     def test_each_key_writes_exactly_what_alfred_setup_source_writes(self):
         with TempHome() as home, TempHome() as other:
             paths, app = self.open_tab(home)
             twin, _ = seed(other)
-            names = [row.name for row in app.source_rows]
-            app.source_cursor = names.index("linear")
+            self.on(app, "linear")
             press(app, "+")
             interval = app.cfg.sources["linear"].interval_minutes
             self.assertEqual(app.toast[2], "alfred setup source linear --interval %d" % interval)
             self.assertIn("Linear is now looked at every", app.toast[0])
             setup.run(twin, Namespace(action="source", name="linear", mode=None, interval=interval), out=lambda _: None)
             self.assertEqual(paths.config_file.read_text(), twin.config_file.read_text())
-            app.source_cursor = [row.name for row in app.source_rows].index("notion")
-            press(app, "right")
-            self.assertEqual(app.toast[2], "alfred setup source notion --mode off")
-            setup.run(twin, Namespace(action="source", name="notion", mode="off", interval=None), out=lambda _: None)
+            self.on(app, "notion")
+            press(app, "left")
+            self.assertEqual(app.toast[2], "alfred setup source notion --mode watched")
+            setup.run(twin, Namespace(action="source", name="notion", mode="watched", interval=None),
+                      out=lambda _: None)
             self.assertEqual(paths.config_file.read_text(), twin.config_file.read_text())
-            self.assertEqual(app.cfg.sources["notion"].mode, "off")
+            self.assertEqual(app.cfg.sources["notion"].mode, "watched")
             for minutes, shown in ((90, "90 min"), (60, "1 h"), (120, "2 h")):
-                row = next(r for r in app.source_rows if r.name == "linear")
-                app.set_source(row, ["--interval", str(minutes)])
+                app.set_source(self.on(app, "linear"), ["--interval", str(minutes)])
                 self.assertIn("every %s." % shown, app.toast[0])
-                self.assertIn(shown, next(line for line in screen(app).splitlines() if "Linear" in line))
+                self.assertIn(shown, next(line for line in screen(app, 115, 40).splitlines() if "Linear" in line))
 
     def test_the_cursor_stays_on_the_source_whose_mode_moved_it(self):
-        # Turning a source off moves its row down the table. The next key must still change that
-        # source: ← right after turning Drive off undoes it, and leaves Notion as it was.
+        # Watching a source moves its row up the table. The next key must still change that
+        # source: → right after watching Drive undoes it, and leaves Notion as it was.
         with TempHome() as home:
-            _, app = self.open_tab(home, "\n[source.drive]\nmode = lookup\n")
-            app.source_cursor = [row.name for row in app.source_rows].index("drive")
-            press(app, "right")
-            self.assertEqual(app.cfg.sources["drive"].mode, "off")
-            self.assertEqual(app.source_rows[app.source_cursor].name, "drive")
+            _, app = self.open_tab(home)
+            self.on(app, "drive")
             press(app, "left")
-            self.assertEqual(app.toast[2], "alfred setup source drive --mode lookup")
-            self.assertEqual(app.cfg.sources["drive"].mode, "lookup")
-            self.assertEqual(app.cfg.sources["notion"].mode, "lookup")
+            self.assertEqual(app.cfg.sources["drive"].mode, "watched")
+            self.assertEqual(app.setting().connection.name, "drive")
+            press(app, "right")
+            self.assertEqual(app.toast[2], "alfred setup source drive --mode off")
+            self.assertEqual(app.toast[0], "Drive is not watched now. I still look things up in it "
+                                           "when an item needs it.")
+            self.assertEqual(app.cfg.sources["drive"].mode, "off")
+            self.assertEqual(app.cfg.sources["notion"].mode, "off")
 
     def test_next_look_is_when_the_watcher_will_look(self):
         from datetime import timedelta
@@ -196,15 +235,14 @@ class SourcesTabTest(unittest.TestCase):
         self.assertEqual(model.next_look(cfg, tried, 5, now), "now")
 
     def test_a_source_read_through_a_command_is_never_offered_watched(self):
-        extra = "\n[source.attio]\nmode = lookup\ncommand = /opt/example/reader\nsubcommands = search\n"
+        extra = "\n[source.attio]\nmode = off\ncommand = /opt/example/reader\nsubcommands = search\n"
         with TempHome() as home:
             paths, app = self.open_tab(home, extra)
-            row = next(r for r in app.source_rows if r.name == "attio")
-            self.assertNotIn("watched", row.modes)
+            row = self.on(app, "attio")
+            self.assertEqual(row.modes, ["off"])
             self.assertIn("through reader, set by hand", row.since)
-            app.source_cursor = app.source_rows.index(row)
             before = paths.config_file.read_text()
-            press(app, "left")  # lookup is its first mode: nothing further left
+            press(app, "left")  # off is its only mode: nothing to the left
             self.assertEqual(paths.config_file.read_text(), before)
             press(app, "+")
             self.assertIn("is not watched", app.toast[0])
@@ -213,22 +251,192 @@ class SourcesTabTest(unittest.TestCase):
     def test_a_refused_change_leaves_config_ini_as_it_was(self):
         with TempHome() as home:
             paths, app = self.open_tab(home)
-            row = next(r for r in app.source_rows if r.name == "slack")
+            row = self.on(app, "slack")
             before = paths.config_file.read_text()
             app.set_source(row, ["--interval", "1"])
             self.assertEqual(paths.config_file.read_text(), before)
             self.assertEqual(app.toast[1], "warn")
             self.assertIn("Not changed", app.toast[0])
-            app.source_cursor = app.source_rows.index(row)
-            while model.step(app.source_rows[app.source_cursor].interval, False) != \
-                    app.source_rows[app.source_cursor].interval:
+            while model.step(app.setting().connection.interval, False) != app.setting().connection.interval:
                 press(app, "-")
             before = paths.config_file.read_text()
             press(app, "-")  # at the shortest interval already: nothing to write
             self.assertEqual(paths.config_file.read_text(), before)
 
+    def test_a_connection_opens_its_lists_and_each_change_is_one_setup_command(self):
+        with TempHome() as home:
+            paths, app = self.open_tab(home)
+            self.on(app, "linear")
+            screen(app, 115, 40)
+            click(app, "Linear")  # a click opens it, as enter does
+            text = screen(app, 115, 40)
+            self.assertIn("Always reaches you: Mentions of you, issues assigned to you", text)
+            self.assertRegex(text, r"READ IN FULL\n +none yet: a to add a team or project")
+            self.assertRegex(text, r"IGNORED\n +· status changes  always\n +· your own actions  always")
+            self.assertNotIn("Channels", text)  # Slack's lists stay under Slack
+            press(app, "down")
+            self.assertEqual(app.setting().key, ("empty", "linear", "read"))
+            press(app, "a", *"ENG: the platform team", "enter")
+            self.assertEqual(app.toast[2], "alfred setup read linear 'ENG: the platform team'")
+            self.assertIn("## Linear: read in full\n\n- ENG: the platform team", paths.preferences_file.read_text())
+            self.assertEqual(app.screen, "settings")
+            self.assertEqual(app.setting().key, ("entry", "linear", "read", "ENG: the platform team"))
+            press(app, "down", "a", *"weekly digests", "enter")
+            press(app, "up", "d")
+            self.assertEqual(app.toast[2], "alfred setup read linear ENG --remove")
+            text = paths.preferences_file.read_text()
+            self.assertNotIn("ENG", text)
+            self.assertIn("- weekly digests", text.split("## Linear: ignore", 1)[1].split("## ", 1)[0])
+            app.setting_key = ("entry", "linear", "ignore", "weekly digests")
+            press(app, "a", *"x", "esc")  # esc leaves the box: nothing is written
+            self.assertEqual((app.screen, paths.preferences_file.read_text()), ("settings", text))
+            self.on(app, "linear")
+            press(app, "enter")
+            self.assertNotIn("Always reaches you", screen(app, 115, 40))
+            app.setting_key = ("connection", "Claude Docs")
+            press(app, "enter")
+            self.assertIn("Alfred cannot read Claude Docs yet", app.toast[0])
+
+    def test_the_hours_and_the_name_change_from_their_lines(self):
+        with TempHome() as home:
+            paths, app = self.open_tab(home)
+            app.setting_key = ("general", "hours")
+            press(app, "enter")
+            self.assertEqual((app.screen, app.edit_text), ("setting_edit", "Mon-Fri 08:00-18:00"))
+            self.assertIn("The days and hours I look, such as Mon-Fri 08:00-18:00", screen(app, 115, 40))
+            press(app, "clear", *"mon-thu 09:00-17:30", "enter")
+            self.assertEqual(app.toast[2], "alfred setup hours --days mon-thu --hours 09:00-17:30")
+            self.assertEqual((app.cfg.days, app.cfg.hours), ({0, 1, 2, 3}, (9 * 60, 17 * 60 + 30)))
+            press(app, "enter", "clear", *"someday 09:00-17:00", "enter")
+            self.assertEqual((app.screen, app.toast[1]), ("setting_edit", "warn"))  # refused: the box stays
+            press(app, "esc", "down", "enter", "clear", *"Example", "enter")
+            self.assertEqual(app.cfg.name, "Example")
+            self.assertIn("Master Example", app.wording.opening())
+
+    def test_changing_only_the_hours_keeps_days_that_are_not_in_a_row(self):
+        for days, shown, kept in (("mon, wed, fri", "Mon, Wed, Fri", {0, 2, 4}), ("sat, sun", "Sat, Sun", {5, 6})):
+            with TempHome() as home:
+                paths, app = self.open_tab(home)
+                setup.run(paths, Namespace(action="hours", days=days, hours=None), out=lambda _: None)
+                app.cfg = config_mod.load(paths.config_file)
+                app.reload()
+                app.setting_key = ("general", "hours")
+                press(app, "enter")
+                self.assertEqual(app.edit_text, "%s 08:00-18:00" % shown)
+                press(app, *["backspace"] * len("08:00-18:00"), *"09:00-17:00", "enter")
+                self.assertEqual(app.screen, "settings")
+                self.assertEqual((app.cfg.days, app.cfg.hours), (kept, (9 * 60, 17 * 60)))
+            with TempHome() as home:
+                paths, app = self.open_tab(home)
+                app.setting_key = ("general", "hours")
+                press(app, "enter", "clear", *"%s 09:00-17:00" % shown.replace(",", ""), "enter")
+                self.assertEqual(app.cfg.days, kept)  # typed with spaces only, every day still counts
+
+    def test_lists_an_earlier_version_kept_show_under_the_connections_that_still_read_them(self):
+        older = ("\n## Watched channels\n\n- #example-launch: release talk\n"
+                 "\n## Ignore\n\n- #example-noise\n")
+        with TempHome() as home:
+            paths, app = self.open_tab(home)
+            paths.preferences_file.write_text(older)
+            app.reload()
+            self.on(app, "slack")
+            press(app, "enter")
+            text = screen(app, 115, 60)
+            self.assertRegex(text, r'READ IN FULL\n +- #example-launch: release talk  from your older list, '
+                                   r'"Watched channels"\n')
+            shared = '- #example-noise  from your older list, "Ignore", which Gmail and Slack both use'
+            self.assertIn(shared, text)
+            self.on(app, "gmail")
+            press(app, "enter")
+            gmail = screen(app, 115, 60).split("Gmail", 1)[1].split("Linear", 1)[0]
+            self.assertIn(shared, gmail)
+            self.assertNotIn("#example-launch", gmail)  # Gmail never read the older Slack channel list
+            app.setting_key = ("entry", "slack", "read", "#example-launch: release talk", "Watched channels")
+            press(app, "a", *"#example-design", "enter")  # added under the new heading, not the older one
+            text = paths.preferences_file.read_text()
+            self.assertIn("- #example-design", text.split("## Slack: read in full", 1)[1].split("## ", 1)[0])
+            self.assertIn("- #example-launch: release talk", text)  # nothing else changed on a
+            app.setting_key = ("entry", "slack", "read", "#example-launch: release talk", "Watched channels")
+            press(app, "d")
+            self.assertEqual(app.toast[2], "alfred setup read slack '#example-launch' --remove")
+            text = paths.preferences_file.read_text()
+            self.assertNotIn("#example-launch", text)
+            self.assertIn("## Watched channels", text)  # only the line goes, the heading stays
+            self.assertNotIn("#example-launch", "\n".join(screen(app, 115, 60).splitlines()[:-1]))
+
+
+def thread(now, lines=3):
+    """A synthetic mail thread: an earlier message, the one that asks, and a reply after it."""
+    from datetime import timedelta
+
+    body = "Hi Rowan,\n\nDoes the SSO fix ship this week?\n\n\n\n" + "".join(
+        "Point %02d.\n" % n for n in range(lines)) + "Thanks,\nDana"
+    return [{"from": "Dana Okafor", "to": "you", "at": iso(now - timedelta(days=2)), "text": "An earlier note."},
+            {"from": "Dana Okafor", "to": "you · cc Sam Rivera", "at": iso(now - timedelta(minutes=20)),
+             "text": body, "asks": True},
+            {"from": "Sam Rivera", "at": iso(now - timedelta(minutes=5)), "text": "Following this one."}]
+
 
 class ItemBodyTest(unittest.TestCase):
+    def test_the_message_shows_whole_under_the_ask_with_the_earlier_ones_folded(self):
+        now = now_utc()
+        mail = dict(upserts(now)[2], messages=thread(now), excerpt="Does the SSO fix ship this week?")
+        with TempHome() as home:
+            _, app = app_for(home, items=0, extra=[mail])
+            press(app, "enter")
+            text = screen(app, 115, 60)
+            body = [line[32:] for line in text.splitlines()]
+            start = body.index("MESSAGE")
+            self.assertLess(body.index("THE ASK"), start)
+            self.assertNotIn("“", text)  # the excerpt gives way to the message itself
+            self.assertRegex(body[start + 1], r"^Dana Okafor → you · cc Sam Rivera · \w{3} \d+, \d\d:\d\d$")
+            self.assertEqual(body[start + 2:start + 7], ["│ Hi Rowan,", "│", "│ Does the SSO fix ship this week?",
+                                                         "│", "│ Point 00."])  # blank lines kept to one
+            self.assertRegex("\n".join(body), r"│ Dana\n\n↳ Sam Rivera · .*\n│ Following this one.\n\n"
+                                              r"▸ 1 earlier in this thread · e to show")
+            self.assertNotIn("An earlier note.", text)
+            press(app, "e")
+            text = screen(app, 115, 60)
+            self.assertIn("▾ 1 earlier in this thread · e to hide", text)
+            self.assertIn("│ An earlier note.", text)
+            self.assertLess(text.index("An earlier note."), text.index("╭─ DRAFT"))
+            press(app, "esc", "enter")  # opened again: folded again
+            self.assertNotIn("An earlier note.", screen(app, 115, 60))
+
+    def test_the_pane_says_what_is_above_and_below_and_page_keys_space_and_the_wheel_scroll_it(self):
+        now = now_utc()
+        mail = dict(upserts(now)[2], messages=thread(now, lines=40))
+        with TempHome() as home:
+            _, app = app_for(home, items=0, extra=[mail])
+            press(app, "enter")
+            lines = screen(app).splitlines()
+            self.assertRegex(lines[-3], r"▼ \d+ more lines below · PgDn / Space")
+            self.assertNotIn("▲", "\n".join(lines))
+            whole = screen(app, 115, 200).splitlines()  # tall enough for all of it: the oracle
+            points = ["Point %02d." % n for n in range(40)]
+
+            def shown_points():
+                return {point for line in screen(app).splitlines() for point in points if point in line}
+            seen = shown_points()
+            for key in ("space", "pgdn") * 15:
+                press(app, key)
+                seen |= shown_points()
+            self.assertEqual(seen, set(points))  # paging down, no line is ever left under a note
+            self.assertNotIn("▼", screen(app))
+            self.assertIn("╰", screen(app))  # the draft's frame, whole at the end
+            seen = shown_points()
+            for _ in range(30):
+                press(app, "pgup")
+                seen |= shown_points()
+            self.assertEqual((seen, app.scroll), (set(points), 0))
+            press(app, "wheeldown")
+            lines = screen(app).splitlines()
+            first = next(y for y, line in enumerate(lines) if y > 2 and line[32:].strip())
+            # the body's rows above the pane's first row the note leaves showing, row 3
+            above = [line[32:] for line in whole].index(lines[first][32:]) - 2 - (first - 3)
+            self.assertRegex(lines[2], r"▲ %d more lines above · PgUp" % above)
+
+
     def test_the_rail_says_who_and_where_and_the_body_starts_with_the_summary(self):
         with TempHome() as home:
             _, app = app_for(home)

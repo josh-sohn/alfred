@@ -13,14 +13,19 @@ role but read. probe names the read tools the watcher's quick "anything new?" lo
 each must also be a read tool.
 "interval_minutes" is how often the watcher looks, unless config.ini says otherwise.
 "default_mode" is the mode the setup proposes: watched for communication and work tracking
-(chat, mail, issues), lookup for every other connector, which is there for context.
+(chat, mail, issues), off for every other connector, which is there for context.
+"always" says what always reaches the person from a watched source, and "ignored_by_default"
+what its source.md always skips. "lists" names the lists the person keeps for it in
+preferences.md, each with what an entry is: "read" (what to read in full beyond what the
+person is in) and "ignore" (what never needs them). "older_lists" names, for each list whose
+entries its source.md still honours under a heading an earlier version of Alfred kept them
+under, that heading.
 
-A source is watched, looked up only, or off (config.ini's mode). A watched source is read for
-new activity. A source in lookup mode is never watched and never read for new activity: a
+A source is watched or off (config.ini's mode). A watched source is read for new activity.
+Every source not watched that has lookup.md is looked up in: never read for new activity, a
 session or a check may use it only to look up something an item names, as its lookup.md says,
 through its lookup tools (read tools named in "lookup"), or through a local read-only command
-config.ini names for it instead of its connector. A source without lookup.md cannot be in
-lookup mode.
+config.ini names for it instead of its connector.
 """
 
 from __future__ import annotations
@@ -38,6 +43,7 @@ from alfred.paths import REPO_DIR
 # message sent only after the person's yes, or nothing Alfred writes.
 MAILBOX, SENDS, NOWHERE = "mailbox-draft", "ask-then-send", "none"
 ROLES = ("read", "draft", "send", "send_read")
+LISTS = ("read", "ignore")
 OPTIONAL_ROLES = ("redraft_read", "redraft_write")
 DEFAULT_INTERVAL_MINUTES = 60
 
@@ -57,6 +63,10 @@ class Source:
         self.interval_minutes = int(spec.get("interval_minutes") or DEFAULT_INTERVAL_MINUTES)
         self.default_mode = spec.get("default_mode") or "watched"
         self.servers = spec.get("servers") or []
+        self.always = spec.get("always", "")
+        self.lists = spec.get("lists") or {}
+        self.older_lists = spec.get("older_lists") or {}
+        self.ignored_by_default = spec.get("ignored_by_default") or []
         if self.drafts_to not in (MAILBOX, SENDS, NOWHERE):
             raise SourceError("%s: drafts_to must be one of %s" % (directory, ", ".join((MAILBOX, SENDS, NOWHERE))))
         if self.name != directory.name:
@@ -69,9 +79,12 @@ class Source:
                     raise SourceError("%s: every %s tool must also be a read tool" % (directory, role))
         if any(server.get("lookup") for server in self.servers) and not self.can_look_up:
             raise SourceError("%s: lookup tools are listed but lookup.md is missing" % directory)
-        if self.default_mode not in ("watched", "lookup") or \
-                (self.default_mode == "lookup" and not self.can_look_up):
-            raise SourceError("%s: default_mode must be watched, or lookup with a lookup.md" % directory)
+        if self.default_mode not in ("watched", "off"):
+            raise SourceError("%s: default_mode must be watched or off" % directory)
+        if not set(self.lists) <= set(LISTS):
+            raise SourceError("%s: lists may only be %s" % (directory, ", ".join(LISTS)))
+        if not set(self.older_lists) <= set(self.lists):
+            raise SourceError("%s: older_lists may only name its own lists" % directory)
 
     @property
     def instructions(self) -> Path:
@@ -83,7 +96,7 @@ class Source:
 
     @property
     def can_look_up(self) -> bool:
-        """Can this source be in lookup mode: does it say how to look something up in it?"""
+        """Can Alfred look things up in this source: does it say how?"""
         return self.lookup_instructions.exists()
 
 
@@ -133,7 +146,7 @@ class Resolved:
                 rules[self.names[bare]] = rule
         return rules
 
-    # A source in lookup mode, read through its connector.
+    # A source looked up in, read through its connector.
 
     def lookup_context(self) -> dict:
         return {"tools": {bare: actual for bare, actual in self.names.items()
@@ -147,7 +160,7 @@ class Resolved:
 
 
 class CommandReader:
-    """A source in lookup mode read through a local read-only command config.ini names, instead
+    """A source looked up in, read through a local read-only command config.ini names, instead
     of its connector. Alfred runs nothing itself and holds no secret for it: the command reads
     its own credentials. A session or a check may run exactly `<command> <subcommand>` with plain
     arguments, none of them an option, for each subcommand config.ini lists, without a prompt,
@@ -181,6 +194,13 @@ def _find(bare, hint, available, adapter, pins):
         return None, "%s not found (is the connection set up in your agent CLI?)" % bare
     return None, "%s is ambiguous (%s); pin one with tool.%s = <name>" % (
         bare, ", ".join(sorted(matches)), bare)
+
+
+def shown(source, available, adapter) -> bool:
+    """Whether the harness shows any of the source's tools: its connector is there, whole or not."""
+    return any(adapter.match_tool(tool, bare, server.get("match", ""))
+               for server in source.servers for role in ROLES for bare in server.get(role, [])
+               for tool in available)
 
 
 def resolve(source, available, adapter, pins=None):

@@ -1,0 +1,21 @@
+{
+  "name": "jira",
+  "title": "Jira",
+  "interval_minutes": 120,
+  "default_mode": "watched",
+  "drafts_to": "none",
+  "always": "Mentions of you, issues assigned to you, asks to review or decide, and questions on issues you reported, are assigned or watch.",
+  "lists": {"read": "a project or board, such as ENG", "ignore": "a project, issue type or kind of update"},
+  "ignored_by_default": ["status changes", "your own actions", "updates from bots and automation rules"],
+  "servers": [
+    {
+      "about": "Atlassian's MCP server, as the claude.ai Atlassian connector exposes it. Read tools only: Alfred never writes in Jira.",
+      "match": "atlassian",
+      "probe": ["searchJiraIssuesUsingJql"],
+      "read": ["getAccessibleAtlassianResources", "atlassianUserInfo", "searchJiraIssuesUsingJql",
+               "getJiraIssue", "getVisibleJiraProjects"],
+      "draft": [],
+      "send": []
+    }
+  ]
+}

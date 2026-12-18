@@ -16,7 +16,7 @@ This takes about ten minutes. Every name and channel below is an example.
 Alfred reads your messages through the connectors your agent CLI already has. Enable the ones
 you want in your claude.ai account (or add them with `claude mcp add`):
 
-- To watch: Slack, Gmail, Linear.
+- To watch: Slack, Gmail, Linear, Jira.
 - To look things up in: Google Drive, Notion, Attio.
 
 You can add more later.
@@ -60,33 +60,44 @@ Alfred's private session folder. Say yes: it is Alfred's own folder, outside thi
 
 Alfred opens its talk drawer and walks you through the setup, one short question at a time:
 
-1. **Connectors.** Which ones to watch and how often, and which to use only for lookups.
+1. **Connectors.** Which ones to watch and how often. The rest are looked up in for context.
 2. **Slack.** Channels to ignore, and channels to read although you are not a member.
 3. **Email.** Senders or kinds of mail to ignore.
 4. **Hours.** The days and hours Alfred should look.
 5. **Your name.** How Alfred addresses you.
 
-Each answer is shown as one exact command, such as `alfred setup ignore '#example-random'`.
+Each answer is shown as one exact command, such as `alfred setup ignore slack '#example-random'`.
 Type **y** to run it or **n** to decline, then press enter. Alfred never changes your setup
 without that **y**.
 
-## 7. Tune your sources
+## 7. Tune your settings
 
-Press **tab** for the sources tab.
+Press **tab** for the settings tab. It lists everything connected to your account.
 
-![The sources tab: modes and intervals for each source](screens/sources.png)
+![The settings tab: each connection, watched or off, with its lists](screens/settings.png)
 
-- **↑ ↓** pick a source.
-- **← →** switch it between **watched** (Alfred reads it for what needs you), **lookup** (only
-  used for context when an item names something in it) and **off**.
+- **↑ ↓** pick a line.
+- **← →** switch a connection between **watched** (Alfred reads it for what needs you) and
+  **off**. Every connection Alfred can look things up in is read for context when an item
+  needs it, watched or not.
 - **- +** change how often a watched source is checked, from 5 minutes to 8 hours.
+- **Enter** (or a click) opens a connection: what always reaches you from it, then its own
+  lists, **read in full** (such as Slack channels you are not in) and **ignored**. **a** adds
+  an entry, with a note after a colon if you like, and **d** removes the highlighted one.
+  Entries an earlier version of Alfred kept under "Watched channels" or "Ignore" in
+  preferences.md show there too, marked as from your older list; **d** removes them from it.
+  Slack and Gmail both read the older "Ignore" list, so its entries show under both, and **d**
+  takes one off for both.
+- **Enter** on the looking hours or your name changes them.
 
 The same changes work from a shell:
 
 ```sh
 alfred setup source slack --mode watched --interval 15
-alfred setup source notion --mode lookup
-alfred setup hours --days mon,tue,wed,thu,fri --hours 08:00-18:00
+alfred setup source notion --mode off
+alfred setup read slack '#example-launch: release talk'
+alfred setup ignore gmail 'newsletters'
+alfred setup hours --days mon-fri --hours 08:00-18:00
 alfred setup show
 ```
 

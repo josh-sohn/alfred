@@ -21,6 +21,9 @@
         "link": "https://example.com/slack/1", "asked_at": "2026-01-05T10:00:00Z",
         "last_activity": "1700000000.000100",
         "refs": {"channel_id": "C0000000001", "thread_ts": "1700000000.000100"},
+        "messages": [{"from": "Sam Example", "at": "2026-01-05T10:00:00Z", "asks": true,
+                      "text": "Can you review the checklist before Friday?\n\nIt has the rollback steps now."},
+                     {"from": "Pat Example", "at": "2026-01-05T10:20:00Z", "text": "Thanks, Sam."}],
         "draft": {"text": "Yes, I'll review it by Thursday.", "to": "slack",
                   "based_on": "1700000000.000100"}
       },

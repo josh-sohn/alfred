@@ -23,7 +23,7 @@ def setup(home, script=None):
     paths = home.paths()
     paths.ensure()
     (paths.config_file).write_text((REPO_DIR / "templates" / "config.ini").read_text())
-    (paths.preferences_file).write_text("# My preferences\n\n## Watched channels\n\n- #example-launch\n")
+    (paths.preferences_file).write_text("# My preferences\n\n## Slack: read in full\n\n- #example-launch\n")
     (paths.style_dir / "voice.md").write_text("Short sentences. Synthetic style guide.\n")
     if script is not None:
         path = home.root / "script.json"
@@ -88,6 +88,9 @@ class CheckTest(unittest.TestCase):
             store = Store(paths)
             items = {item["source"]: item for item in store.load_items()["items"]}
             self.assertEqual(items["slack"]["status"], "awaiting_choice")
+            self.assertEqual([(m["from"], m["asks"]) for m in items["slack"]["messages"]],
+                             [("Sam Example", True), ("Pat Example", False)])
+            self.assertIn("It has the rollback steps now.", items["slack"]["messages"][0]["text"])
             self.assertEqual(items["gmail"]["status"], "open")
             # The mail reply is text only, whatever id the model claims: the person creates it.
             draft = items["gmail"]["draft"]
@@ -281,7 +284,7 @@ class CheckTest(unittest.TestCase):
                 with self.assertRaises(Busy):
                     run_check(paths, cfg)
 
-    def test_a_lookup_source_is_only_looked_up_in(self):
+    def test_a_source_not_watched_is_only_looked_up_in(self):
         with TempHome() as home:
             script = fixture("check-script.json")
             search = "mcp__claude_ai_Google_Drive__search_files"
@@ -293,15 +296,14 @@ class CheckTest(unittest.TestCase):
             script["structured"]["upsert"] = [slack, dict(slack, key="drive:f0000001", source="drive")]
             script["structured"]["sources"].append({"name": "drive", "ok": True})
             paths, _ = setup(home, script)
-            with open(paths.config_file, "a") as handle:
-                handle.write("\n[source.drive]\nmode = lookup\n")
             report = run_check(paths, config_mod.load(paths.config_file))
             self.assertTrue(report.ok, report.error)
 
             run_dir = last_run(paths)
             context = json.loads((run_dir / "context.json").read_text())
             self.assertEqual({s["name"] for s in context["sources"]}, {"slack", "gmail"})
-            self.assertEqual([lookup["name"] for lookup in context["lookups"]], ["drive"])
+            # every connected source with lookup.md that is not watched, with nothing set for it
+            self.assertEqual([lookup["name"] for lookup in context["lookups"]], ["attio", "drive", "notion"])
             self.assertTrue((run_dir / "lookup-drive.md").exists())
             self.assertFalse((run_dir / "source-drive.md").exists())
             guard_log = [json.loads(line) for line in (run_dir / "guard.log").read_text().splitlines()]
@@ -309,7 +311,7 @@ class CheckTest(unittest.TestCase):
                              [(search, True), ("StructuredOutput", True)])
             argv = json.loads((run_dir / "fake-argv.json").read_text())
             self.assertIn(recent, argv[argv.index("--disallowedTools") + 1].split(","))  # not for lookups
-            # an item under a lookup source's key is dropped: a lookup source never makes an item
+            # an item under a looked up source's key is dropped: such a source never makes an item
             self.assertEqual([item["key"] for item in Store(paths).load_items()["items"]], [slack["key"]])
             self.assertNotIn("drive", Store(paths).load_seen().get("sources", {}))
 

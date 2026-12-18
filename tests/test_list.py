@@ -160,6 +160,23 @@ class MergeTest(unittest.TestCase):
         merge.apply_result(doc, result(upsert("gmail:t1", "m2", None)), T2, T2)
         self.assertTrue(item["draft"]["outdated"])
 
+    def test_the_conversation_is_kept_trimmed_and_kept_only_while_nothing_new_happened(self):
+        messages = [{"from": "Person %d" % n, "text": "Synthetic %d." % n} for n in range(25)]
+        messages[-1] = {"from": "Sam Example", "to": "you", "at": "2026-01-05T09:00:00.000+01:00",
+                        "text": "x" * 9000, "asks": True}
+        doc = {"items": []}
+        merge.apply_result(doc, result(upsert(messages=messages)), T0, T0)
+        kept = doc["items"][0]["messages"]
+        self.assertEqual(len(kept), merge.MAX_MESSAGES)
+        self.assertEqual(kept[0], {"from": "Person 5", "to": "", "at": "", "text": "Synthetic 5.", "asks": False})
+        self.assertEqual((kept[-1]["at"], len(kept[-1]["text"]), kept[-1]["asks"]),
+                         ("2026-01-05T08:00:00Z", merge.MESSAGE_LIMIT, True))
+        merge.apply_result(doc, result(upsert(excerpt="Same as before?")), T1, T1)
+        self.assertEqual(doc["items"][0]["messages"], kept)  # no new activity: the conversation still holds
+        merge.apply_result(doc, result(upsert(last="2.0", excerpt="And the new ask?")), T1, T1)
+        item = doc["items"][0]
+        self.assertEqual((item["messages"], item["excerpt"]), ([], "And the new ask?"))  # never the stale one
+
     def test_long_text_is_trimmed_not_rejected(self):
         doc = {"items": []}
         merge.apply_result(doc, result(upsert(title="x" * 500)), T0, T0)
@@ -193,7 +210,11 @@ class SourcesTest(unittest.TestCase):
         self.assertEqual(rules["mcp__claude_ai_Gmail__create_draft"]["nonempty"], ["replyToMessageId"])
 
     def test_only_gmail_drafts_only_slack_sends_and_every_other_source_only_reads(self):
-        tools = fixture("claude-tools.json")["tools"]
+        # The fixture's harness has no Atlassian connector; these synthetic names stand in for it.
+        atlassian = ["mcp__claude_ai_Atlassian__%s" % name for name in (
+            "getAccessibleAtlassianResources", "atlassianUserInfo", "searchJiraIssuesUsingJql", "getJiraIssue",
+            "getVisibleJiraProjects", "editJiraIssue", "addCommentToJiraIssue")]
+        tools = fixture("claude-tools.json")["tools"] + atlassian
         writes = re.compile(r"save|create|update|delete|send|upsert|merge|add|trash|share|resolve")
         for name, source in sources.load_all().items():
             with self.subTest(source=name):
@@ -208,6 +229,19 @@ class SourcesTest(unittest.TestCase):
                 for role in ("draft", "send", "send_read", "redraft_read", "redraft_write"):
                     self.assertEqual(found.server.get(role, []), [], role)
                 self.assertEqual(source.drafts_to, "none")
+
+    def test_every_connected_source_not_watched_is_looked_up_in_and_a_broken_one_is_named(self):
+        from alfred import check, config as config_mod
+
+        tools = fixture("claude-tools.json")["tools"]
+        cfg = config_mod.loads("[source.slack]\nmode = watched\n[source.notion]\nmode = off\n")
+        lookups, problems = check.resolve_lookups(cfg, tools, claude)
+        self.assertEqual((sorted(lookups), problems), (["attio", "drive", "notion"], {}))
+        broken = [tool for tool in tools if not tool.endswith("__search_files")]  # Drive, half shown
+        lookups, problems = check.resolve_lookups(cfg, broken, claude)
+        self.assertEqual((sorted(lookups), sorted(problems)), (["attio", "notion"], ["drive"]))
+        lookups, problems = check.resolve_lookups(cfg, [tool for tool in tools if "Drive" not in tool], claude)
+        self.assertEqual((sorted(lookups), problems), (["attio", "notion"], {}))  # not connected: no problem
 
     def test_ambiguous_missing_and_pinned(self):
         tools = fixture("claude-tools.json")["tools"] + ["mcp__other_slack__slack_read_thread"]

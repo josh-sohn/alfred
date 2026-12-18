@@ -4,6 +4,10 @@
   "interval_minutes": 15,
   "default_mode": "watched",
   "drafts_to": "ask-then-send",
+  "always": "Direct and group messages, mentions of you, and threads you are in.",
+  "lists": {"read": "a channel you are not in, such as #launch", "ignore": "a channel, such as #random"},
+  "older_lists": {"read": "Watched channels", "ignore": "Ignore"},
+  "ignored_by_default": ["messages from bots and apps"],
   "servers": [
     {
       "about": "Slack's official MCP server. The claude.ai Slack connector is this server.",

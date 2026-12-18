@@ -24,10 +24,10 @@ files, and each happens only on your keypress, in Alfred's own code:
   it.
 - **Changing the setup**. The session you talk to can only propose a change, in a file in its
   folder. The app shows it as the exact `alfred setup ...` command and runs it only when you
-  type y and press enter; the command takes plain words only. A key in the sources tab runs one
-  `alfred setup source` command of its own, for the source you highlighted, and shows the
-  command it ran. Neither can set the command a source is read through: only you can, by
-  editing `config.ini`.
+  type y and press enter; the command takes plain words only. A key in the settings tab runs one
+  `alfred setup` command of its own, for the line you highlighted (a source's mode or interval,
+  an entry of one of its lists, the hours or your name), and shows the command it ran. Neither
+  can set the command a source is read through: only you can, by editing `config.ini`.
 
 If you set an orchestrator in `config.ini` (none is set by default), Alfred also sends it
 questions by itself, with no keypress. Each carries the question in Alfred's own words and the

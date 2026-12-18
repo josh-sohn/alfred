@@ -11,7 +11,7 @@ directory of the state folder), in one of two modes.
   CLI's prompt, and a background hook runs the watcher.
 
 In both, the session reads new activity through the read tools of the watched sources, looks up
-what an item names through the lookup tools of the sources in lookup mode, and decides what
+what an item names through the lookup tools of the sources looked up in, and decides what
 needs the person. The guard blocks anything not listed for it: it reads only its own folder and
 writes only work/out/.
 
@@ -127,7 +127,7 @@ def mode(paths) -> str:
 
 def guard_rules(adapter, paths, resolved, lookups, app=False) -> dict:
     """The session reads its own folder, writes only out/, calls the read tools of the watched
-    sources and the lookup tools of the sources in lookup mode, and runs the lookup commands of
+    sources and the lookup tools of the sources looked up in, and runs the lookup commands of
     sources read through a command, without a prompt since they only read. In the chat it may
     also call the draft tools of the watched sources, with each one's own argument rules, and
     run `alfred setup` and `alfred send`, each call put to the person in the permission prompt
@@ -230,7 +230,7 @@ def plan_start(paths, chosen, out=print) -> Plan:
 
     The session may call the read tools of every connected source, so turning one on in the
     setup works at once; the guard allows only those of the watched sources and the lookup
-    tools of the sources in lookup mode. In the chat it may also call their draft tools and run
+    tools of the sources looked up in. In the chat it may also call their draft tools and run
     `alfred setup`, only through the permission prompt: the shell tool is never on its allowed
     list, and the guard asks the person for each run, also in a permission mode that would
     not. In the app the draft tools are removed, and the guard allows only lookup commands."""

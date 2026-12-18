@@ -40,6 +40,22 @@
           "asked_at": {"type": "string"},
           "last_activity": {"type": "string"},
           "refs": {"type": "object"},
+          "messages": {
+            "type": "array",
+            "description": "the conversation as the source gave it, oldest first: the message that asks and the replies around it in its thread",
+            "items": {
+              "type": "object",
+              "required": ["from", "text"],
+              "additionalProperties": false,
+              "properties": {
+                "from": {"type": "string"},
+                "to": {"type": "string", "description": "for mail, who it went to and who was copied"},
+                "at": {"type": "string"},
+                "text": {"type": "string"},
+                "asks": {"type": "boolean", "description": "true on the message that asks the person"}
+              }
+            }
+          },
           "research": {
             "type": "object",
             "additionalProperties": false,

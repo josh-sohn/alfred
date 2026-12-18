@@ -16,17 +16,28 @@ People whose asks should go to the top.
 
 -
 
-## Watched channels
+## Slack: read in full
 
 Alfred reads every Slack channel I am a member of. List here the channels it should also read
 although I am not a member. Use the channel name; add a few words on what matters there.
 
 -
 
-## Ignore
+## Slack: ignore
 
-Slack channels Alfred should not read (a direct mention of me there still reaches me), and
-senders, subjects or kinds of message that never need me.
+Slack channels Alfred should not read (a direct mention of me there still reaches me).
+
+-
+
+## Gmail: ignore
+
+Senders, subjects or kinds of mail that never need me.
+
+-
+
+## Linear: ignore
+
+Teams, projects or kinds of update that never need me.
 
 -
 

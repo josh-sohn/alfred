@@ -54,11 +54,11 @@ def cmd_doctor(args, paths):
             command = cfg.sources[name].command
             if command:
                 found = shutil.which(command[0])
-                report.line(bool(found), name, "lookup only, through a command: %s" % (
+                report.line(bool(found), name, "looked up in, through a command: %s" % (
                     ", ".join(cfg.sources[name].subcommands) if found else
                     "%s was not found" % command[0]))
             else:
-                report.line(True, name, "lookup only: %d lookup tool(s) found"
+                report.line(True, name, "looked up in: %d lookup tool(s) found"
                             % len(lookups[name].tools("lookup")))
         for name, issues in sorted(problems.items()):
             report.line(False, name, "; ".join(issues))

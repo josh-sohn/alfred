@@ -11,7 +11,9 @@ Every name, message and address in these pictures is made up.
 ## Why you'll like it
 
 - **One checklist, always on screen.** When it was asked, where, who, and what they need,
-  in a clean table. The Bat-Signal is lit while anything is open.
+  in a clean table, newest first or oldest first. The Bat-Signal is lit while anything is open.
+- **The whole message, right there.** An open item shows the email or the thread itself under
+  Alfred's summary of the ask, and the earlier messages of the thread one key away.
 - **Drafts that did their homework.** Before drafting, Alfred looks up the facts the answer
   needs and lists each one with its link, so you can check it.
 - **Decide in one key.** Acknowledge, or respond: send it, change it, or send it yourself.
@@ -21,7 +23,7 @@ Every name, message and address in these pictures is made up.
 - **Replies go back where they came from.** Slack in Slack, Gmail as a Gmail draft.
 - **Gotham sleeps when you're done.** Nothing open is a quiet city under the moon.
 
-![One item: the list as a rail on the left, the ask, what Alfred found with links, and the draft](docs/screens/item.png)
+![One item: the list as a rail on the left, the ask, the message itself, and what Alfred found with links](docs/screens/item.png)
 
 ## The promise
 
@@ -36,7 +38,7 @@ The short version is below. For every step in detail, see the
 
 You need macOS or Linux with Python 3.9 or later (the one that ships with macOS is fine;
 nothing to install), and [Claude Code](https://claude.com/claude-code), signed in, with the
-connectors you want (Slack, Gmail, Linear, Notion, Google Drive, Attio) enabled.
+connectors you want (Slack, Gmail, Linear, Jira, Notion, Google Drive, Attio) enabled.
 
 ```sh
 git clone https://github.com/josh-sohn/alfred
@@ -50,11 +52,13 @@ The first start walks you through setup in a short chat: which connectors to wat
 channels and mail to ignore, the hours to look, and your name. Each answer is shown as one
 `alfred setup` command and runs only when you type **y** and press enter.
 
-**Connecting sources.** Slack, Gmail and Linear are watched by default. Drive, Notion and Attio
-are only used to look things up for context. **tab** opens the sources tab, where you switch a
-source between watched, lookup and off, and set how often each watched one is checked.
+**Connecting sources.** Slack, Gmail and Linear are watched by default (and Jira, once you
+connect it). Every connection Alfred can look things up in, such as Drive, Notion and Attio, is
+read for context when an item needs it. **tab** opens the settings tab: everything connected
+to your account, each watched or off, how often each watched one is checked, and for each its
+own lists of what to read in full and what to ignore; and your hours and name.
 
-![The sources tab: modes and intervals for each source](docs/screens/sources.png)
+![The settings tab: each connection, watched or off, with its lists](docs/screens/settings.png)
 
 To add a source later, connect it in your agent CLI and tell Alfred ("I added Linear").
 
@@ -65,16 +69,19 @@ new items join the list.
 
 | Key | What it does |
 |---|---|
-| ↑ ↓ | move through the list |
-| Enter | open the highlighted item |
-| Space | go through the items one by one |
+| ↑ ↓ | move through the list; on an open item, open the one before or after it |
+| Enter | open the highlighted item (or click it, in the list or the rail) |
+| Space | go through the items one by one; on an open item, scroll down a page |
+| PgUp PgDn | scroll the item or the talk (the mouse wheel too); End jumps to Alfred's latest words |
+| e | on an item, show or hide the earlier messages of its thread |
+| s | newest first or oldest first (or click the order over the list) |
 | t | talk to Alfred (on an item: talk about that item) |
 | a | acknowledge: nothing to do, it leaves the list |
 | r | respond |
 | n | skip to the next item |
 | o | open the conversation in your browser or app |
 | c | check every watched source now |
-| tab | the sources tab |
+| tab | the settings tab |
 | esc | back |
 | q | quit |
 

@@ -10,7 +10,7 @@ BAR = 236
 RAIL = 235
 YELLOW = 221
 URGENCY = {"now": 203, "today": 215, "later": 244}
-SOURCE_MODES = {"src_watched": YELLOW, "src_lookup": 110, "src_off": 240}
+SOURCE_MODES = {"src_watched": YELLOW, "src_off": 110}
 
 
 def styles(base_bg=CHARCOAL) -> dict:
@@ -24,11 +24,11 @@ def styles(base_bg=CHARCOAL) -> dict:
         "bar": (245, BAR, ()), "barlit": (252, BAR, ()), "brand": (YELLOW, BAR, ("bold",)),
         "live": (YELLOW, BAR, ()), "idle": (240, BAR, ()), "ok": (114, BAR, ("bold",)),
         "cap": (CHARCOAL, 250, ("bold",)), "capt": (248, BAR, ()),
-        "head": (243, BAR, ("bold",)),
+        "head": (243, BAR, ("bold",)), "head_a": (YELLOW, BAR, ()),
         "sel": (252, BAR, ()), "sel_b": (255, BAR, ("bold",)), "sel_s": (248, BAR, ()),
         "sel_d": (244, BAR, ()), "sel_bar": (YELLOW, BAR, ()),
         "rail": (252, RAIL, ()), "rail_b": (255, RAIL, ("bold",)), "rail_d": (243, RAIL, ()),
-        "rail_s": (248, RAIL, ()),
+        "rail_s": (248, RAIL, ()), "rail_a": (YELLOW, RAIL, ()),
         "drawer": (252, RAIL, ()), "drawer_a": (YELLOW, RAIL, ("bold",)), "drawer_d": (244, RAIL, ()),
         "drawer_b": (255, RAIL, ("bold",)), "drawer_l": (110, RAIL, ("underline",)),
         "drawer_cap": (CHARCOAL, 250, ("bold",)), "drawer_capt": (248, RAIL, ()),

@@ -76,9 +76,13 @@ Return one JSON object matching `alfred.result.v1`; the schema is enforced.
   needs to do, under 12 words), `why` (which rule applied, and how long it has waited, one
   line), `from` (display name), `where` (short), `excerpt` (the ask in the sender's own words,
   at most 300 characters), `link`, `asked_at` (ISO 8601 UTC), `last_activity`, `refs`,
-  `research` (`facts` and `brief`, as `RESEARCH.md` says), and `draft` (`text`, `to`,
-  `audience`, `based_on`, and for a mail reply `recipients`, the addresses it goes to, and
-  `subject`). `to` is the item's source, or `none`.
+  `messages` (the conversation as you read it, oldest first, at most the 20 newest: each with
+  `from`, for mail `to` (who it went to and who was copied, short), `at` as ISO 8601 UTC,
+  `text`, the message's text exactly as the tool gave it, leaving out the earlier mail quoted
+  below it, and `asks` set to true on the message that asks the person), `research` (`facts`
+  and `brief`, as `RESEARCH.md` says), and `draft` (`text`, `to`, `audience`, `based_on`, and
+  for a mail reply `recipients`, the addresses it goes to, and `subject`). `to` is the item's
+  source, or `none`.
 - `close`: `key` and `reason` (`answered`, `answered_by_other` or `gone`).
 - `skip`: `key` and `last_activity`.
 - `actions`: leave it out. Only the person chooses an action, in the session.
