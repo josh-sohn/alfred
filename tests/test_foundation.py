@@ -49,7 +49,6 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(cfg.hours, (8 * 60, 18 * 60))
         self.assertEqual(cfg.days, {0, 1, 2, 3, 4})
         self.assertEqual(cfg.watched_sources(), ["gmail", "slack"])
-        self.assertEqual(cfg.lookup_sources(), [])
         self.assertIsNone(cfg.sources["slack"].interval_minutes)
         self.assertIsNone(cfg.watch_model)
         self.assertEqual(cfg.obsolete, [])
@@ -97,34 +96,44 @@ class ConfigTest(unittest.TestCase):
                 finally:
                     os.unlink(handle.name)
 
-    def test_a_source_is_watched_looked_up_in_or_off(self):
+    def test_a_source_is_watched_or_off(self):
         cfg = config_mod.loads("[source.slack]\nmode = watched\n[source.drive]\nmode = Lookup\n"
                                "[source.notion]\nmode = off\n[source.linear]\n"
-                               "[source.attio]\nmode = lookup\nenabled = no\n")
+                               "[source.attio]\nmode = off\nenabled = yes\n")
         self.assertEqual(cfg.watched_sources(), ["linear", "slack"])  # a section alone is watched
-        self.assertEqual(cfg.lookup_sources(), ["attio", "drive"])  # mode wins over enabled
-        self.assertEqual(cfg.sources["notion"].mode, "off")
+        self.assertEqual({name: cfg.sources[name].mode for name in ("attio", "drive", "notion")},
+                         {"attio": "off", "drive": "off", "notion": "off"})  # mode wins over enabled
+        self.assertIn("[source.drive] mode = lookup: every source Alfred can look things up in is looked "
+                      "up in now; `alfred setup source drive --mode off` writes off in its place", cfg.obsolete)
         with self.assertRaises(config_mod.ConfigError) as caught:
             config_mod.loads("[source.drive]\nmode = sometimes\n")
-        self.assertIn("watched, lookup, off", str(caught.exception))
+        self.assertIn("watched, off", str(caught.exception))
+
+    def test_days_are_listed_or_a_range(self):
+        for text, days in (("mon, wed", {0, 2}), ("Mon-Fri", {0, 1, 2, 3, 4}), ("fri-mon", {4, 5, 6, 0}),
+                           ("mon-wed, sat", {0, 1, 2, 5})):
+            with self.subTest(text=text):
+                self.assertEqual(config_mod.loads("[schedule]\ndays = %s\n" % text).days, days)
+        with self.assertRaises(config_mod.ConfigError):
+            config_mod.loads("[schedule]\ndays = mon-someday\n")
 
     def test_a_source_read_through_a_command(self):
-        cfg = config_mod.loads("[source.attio]\nmode = lookup\n"
+        cfg = config_mod.loads("[source.attio]\nmode = off\n"
                                "command = /opt/example/reader --profile 'two words'\n"
                                "subcommands = search, record; notes\n")
         attio = cfg.sources["attio"]
         self.assertEqual(attio.command, ["/opt/example/reader", "--profile", "two words"])
         self.assertEqual(attio.subcommands, ("search", "record", "notes"))
-        self.assertIsNone(config_mod.loads("[source.drive]\nmode = lookup\n").sources["drive"].command)
+        self.assertIsNone(config_mod.loads("[source.drive]\nmode = off\n").sources["drive"].command)
         for text, said in (
                 ("[source.attio]\ncommand = /opt/example/reader\nsubcommands = search\n", "only be looked up"),
-                ("[source.attio]\nmode = lookup\ncommand = /opt/example/reader\n", "needs subcommands"),
-                ("[source.attio]\nmode = lookup\nsubcommands = search\n", "needs a command"),
-                ("[source.attio]\nmode = lookup\ncommand = /opt/example/reader\nsubcommands = search|rm\n",
+                ("[source.attio]\nmode = off\ncommand = /opt/example/reader\n", "needs subcommands"),
+                ("[source.attio]\nmode = off\nsubcommands = search\n", "needs a command"),
+                ("[source.attio]\nmode = off\ncommand = /opt/example/reader\nsubcommands = search|rm\n",
                  "not one plain word"),
-                ("[source.attio]\nmode = lookup\ncommand = /opt/example/reader\nsubcommands = a b\n",
+                ("[source.attio]\nmode = off\ncommand = /opt/example/reader\nsubcommands = a b\n",
                  "not one plain word"),
-                ("[source.attio]\nmode = lookup\ncommand = 'unclosed\nsubcommands = search\n",
+                ("[source.attio]\nmode = off\ncommand = 'unclosed\nsubcommands = search\n",
                  "not a command line")):
             with self.subTest(text=text):
                 with self.assertRaises(config_mod.ConfigError) as caught:
@@ -155,20 +164,22 @@ class ConfigTest(unittest.TestCase):
 
 
 class SourceTest(unittest.TestCase):
-    def test_a_source_proposes_watched_or_a_lookup_it_can_do(self):
+    def test_a_source_proposes_watched_or_off_and_keeps_only_known_lists(self):
         from alfred import sources
 
         self.assertEqual({name: source.default_mode for name, source in sources.load_all().items()},
-                         {"slack": "watched", "gmail": "watched", "linear": "watched",
-                          "drive": "lookup", "notion": "lookup", "attio": "lookup"})
+                         {"slack": "watched", "gmail": "watched", "linear": "watched", "jira": "watched",
+                          "drive": "off", "notion": "off", "attio": "off"})
         with tempfile.TemporaryDirectory() as folder:
             directory = Path(folder) / "example"
             directory.mkdir()
             spec = {"name": "example", "servers": [{"match": "example", "read": ["a"]}]}
-            for default, lookup_md, ok in (("watched", False, True), ("lookup", True, True),
-                                           ("lookup", False, False), ("off", True, False)):
-                with self.subTest(default=default, lookup_md=lookup_md):
-                    (directory / "source.json").write_text(json.dumps(dict(spec, default_mode=default)))
+            for default, lookup_md, ok, lists in (("watched", False, True, {"ignore": "a thing"}),
+                                                  ("off", True, True, {}), ("lookup", True, False, {}),
+                                                  ("watched", False, False, {"mute": "a thing"})):
+                with self.subTest(default=default, lookup_md=lookup_md, lists=lists):
+                    (directory / "source.json").write_text(json.dumps(dict(spec, default_mode=default,
+                                                                           lists=lists)))
                     if lookup_md:
                         (directory / "lookup.md").write_text("# Synthetic\n")
                     elif (directory / "lookup.md").exists():

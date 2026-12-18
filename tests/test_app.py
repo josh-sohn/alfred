@@ -114,6 +114,8 @@ class FakeScreen:
 
     def run(self, app):
         with mock.patch.object(terminal.curses, "curs_set"), \
+                mock.patch.object(terminal.curses, "mousemask"), \
+                mock.patch.object(terminal.curses, "mouseinterval"), \
                 mock.patch.object(terminal.curses, "has_colors", return_value=False), \
                 mock.patch.object(terminal.curses, "doupdate"):
             terminal._loop(self, app, None)
@@ -161,6 +163,14 @@ def screen(app, cols=115, rows=26):
     return app.render(cols, rows).text()
 
 
+def click(app, text, cols=115, rows=40, nth=0):
+    """Click where text shows on the screen as drawn at that size, as the terminal reports it."""
+    canvas = app.render(cols, rows)
+    found = [(x, y) for y, row in enumerate(canvas.cells) for x in range(len(row))
+             if "".join(cell[0] for cell in row[x:x + len(text)]) == text]
+    app.click(*found[nth])
+
+
 def words(text):
     return " ".join(text.split())
 
@@ -180,6 +190,24 @@ class ChecklistViewTest(unittest.TestCase):
             self.assertIn("#example-launch  ·  draft ready", text)
             self.assertIn("ENG-0042  ·  brief ready", text)
             self.assertIn("Shall we go through them one by one, sir?", text)
+
+    def test_newest_first_and_s_or_a_click_on_the_order_turns_it_round(self):
+        with TempHome() as home:
+            _, app = app_for(home)
+
+            def order():
+                return [(row.number, row.who) for row in app.rows]
+            newest = [(1, "Dana Okafor"), (2, "Sam Rivera"), (3, "Priya Shah")]
+            self.assertEqual(order(), newest)  # by when each was asked, numbered on screen
+            header = next(line for line in screen(app).splitlines() if "WHAT THEY NEED" in line)
+            self.assertTrue(header.endswith("newest first ▾"), header)
+            self.assertIn("s  sort", screen(app).splitlines()[-1])
+            press(app, "down", "s")
+            self.assertEqual(order(), [(1, "Priya Shah"), (2, "Sam Rivera"), (3, "Dana Okafor")])
+            self.assertEqual(app.rows[app.cursor].who, "Sam Rivera")  # the highlight stays on its item
+            click(app, "oldest first ▴", 115, 26)
+            self.assertEqual(order(), newest)
+            self.assertIn("s  sort", screen(app, 80, 26).splitlines()[-1])
 
     def test_it_fits_80_columns_and_cuts_a_long_summary_at_two_lines(self):
         with TempHome() as home:
@@ -224,7 +252,7 @@ class ChecklistViewTest(unittest.TestCase):
                               text)
                 lines = text.splitlines()
                 self.assertIn("█", lines[-2])  # the city reaches down to the key bar
-                self.assertIn("tab  sources", lines[-1])
+                self.assertIn("tab  settings", lines[-1])
                 self.assertNotIn("SOURCE", text)  # what Alfred watches is in its own tab now
                 moon = [(x, y) for y, row in enumerate(canvas.cells) for x, (_, style) in enumerate(row)
                         if style.startswith("px:%d:" % art.MOON)]
@@ -258,7 +286,7 @@ class ChecklistViewTest(unittest.TestCase):
                 ("respond", ("down", "down", "enter", "r"), None, ("3", "1")),
                 ("list", (), offer, ("y",)),
                 ("talk", ("t",), propose, ("y", "enter", "q")),
-                ("sources", ("tab",), None, ("+", "right"))):
+                ("settings", ("tab",), None, ("+", "right"))):
             with self.subTest(where=where, pressed=pressed), TempHome() as home:
                 conversation = StubConversation()
                 paths, app = app_for(home, conversation=conversation)
@@ -302,6 +330,25 @@ class EscapeCodesTest(unittest.TestCase):
                           words(views.detail(app.rows[0].item, 80).text()))
 
 
+class MouseTest(unittest.TestCase):
+    def test_the_terminal_turns_a_click_and_the_wheel_into_what_the_app_does_with_them(self):
+        self.assertEqual(terminal.mouse_event(3, 4, curses.BUTTON4_PRESSED), "wheelup")
+        self.assertEqual(terminal.mouse_event(3, 4, terminal.WHEEL_DOWN), "wheeldown")
+        self.assertEqual(terminal.mouse_event(3, 4, curses.BUTTON1_PRESSED), terminal.Click(3, 4))
+        self.assertIsNone(terminal.mouse_event(3, 4, curses.BUTTON1_RELEASED))
+        with TempHome() as home:
+            _, app = app_for(home)
+            # enter opens the first item; a click on the second in the rail opens it; the wheel
+            # turns; a mouse event curses cannot read is dropped; q quits
+            events = [(0, 5, 9, 0, curses.BUTTON1_PRESSED), (0, 50, 10, 0, terminal.WHEEL_DOWN),
+                      curses.error("no event")]
+            with mock.patch.object(terminal.curses, "getmouse", side_effect=events), \
+                    mock.patch.object(app, "_scroll", wraps=app._scroll) as scrolled:
+                FakeScreen("\r", [curses.KEY_MOUSE], [curses.KEY_MOUSE], [curses.KEY_MOUSE], "q").run(app)
+            self.assertEqual(app.open_row().item["key"], SLACK)
+            scrolled.assert_any_call("wheeldown", arrows=False)
+
+
 class ItemFlowTest(unittest.TestCase):
     def test_enter_opens_the_highlighted_item_with_the_list_as_a_rail(self):
         with TempHome() as home:
@@ -317,16 +364,45 @@ class ItemFlowTest(unittest.TestCase):
             press(app, "esc")
             self.assertEqual(app.screen, "list")
 
+    def test_up_down_and_a_click_on_the_rail_open_another_item_and_leave_this_one_as_it_was(self):
+        with TempHome() as home:
+            paths, app = app_for(home)
+
+            def statuses():
+                return {item["key"]: item["status"] for item in Store(paths).load_items()["items"]}
+            before = statuses()
+            press(app, "down", "enter")
+            footer = screen(app).splitlines()[-1]
+            for pair in ("a  acknowledge", "↑↓  item", "PgUp PgDn  scroll", "s  sort", "esc  list"):
+                self.assertIn(pair, footer)
+            press(app, "down")
+            self.assertEqual((app.screen, app.open_row().item["key"]), ("item", LINEAR))
+            self.assertIn("3 of 3", screen(app))
+            press(app, "down")  # the last stays open: nothing after it
+            self.assertEqual(app.open_row().item["key"], LINEAR)
+            press(app, "up", "up", "up")
+            self.assertEqual(app.open_row().item["key"], MAIL)
+            click(app, "Sam Rivera", 115, 26)
+            self.assertEqual((app.screen, app.open_row().item["key"]), ("item", SLACK))
+            self.assertEqual(statuses(), before)  # nothing acknowledged or changed by moving
+            self.assertIn("2 of 3", screen(app))
+            press(app, "s")  # the rail turns round, the open item stays open
+            self.assertEqual((app.open_row().item["key"], app.rows[0].item["key"]), (SLACK, LINEAR))
+            self.assertIn("oldest first ▴", screen(app))
+            press(app, "t", "r")
+            click(app, "Dana Okafor", 115, 26)  # from the talk box too: only the person's click
+            self.assertEqual((app.screen, app.open_row().item["key"]), ("item", MAIL))
+
     def test_one_by_one_opens_the_next_item_after_each_action_and_returns_at_the_end(self):
         with TempHome() as home:
             paths, app = app_for(home)
             press(app, "down", "down", "space")
             self.assertEqual(app.open_id, app.rows[0].id)  # from the first, whatever is highlighted
             press(app, "a")
-            self.assertEqual(merge.find(Store(paths).load_items(), LINEAR)["status"], "dismissed")
+            self.assertEqual(merge.find(Store(paths).load_items(), MAIL)["status"], "dismissed")
             self.assertEqual((app.screen, app.open_row().item["key"]), ("item", SLACK))
             press(app, "n")
-            self.assertEqual(app.open_row().item["key"], MAIL)
+            self.assertEqual(app.open_row().item["key"], LINEAR)
             press(app, "a")
             self.assertEqual(app.open_row().item["key"], SLACK)
             press(app, "a")
@@ -359,7 +435,7 @@ class ItemFlowTest(unittest.TestCase):
     def test_mail_option_1_creates_the_shown_draft_and_option_3_creates_nothing(self):
         with TempHome() as home:
             paths, app = app_for(home)
-            press(app, "down", "down", "enter", "r")
+            press(app, "enter", "r")
             text = words(screen(app))
             self.assertIn("To dana@example.com", text)
             self.assertIn("1 Create the draft for you saved in Gmail, in Dana's thread", text)
@@ -369,7 +445,7 @@ class ItemFlowTest(unittest.TestCase):
             self.assertEqual(Recording.created, [(["dana@example.com"], "Re: SSO rollout", MAIL_TEXT)])
         with TempHome() as home:
             paths, app = app_for(home)
-            press(app, "down", "down", "enter", "r", "3")
+            press(app, "enter", "r", "3")
             self.assertEqual((Recording.created, Recording.copied, Recording.opened),
                              ([], [MAIL_TEXT], ["https://example.com/mail/t0000001"]))
             item = merge.find(Store(paths).load_items(), MAIL)
@@ -546,22 +622,22 @@ class ChangeTest(unittest.TestCase):
 
     def test_both_tabs_stay_whole_in_the_top_bar_however_deep_the_crumb(self):
         # In his 115-column pane the change screen's crumb is long; the names of the watched
-        # sources give way so the sources tab is never cut, and they come back on the list.
+        # sources give way so the settings tab is never cut, and they come back on the list.
         with TempHome() as home:
             _, app = app_for(home, conversation=StubConversation())
             app.watching = True
             self.assertIn("watching Gmail · Linear · Slack", screen(app).splitlines()[0])
-            press(app, "down", "down", "enter", "r", "2")
+            press(app, "enter", "r", "2")
             self.assertEqual(app.screen, "change")
             top = screen(app).splitlines()[0]
-            self.assertIn("checklist 3  ›  3 of 3  ›  respond  ›  change   │   sources ", top)
+            self.assertIn("checklist 3  ›  1 of 3  ›  respond  ›  change   │   settings ", top)
             self.assertIn("● watching ", top)
             self.assertNotIn("Gmail", top)
 
     def test_both_tabs_stay_whole_at_80_columns_while_an_action_runs(self):
         # At 80 columns the change screen's crumb and what Alfred is doing do not both fit
         # beside the tabs. The item's place stays, what Alfred is doing is cut with "…" or left
-        # out, and the sources tab is never pushed off the bar, popup or not.
+        # out, and the settings tab is never pushed off the bar, popup or not.
         class Busy:
             label = "sending to Slack"
 
@@ -573,15 +649,15 @@ class ChangeTest(unittest.TestCase):
             press(app, "down", "enter", "r", "2")
             app.worker = Busy()
             top = screen(app, cols=80).splitlines()[0]
-            self.assertIn("checklist 3  ›  ‹  2 of 3  ›   │   sources ", top)
+            self.assertIn("checklist 3  ›  ‹  2 of 3  ›   │   settings ", top)
             self.assertIn("● sending …", top)
             app.popup = True
             top = screen(app, cols=80).splitlines()[0]
-            self.assertIn("checklist 3  ›  ‹  2 of 3  ›   │   sources   popup ", top)
+            self.assertIn("checklist 3  ›  ‹  2 of 3  ›   │   settings  popup ", top)
             self.assertRegex(top, r"popup {2,}●   \d\d:\d\d$")  # no room: the dot alone, no lone "…"
             app.worker = None
             app.popup = False
-            self.assertIn("│   sources    ● watching ", screen(app, cols=80).splitlines()[0])
+            self.assertIn("│   settings   ● watching ", screen(app, cols=80).splitlines()[0])
             now = iso(now_utc())
             Store(paths).update_items(lambda doc: merge.apply_result(
                 doc, {"upsert": extra, "close": [], "skip": [], "sources": []}, now, now))
@@ -590,7 +666,7 @@ class ChangeTest(unittest.TestCase):
             app.popup = True
             app.worker = Busy()
             self.assertRegex(screen(app, cols=80).splitlines()[0],
-                             r"checklist 12  ›  ‹  12 of 12  ›   │   sources   popup {2,}●   \d\d:\d\d$")
+                             r"checklist 12  ›  ‹  12 of 12  ›   │   settings  popup {2,}●   \d\d:\d\d$")
 
     def test_a_key_acts_on_the_screen_drawn_before_it_not_on_a_draft_that_came_after(self):
         conversation = StubConversation()
@@ -622,6 +698,18 @@ class ChangeTest(unittest.TestCase):
                 settle(app)
                 self.assertEqual(app.note, "note1a3")
                 self.assertEqual((Recording.sent, len(app.rows)), ([], 3))
+
+    def test_end_is_end_however_the_terminal_sends_it(self):
+        for sequence in ("\x1b[4~", "\x1b[F", "\x1bOF", [curses.KEY_END]):
+            with self.subTest(sequence), TempHome() as home:
+                _, app = app_for(home, conversation=StubConversation())
+                for number in range(40):
+                    app.add("alfred", "line %02d" % number)
+                app.open_talk()
+                app.talk_top = 0  # scrolled back to the first line
+                FakeScreen(sequence, "\x1b", "q").run(app)
+                self.assertIsNone(app.talk_top)
+                self.assertEqual(app.talk_input, "")
 
     @mock.patch("alfred.app.app.ANSWER_SECONDS", 0)
     def test_a_paste_is_text_in_a_text_box_and_nothing_anywhere_else(self):
@@ -702,21 +790,33 @@ class TalkTest(unittest.TestCase):
             press(app, "esc")
             self.assertEqual(app.screen, "list")
 
-    def test_scrolling_back_stops_at_the_first_line_and_comes_back_at_once(self):
+    def test_the_drawer_scrolls_back_holds_still_while_alfred_writes_and_end_returns(self):
         with TempHome() as home:
             _, app = app_for(home, conversation=StubConversation())
             for number in range(40):
                 app.add("alfred", "line %02d" % number)
-            press(app, "t", *["pgup"] * 30)
+            press(app, "t")
             text = screen(app)
+            self.assertRegex(text, r"▲ \d+ more lines above · PgUp")
+            self.assertIn("PgUp PgDn  scroll   End  latest", text)
+            for key in ["pgup"] * 30:  # the terminal draws after each key
+                press(app, key)
+                text = screen(app)
             self.assertIn("alfred  line 00", text)
+            self.assertNotIn("▲", text)
+            self.assertRegex(text, r"▼ \d+ more lines below · PgDn")
             self.assertIn("Ask Alfred anything", text)  # the input row is not drawn over
-            top = app.talk_scroll
-            self.assertLess(top, 30 * 5)
-            press(app, "pgdn")
-            screen(app)
-            self.assertEqual(app.talk_scroll, top - 5)
-            self.assertNotIn("alfred  line 00", screen(app))
+            for key in ("wheeldown", "down"):
+                press(app, key)
+                screen(app)
+            top = app.talk_top
+            self.assertEqual(top, 4)
+            app.handle(("text", ("person", "a new reply")))  # Alfred writes while the person reads back
+            self.assertNotIn("a new reply", screen(app))
+            self.assertEqual(app.talk_top, top)
+            press(app, "end")
+            self.assertIn("alfred  a new reply", screen(app))
+            self.assertIsNone(app.talk_top)
 
     def test_without_a_session_talk_says_where_alfred_runs(self):
         with TempHome() as home:
@@ -751,7 +851,7 @@ class SetupProposalTest(unittest.TestCase):
         with TempHome() as home:
             paths, app = app_for(home, conversation=conversation)
             before = paths.config_file.read_text()
-            self.propose(paths, [["source", "gmail", "--mode", "off"], ["ignore", "#example-random"],
+            self.propose(paths, [["source", "gmail", "--mode", "off"], ["ignore", "slack", "#example-random"],
                                  ["show"], ["ignore", "x; rm -rf /"]])
             app.handle(("turn_end", ("person", True, "Those are setup changes.")))
             self.assertFalse((paths.session_work / "out" / "setup.json").exists())
@@ -765,7 +865,7 @@ class SetupProposalTest(unittest.TestCase):
             self.assertEqual(paths.config_file.read_text(), before)
             press(app, "n", "enter")
             self.assertEqual(paths.config_file.read_text(), before)
-            self.assertIn("alfred setup ignore '#example-random'", screen(app))
+            self.assertIn("alfred setup ignore slack '#example-random'", screen(app))
             with mock.patch("alfred.app.app.ANSWER_SECONDS", 60):  # too soon after it showed to be about it
                 press(app, "y", "enter")
             self.assertEqual(app.talk_input, "")
@@ -776,7 +876,7 @@ class SetupProposalTest(unittest.TestCase):
             self.assertIsNone(app.proposal)
             self.assertEqual([kind for kind, _ in conversation.sent], ["person", "setup"])
             self.assertIn("declined `alfred setup source gmail --mode off`", conversation.sent[-1][1])
-            self.assertIn("ran `alfred setup ignore '#example-random'`", conversation.sent[-1][1])
+            self.assertIn("ran `alfred setup ignore slack '#example-random'`", conversation.sent[-1][1])
 
 
     def test_a_help_flag_is_refused_and_the_app_keeps_running(self):
@@ -784,19 +884,19 @@ class SetupProposalTest(unittest.TestCase):
 
         with TempHome() as home:
             paths, app = app_for(home, conversation=StubConversation())
-            self.propose(paths, [["-h"], ["source", "slack", "--help"], ["ignore", "#example-random"]])
+            self.propose(paths, [["-h"], ["source", "slack", "--help"], ["ignore", "slack", "#example-random"]])
             with mock.patch("sys.stdout", new_callable=io.StringIO) as printed:
                 app.handle(("turn_end", ("person", True, "Three setup changes.")))
             self.assertEqual(printed.getvalue(), "")
-            self.assertEqual(app.proposal.command, "alfred setup ignore '#example-random'")
+            self.assertEqual(app.proposal.command, "alfred setup ignore slack '#example-random'")
             self.assertEqual(sum("was not shown" in text for who, text in app.transcript), 2)
 
     def test_a_long_command_is_shown_whole_at_80_columns(self):
         with TempHome() as home:
             _, app = app_for(home, conversation=StubConversation())
-            self.propose(home.paths(), [["watch", "#example-launch-readiness-and-rollback-0000"]])
+            self.propose(home.paths(), [["read", "slack", "#example-launch-readiness-and-rollback-0000"]])
             app.handle(("turn_end", ("person", True, "One setup change.")))
-            self.assertIn("alfred setup watch '#example-launch-readiness-and-rollback-0000'",
+            self.assertIn("alfred setup read slack '#example-launch-readiness-and-rollback-0000'",
                           words(screen(app, 80, 26)))
 
 
@@ -820,12 +920,12 @@ class OfferTest(unittest.TestCase):
                         offer=("Write a new draft beside it?", "writing a new draft",
                                lambda cancel_new: written.append(item["key"]) or actions.Done("Written.")))
             app.effects = Unreadable
-            for key in ("down", "down", "enter", "r", "2", *"shorter", "enter"):
+            for key in ("enter", "r", "2", *"shorter", "enter"):
                 app.key(key)
             mail_id = app.open_id
             app.key("esc")
             app.key("esc")
-            press(app, "up", "enter")  # the Slack item is open when the offer comes
+            press(app, "down", "enter")  # the Slack item is open when the offer comes
             release.set()
             settle(app)
             bar = screen(app, 80, 26).splitlines()[-1]
@@ -867,7 +967,7 @@ class OfferTest(unittest.TestCase):
             self.assertEqual(app.talk_input, "why")
             self.assertIsNotNone(app.proposal)
             press(app, "clear", "esc", "down", "enter", "r", "2", "y")
-            SetupProposalTest.propose(None, paths, [["ignore", "#example-random"]])
+            SetupProposalTest.propose(None, paths, [["ignore", "slack", "#example-random"]])
             app.handle(("turn_end", ("person", True, "Another one.")))
             self.assertEqual((app.screen, app.note), ("change", "y"))
             self.assertEqual(paths.config_file.read_text(), before)
@@ -887,7 +987,7 @@ class RedraftTrackingTest(unittest.TestCase):
         conversation = StubConversation()
         with TempHome() as home:
             paths, app = app_for(home, conversation=conversation)
-            press(app, "down", "down", "enter", "r", "2", *"cc sam", "enter")
+            press(app, "enter", "r", "2", *"cc sam", "enter")
             Store(paths).update_items(lambda doc: merge.find(doc, MAIL)["draft"].update(
                 recipients=["dana@example.com", "sam@example.com"]))
             app.handle(("turn_end", ("change", True, "Added Sam.")))
@@ -1007,7 +1107,7 @@ class WatchThreadTest(unittest.TestCase):
             self.assertFalse(thread.is_alive())
             news = [value for name, value in posted if name == "watch_news"]
             self.assertIn("Alfred watcher: new in", news[0])
-            rows = model.sources_tab(paths, cfg, now_utc())
+            rows = model.connections(paths, cfg, now_utc())
             self.assertIn("2 new", [row.since for row in rows])
 
 

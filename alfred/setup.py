@@ -1,6 +1,7 @@
-"""Alfred's setup: which sources it watches, which it only looks things up in, and how often
-the watcher looks at each watched one, the working days and hours, and the Slack channels to
-ignore or to watch. It lives in config.ini and preferences.md in the private config folder.
+"""Alfred's setup: which sources it watches and how often the watcher looks at each, the
+working days and hours, and each source's lists of what to read in full and what to ignore. It
+lives in config.ini and preferences.md in the private config folder; every source Alfred can
+look things up in and does not watch is looked up in, with nothing to set.
 
 The session walks the person through it on first use and changes it later when they ask, but
 the session never writes either file. `alfred setup` does, one change per command. In the app,
@@ -29,8 +30,8 @@ PROPOSALS_SCHEMA = "alfred.setup.v1"
 MAX_PROPOSALS = 20
 # What a proposed change's words may hold: the setup command's plain arguments (see guard.py).
 PLAIN_WORD = re.compile(r"[\w .,:#@=+/'-]+")
-IGNORE_HEADING = "Ignore"
-WATCH_HEADING = "Watched channels"
+# Each list's heading in preferences.md, after the source's title: "Slack: read in full".
+LIST_HEADINGS = {"read": "read in full", "ignore": "ignore"}
 HEADING = re.compile(r"^\s*##\s+(.*?)\s*$")
 SECTION = re.compile(r"^\s*\[([^\]]+)\]\s*$")
 
@@ -73,7 +74,8 @@ def status(paths, cfg) -> dict:
                      "connected": name in found or bool(chosen and chosen.command),
                      "in_setup": name in cfg.listed, "mode": chosen.mode if chosen else config_mod.OFF,
                      "modes": modes(source, chosen), "default_mode": source.default_mode,
-                     "through_command": bool(chosen and chosen.command),
+                     "through_command": bool(chosen and chosen.command), "can_look_up": source.can_look_up,
+                     "lists": lists(paths, source),
                      "interval_minutes": (chosen.interval_minutes if chosen else None) or source.interval_minutes})
     hints = [_letters(server.get("match")) for source in known.values() for server in source.servers]
     others = sorted(server.get("name") or "" for server in cache.get("servers") or []
@@ -86,11 +88,26 @@ def status(paths, cfg) -> dict:
 
 
 def modes(source, chosen=None) -> list:
-    """The modes this source can be in: lookup only if it says how to look something up in it,
-    and not watched while config.ini has it read through a command."""
+    """The modes this source can be in: not watched while config.ini has it read through a
+    command."""
     return [mode for mode in config_mod.MODES
-            if (mode != config_mod.LOOKUP or source.can_look_up)
-            and (mode != config_mod.WATCHED or not (chosen and chosen.command))]
+            if mode != config_mod.WATCHED or not (chosen and chosen.command)]
+
+
+def list_heading(source, kind) -> str:
+    """Where one of a source's lists lives in preferences.md."""
+    return "%s: %s" % (source.title, LIST_HEADINGS[kind])
+
+
+def lists(paths, source) -> dict:
+    """A source's lists as preferences.md holds them: kind -> its entries, in the order written."""
+    text = paths.preferences_file.read_text(encoding="utf-8") if paths.preferences_file.exists() else ""
+    return {kind: entries(text, list_heading(source, kind)) for kind in source.lists}
+
+
+def entry_name(entry) -> str:
+    """What an entry is about, without the note after its colon: "#launch" of "#launch: reviews"."""
+    return entry.split(":", 1)[0].strip()
 
 
 # Editing the two files, keeping everything else in them as the person wrote it.
@@ -165,6 +182,16 @@ def add_entry(text, heading, entry):
     return "\n".join(lines) + "\n", True
 
 
+def entries(text, heading) -> list:
+    """The bullets under `## heading` in preferences.md text, without the empty ones."""
+    lines = text.splitlines()
+    start, end = _section_bounds(lines, heading)
+    if start is None:
+        return []
+    return [lines[i].strip()[1:].strip() for i in range(start + 1, end)
+            if lines[i].lstrip().startswith("-") and lines[i].strip()[1:].strip()]
+
+
 def remove_entry(text, heading, entry):
     """preferences.md text without the bullets under `## heading` about entry."""
     lines = text.splitlines()
@@ -224,16 +251,11 @@ def run(paths, args, out=print) -> int:
     if args.action == "show":
         out(json.dumps(status(paths, config_mod.load(paths.config_file)), indent=2))
         return 0
+    known = sources_mod.load_all()
+    if args.action in ("source", "ignore", "read") and args.name not in known:
+        out("Not changed: Alfred has no source called %s. It has: %s." % (args.name, ", ".join(sorted(known))))
+        return 1
     if args.action == "source":
-        known = sources_mod.load_all()
-        if args.name not in known:
-            out("Not changed: Alfred has no source called %s. It has: %s." % (args.name, ", ".join(sorted(known))))
-            return 1
-        source = known[args.name]
-        if args.mode == config_mod.LOOKUP and not source.can_look_up:
-            out("Not changed: %s cannot be looked up only; it can be %s." % (
-                source.title, " or ".join(modes(source))))
-            return 1
         values = [(key, value) for key, value in (("mode", args.mode), ("interval_minutes", args.interval))
                   if value is not None]
         if not values:
@@ -257,8 +279,12 @@ def run(paths, args, out=print) -> int:
             return 1
         code = _write_config(paths, "setup", [("name", name)], out)
     else:
-        heading = IGNORE_HEADING if args.action == "ignore" else WATCH_HEADING
-        code = _write_preferences(paths, heading, args.entry, args.remove, out)
+        source = known[args.name]
+        if args.action not in source.lists:
+            out("Not changed: %s keeps no list of what to %s." % (
+                source.title, LIST_HEADINGS[args.action]))
+            return 1
+        code = _write_preferences(paths, list_heading(source, args.action), args.entry, args.remove, out)
     if code == 0:
         session.reconfigure(paths)
     return code
@@ -338,27 +364,30 @@ def read_proposals(path):
 
 def add_parser(sub, func) -> None:
     """The `alfred setup` command and its actions."""
-    text = ("show or change the setup: which sources are watched or looked up in, intervals, hours, "
-            "Slack channels to ignore or watch, and how Alfred addresses you")
+    text = ("show or change the setup: which sources are watched, intervals, hours, each source's "
+            "lists of what to read in full or ignore, and how Alfred addresses you")
     p = sub.add_parser("setup", help=text, description=text)
     p.set_defaults(func=func)
     actions = p.add_subparsers(dest="action", metavar="action")
     actions.required = True
     actions.add_parser("show", help="print the setup and what is missing, as JSON")
-    p = actions.add_parser("source", help="watch a source, only look things up in it, or turn it off; "
-                                          "or change how often it is watched")
+    p = actions.add_parser("source", help="watch a source or turn watching it off, or change how "
+                                          "often it is watched")
     p.add_argument("name")
     p.add_argument("--mode", choices=config_mod.MODES,
-                   help="watched: read for what needs you; lookup: never watched, only used to look "
-                        "up what an item names; off: not used")
+                   help="watched: read for what needs you; off: not watched (a source Alfred can "
+                        "look things up in is still looked up in when an item needs it)")
     p.add_argument("--interval", type=int, metavar="MINUTES")
     p = actions.add_parser("hours", help="the days and hours the watcher looks")
     p.add_argument("--days", help="for example mon,tue,wed,thu,fri")
     p.add_argument("--hours", help="for example 08:00-18:00")
-    for action, about in (("ignore", "a Slack channel ('#name'), sender or kind of message to ignore"),
-                          ("watch", "a Slack channel ('#name') to read though you are not a member")):
+    for action, about in (("ignore", "something in a source that never needs you: a Slack channel "
+                                     "('#name'), a sender or kind of mail, a team or project"),
+                          ("read", "something in a source to read in full though you are not in it, "
+                                   "such as a Slack channel ('#name')")):
         p = actions.add_parser(action, help=about)
-        p.add_argument("entry")
+        p.add_argument("name", help="the source, such as slack")
+        p.add_argument("entry", help="what it is, with a note after a colon if you like")
         p.add_argument("--remove", action="store_true")
     actions.add_parser("done", help="record that the setup was gone through")
     p = actions.add_parser("name", help="how Alfred addresses you, as in its checklist")

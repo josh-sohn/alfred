@@ -1,15 +1,22 @@
 """The app's state, and what each key and each event changes. No curses here: terminal.py feeds
 keys in and draws what views.draw makes of this state, so the whole flow is testable.
 
-Screens: "list" (the checklist, or the quiet city when nothing is open), "sources" (the other
-tab: what Alfred watches and how often), "item" (one item with the list as a rail), "respond",
-"change", "talk_item" (talking about the open item) and "talk". Enter opens the highlighted
-item; space goes through them one by one from the first, opening the next by itself after each
-action; n skips ahead; esc goes back to the checklist; tab switches between the two tabs. A key
-is the person's yes for exactly what the screen shows: the action gets the item as it was
-drawn, and refuses if it changed since; in a pane too small to draw, only q acts. In a text
-box ("change", "talk" and "talk_item") every character is text, and only esc or enter leaves
-it: an event never moves the person off one.
+Screens: "list" (the checklist, or the quiet city when nothing is open), "settings" (the other
+tab: every connection, watched or off, with its lists, and the general settings),
+"setting_edit" (typing a setting or a list's new entry), "item" (one item with the list as a
+rail), "respond", "change", "talk_item" (talking about the open item) and "talk". On an item,
+e shows or hides the earlier messages of its thread. Enter opens the highlighted
+item, and so does a click on it; s turns the checklist's order round (newest or oldest first);
+space goes through them one by one from the first, opening the next by itself after each
+action; n skips ahead; on an open item ↑ and ↓ open the one before or after it, and a click on
+one in the rail opens that one; esc goes back to the checklist; tab switches between the two
+tabs. Page up and down and the mouse wheel scroll the pane that holds more than it shows, and
+so do ↑ and ↓ wherever they do not move between items. A key is the person's yes for exactly
+what the screen shows: the action gets the item as it was drawn, and refuses if it changed
+since; in a pane too small to draw, only q acts. In a text box ("change", "talk", "talk_item"
+and "setting_edit") every character is text, and only esc, enter or a click on another item
+leaves it: an event never moves the person off one. Each change on the settings tab is one
+`alfred setup` command, run on its key, exactly as the person would run it.
 """
 
 from __future__ import annotations
@@ -27,6 +34,7 @@ from alfred.state import Store, iso, now_utc
 TRANSCRIPT_LIMIT = 200
 PRINTABLE_LIMIT = 2000
 ANSWER_SECONDS = 1.0  # a y or n sooner than this after a question shows was typed before it
+WHEEL_LINES = 3  # how far one turn of the mouse wheel scrolls
 
 
 def typed(text, key) -> str:
@@ -74,10 +82,14 @@ class App:
         self.open_id = None
         self.gone = None  # the open item's row, once it left the list while the person types about it
         self.walk = False
+        self.newest_first = True  # the checklist's order: by when each message was sent
         self.scroll = 0
         self.note = ""
         self.talk_input = ""
-        self.talk_scroll = 0
+        self.talk_top = None  # the talk drawer's first line while scrolled back; None follows the newest
+        self.talk_limit = 0  # the talk drawer's first line when it shows the newest, when last drawn
+        self.page = 1  # how many rows the pane that scrolls showed, when last drawn
+        self.targets = []  # what a click does where, when last drawn: see views.draw
         self.transcript = []
         self.item_talk = {}  # item id -> what you and Alfred said about it: (who, text or item)
         self.talking = None  # the turn about an item that is running: see talk_about
@@ -96,8 +108,13 @@ class App:
         self.watching = conversation is not None
         self.witty_turn = 0
         self._count = None
-        self.source_rows = []
-        self.source_cursor = 0
+        self.connections = []  # the settings tab's connections, and its lines
+        self.settings_lines = []
+        self.opened = set()  # the connections whose lists show
+        self.setting_key = None  # the key of the settings line under the cursor
+        self.editing = None  # what the settings text box sets: ("hours",), ("name",) or ("add", source, list)
+        self.edit_text = ""
+        self.earlier = False  # whether the open item shows the earlier messages of its thread
         self.aspect = art.CELL_ASPECT  # a terminal cell's width over its height; terminal.py sets it
         self.grid = art.grid_for(os.environ)  # the block characters the pictures are drawn with
         self.too_small = False  # the pane, when last drawn: nothing but a line saying so shows
@@ -138,20 +155,24 @@ class App:
         canvas = views.draw(self, cols, rows)
         self.too_small = canvas.too_small
         self.scroll = min(self.scroll, canvas.scroll_limit)
-        self.talk_scroll = min(self.talk_scroll, canvas.talk_scroll_limit)
+        self.talk_limit = canvas.talk_limit
+        if self.talk_top is not None and self.talk_top >= self.talk_limit:
+            self.talk_top = None
+        self.page = canvas.page
+        self.targets = canvas.targets
         return canvas
 
     # The list.
 
     def reload(self) -> None:
-        """Redraw from Alfred's list: the rows, numbered as `alfred list` numbers them."""
+        """Redraw from Alfred's list: the rows, in the order chosen and numbered in it."""
         doc = self.store.load_items()
         if merge.housekeeping(doc, now_utc()):
             self.store.update_items(lambda d: merge.housekeeping(d, now_utc()))
             doc = self.store.load_items()
         at = self.rows[self.cursor].id if self.rows and self.cursor < len(self.rows) else None
         open_row = self.open_row()
-        self.rows = model.rows(doc, self.now)
+        self.rows = model.rows(doc, self.now, self.newest_first)
         ids = [row.id for row in self.rows]
         self.cursor = ids.index(at) if at in ids else min(self.cursor, max(0, len(self.rows) - 1))
         if len(self.rows) != self._count:
@@ -169,13 +190,23 @@ class App:
             self.open_id = None
             if self.screen in ("item", "respond"):
                 self.screen = "list"
-        named = (self.source_rows[self.source_cursor].name
-                 if self.source_rows and self.source_cursor < len(self.source_rows) else None)
-        self.source_rows = model.sources_tab(self.paths, self.cfg, self.now)
-        names = [row.name for row in self.source_rows]  # a mode change re-sorts them: stay on it
-        self.source_cursor = names.index(named) if named in names else min(
-            self.source_cursor, max(0, len(self.source_rows) - 1))
+        self.connections = model.connections(self.paths, self.cfg, self.now)
+        self.relayout()
         self.report()
+
+    def relayout(self) -> None:
+        """The settings lines again, the cursor on the same line (a mode change moves a
+        connection), or where it was when that line went."""
+        before = [line.key for line in self.settings_lines if line.selectable]
+        at = before.index(self.setting_key) if self.setting_key in before else 0
+        self.settings_lines = model.settings_lines(self.connections, self.opened, self.cfg)
+        keys = [line.key for line in self.settings_lines if line.selectable]
+        if self.setting_key not in keys:
+            self.setting_key = keys[min(at, len(keys) - 1)] if keys else None
+
+    def setting(self):
+        """The settings line under the cursor."""
+        return next((line for line in self.settings_lines if line.key == self.setting_key), None)
 
     def report(self) -> None:
         busy = self.activity() is not None
@@ -209,7 +240,8 @@ class App:
                     self.confirm = None
             return True
         self.toast = None
-        handler = {"list": self._list_key, "sources": self._sources_key, "item": self._item_key,
+        handler = {"list": self._list_key, "settings": self._settings_key,
+                   "setting_edit": self._setting_edit_key, "item": self._item_key,
                    "respond": self._respond_key, "change": self._change_key, "talk": self._talk_key,
                    "talk_item": self._talk_item_key}[self.screen]
         if self.gone is not None and key in ("esc", "enter"):
@@ -240,67 +272,158 @@ class App:
             self.open(self.rows[0].id)
         elif key == "t":
             self.open_talk()
+        elif key == "s":
+            self.newest_first = not self.newest_first
+            self.reload()
         elif key == "c":
             self.start_check()
         elif key == "tab":
-            self.screen = "sources"
+            self.screen = "settings"
         return True
 
-    # The sources tab: each change is one `alfred setup source` command, run on its key.
+    def click(self, x, y) -> None:
+        """A click at column x, row y: on an item in the checklist or the rail, it opens that
+        item, as enter does; on a tab's name, the order of the list or a settings line, it does
+        what that one's key does; anywhere else, and while a question waits, nothing."""
+        if self.too_small or (self.confirm is not None and not self.typing()):
+            return
+        hit = next((what for left, top, w, h, what in self.targets
+                    if left <= x < left + w and top <= y < top + h), None)
+        if hit is None:
+            return
+        kind, value = hit
+        if kind != "open" and self.typing():
+            return  # in a text box a key is text: only an item, clicked, takes the person off it
+        if kind == "key":
+            self.key(value)
+        elif kind == "line":
+            self.setting_key = value
+            if self.setting().kind in ("connection", "general"):
+                self.key("enter")
+        else:
+            self.toast = None
+            if self.screen == "list":
+                self.walk = False
+            self.open(value)
+            self.report()
 
-    def _sources_key(self, key):
+    # The settings tab: each change is one `alfred setup` command, run on its key.
+
+    def _settings_key(self, key):
         if key == "q":
             return False
+        line = self.setting()
         if key in ("tab", "esc"):
             self.screen = "list"
         elif key == "t":
             self.open_talk()
-        elif not self.source_rows:
+        elif line is None:
             pass
-        elif key in ("up", "down"):
-            step = 1 if key == "down" else -1
-            self.source_cursor = max(0, min(len(self.source_rows) - 1, self.source_cursor + step))
+        elif key in ("up", "down", "wheelup", "wheeldown"):
+            keys = [each.key for each in self.settings_lines if each.selectable]
+            step = 1 if key in ("down", "wheeldown") else -1
+            self.setting_key = keys[max(0, min(len(keys) - 1, keys.index(line.key) + step))]
+        elif line.kind == "connection":
+            self._connection_key(line.connection, key)
+        elif line.kind in ("entry", "empty") and key == "a":
+            self.edit_setting(("add", line.connection.name, line.list_kind))
+        elif line.kind == "entry" and key == "d":
+            self.run_setup([line.list_kind, line.connection.name, setup.entry_name(line.entry), "--remove"])
+        elif line.kind == "general" and key == "enter":
+            self.edit_setting((line.key[1],), model.hours(self.cfg).replace(",", "")
+                              if line.key[1] == "hours" else self.cfg.name)
+        return True
+
+    def _connection_key(self, row, key) -> None:
+        if row.source is None:
+            if key in ("enter", "left", "right"):
+                self.say("Alfred cannot read %s yet: it has no source for it." % row.title, "warn")
+        elif key == "enter":
+            self.opened ^= {row.name}
+            self.relayout()
         elif key in ("left", "right"):
-            row = self.source_rows[self.source_cursor]
             at = row.modes.index(row.mode) if row.mode in row.modes else 0
             to = at + (1 if key == "right" else -1)
             if 0 <= to < len(row.modes):
                 self.set_source(row, ["--mode", row.modes[to]])
         elif key in ("-", "+", "="):
-            row = self.source_rows[self.source_cursor]
             if row.mode != config_mod.WATCHED:
-                self.say("%s is not watched, so it has no interval. Press → or ← to watch it." % row.title,
-                         "warn")
-                return True
+                self.say("%s is not watched, so it has no interval. Press ← to watch it." % row.title, "warn")
+                return
             minutes = model.step(row.interval, key != "-")
             if minutes != row.interval:
                 self.set_source(row, ["--interval", str(minutes)])
+
+    def edit_setting(self, editing, text="") -> None:
+        self.editing = editing
+        self.edit_text = text or ""
+        self.screen = "setting_edit"
+
+    def _setting_edit_key(self, key):
+        if key == "esc":
+            self.screen = "settings"
+        elif key == "enter":
+            if self.save_setting():
+                self.screen = "settings"
+        elif key == "backspace":
+            self.edit_text = self.edit_text[:-1]
+        elif key == "clear":
+            self.edit_text = ""
+        else:
+            self.edit_text = typed(self.edit_text, key)
         return True
 
-    def set_source(self, row, words) -> None:
-        """Run `alfred setup source <name> <words>`, exactly as the person would, and say so."""
-        change = setup.proposal(["source", row.name] + words)
+    def save_setting(self) -> bool:
+        """Run the setup command for what the text box holds; False, with why, when it did not."""
+        text = " ".join(self.edit_text.split())
+        if not text:
+            self.say("Type it first, then press enter.", "warn")
+            return False
+        what = self.editing
+        if what[0] == "hours":
+            days, _, hours = text.rpartition(" ")
+            words = ["hours"] + (["--days", days.replace(" ", "")] if days else []) + ["--hours", hours]
+        elif what[0] == "name":
+            words = ["name", text]
+        else:
+            words = [what[2], what[1], text]
+        return self.run_setup(words)
+
+    def run_setup(self, words, done=None) -> bool:
+        """Run `alfred setup <words>`, exactly as the person would, and say what it did."""
+        try:
+            change = setup.proposal(words)
+        except ValueError as exc:
+            self.say("Not changed: %s." % exc, "warn")
+            return False
         said = []
         if setup.run(self.paths, change.args, out=said.append) != 0:
             self.say(" ".join(said) or "Not changed.", "warn", change.command)
-            return
+            return False
         self.cfg = config_mod.load(self.paths.config_file)
+        self.wording = model.Wording.load(self.paths, self.cfg.name)
         self.reload()
-        now = next((r for r in self.source_rows if r.name == row.name), None)
-        if now is None or now.mode != config_mod.WATCHED:
-            text = "%s is now %s." % (row.title, {config_mod.LOOKUP: "looked up when an item names it",
-                                                   config_mod.OFF: "off"}.get(now.mode if now else "", "changed"))
-        else:
+        self.say(done() if done else " ".join(said), "ok", change.command)
+        return True
+
+    def set_source(self, row, words) -> None:
+        """Change a connection's mode or interval and say what it means for when Alfred looks."""
+        def done():
+            now = next((c for c in self.connections if c.name == row.name), None)
+            if now is None or now.mode != config_mod.WATCHED:
+                return "%s is not watched now.%s" % (row.title, " I still look things up in it when an item "
+                                                                "needs it." if row.source.can_look_up else "")
             when = {"now": "Next look now.", "off hours": "Next look when the watching hours start."}.get(
                 now.next, "Next look at %s." % now.next)
-            text = "%s is now looked at every %s. %s" % (row.title, model.every(now.interval), when)
-        self.say(text, "ok", change.command)
+            return "%s is now looked at every %s. %s" % (row.title, model.every(now.interval), when)
+        self.run_setup(["source", row.name] + words, done)
 
     def open(self, item_id, screen="item") -> None:
         self.open_id = item_id
         self.gone = None
         self.screen = screen
         self.scroll = 0
+        self.earlier = False
         self.cursor = next((i for i, row in enumerate(self.rows) if row.id == item_id), self.cursor)
         self.store.update_items(lambda doc: merge.mark_told(doc, item_id, iso(now_utc())))
 
@@ -310,18 +433,50 @@ class App:
         self.open_id = None
         self.gone = None
 
-    def _scroll(self, key) -> bool:
-        step = {"up": -1, "down": 1, "pgup": -10, "pgdn": 10}.get(key)
+    def scroll_step(self, key, arrows=True):
+        """How many lines key scrolls a pane by, up when less than 0; None for a key that does
+        not scroll, as ↑ and ↓ do not where they move between items (arrows False)."""
+        page = max(1, self.page - 1)
+        steps = {"pgup": -page, "pgdn": page, "wheelup": -WHEEL_LINES, "wheeldown": WHEEL_LINES}
+        if arrows:
+            steps.update(up=-1, down=1)
+        return steps.get(key)
+
+    def _scroll(self, key, arrows=True) -> bool:
+        step = self.scroll_step(key, arrows)
         if step is None:
             return False
         self.scroll = max(0, self.scroll + step)
         return True
 
+    def _talk_scroll(self, key) -> bool:
+        """Scroll the talk drawer; scrolled to its newest line, it follows new lines again."""
+        if key == "end":
+            self.talk_top = None
+            return True
+        step = self.scroll_step(key)
+        if step is None:
+            return False
+        top = max(0, (self.talk_limit if self.talk_top is None else self.talk_top) + step)
+        self.talk_top = None if top >= self.talk_limit else top
+        return True
+
+    def step_to(self, row, step) -> None:
+        """Open the item step places from row on the checklist, if there is one; the item left
+        stays as it was."""
+        if row not in self.rows:
+            return
+        to = self.rows.index(row) + step
+        if 0 <= to < len(self.rows):
+            self.open(self.rows[to].id)
+
     def _item_key(self, key):
         row = self.open_row()
         if key == "esc" or row is None:
             self.back_to_list()
-        elif self._scroll(key):
+        elif key in ("up", "down"):
+            self.step_to(row, 1 if key == "down" else -1)
+        elif self._scroll(key, arrows=False):
             pass
         elif key == "a":
             self.after(actions.acknowledge(self.store, row.item), row)
@@ -330,12 +485,19 @@ class App:
             self.scroll = 0
         elif key == "n":
             self.next_after(row)
+        elif key == "space":
+            self._scroll("pgdn")
+        elif key == "e" and model.shown_messages(row.item)[1]:
+            self.earlier = not self.earlier
+        elif key == "s":
+            self.newest_first = not self.newest_first
+            self.reload()
         elif key == "o":
             if not self.effects.open(row.item.get("link", "")):
                 self.say("This item has no link to open.", "warn")
         elif key == "t":
             self.screen = "talk_item"
-            self.talk_scroll = 0
+            self.talk_top = None
         elif key == "q":
             return False
         return True
@@ -438,17 +600,15 @@ class App:
         if self.screen != "talk":
             self.back_to = self.screen
         self.screen = "talk"
-        self.talk_scroll = 0
+        self.talk_top = None
         if self.proposal is not None:
             self.asked_at = time.monotonic()
 
     def _talk_key(self, key):
         if key == "esc":
-            self.screen = self.back_to if (self.back_to in ("list", "sources") or self.open_row()) else "list"
-        elif key == "pgup":
-            self.talk_scroll += 5
-        elif key == "pgdn":
-            self.talk_scroll = max(0, self.talk_scroll - 5)
+            self.screen = self.back_to if (self.back_to in ("list", "settings") or self.open_row()) else "list"
+        elif self._talk_scroll(key):
+            pass
         elif key == "enter":
             self.send_talk()
         elif key == "backspace":
@@ -474,7 +634,7 @@ class App:
             self.say(self.session_note(), "warn")
             return
         self.talk_input = ""
-        self.talk_scroll = 0
+        self.talk_top = None
         self.add("you", text)
         self.conversation.send("person", text)
 
@@ -484,10 +644,8 @@ class App:
         row = self.open_row()
         if key == "esc":
             self.screen = "item"
-        elif key == "pgup":
-            self.talk_scroll += 5
-        elif key == "pgdn":
-            self.talk_scroll = max(0, self.talk_scroll - 5)
+        elif self._talk_scroll(key):
+            pass
         elif key == "enter" and self.talk_redraft == row.id and self.talk_input.strip() == "r":
             self.talk_input = ""
             self.screen = "respond"
@@ -514,7 +672,7 @@ class App:
             self.say("Alfred is still answering about #%d." % self.talking["number"], "warn")
             return
         self.talk_input = ""
-        self.talk_scroll = 0
+        self.talk_top = None
         self.item_says(row.id, "you", text)
         self.talking = {"id": row.id, "number": row.number, "tools": [], "looked": None, "reply": None,
                         "before": redraft.shown_mail(row.item)}

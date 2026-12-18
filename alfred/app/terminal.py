@@ -1,9 +1,10 @@
-"""curses, from Python's standard library: draws the app's Canvas, reads keys, and follows the
-pane's size on every resize. Colours are xterm-256 indices; on a terminal with fewer, each is
-drawn as the nearest of the eight basic ones."""
+"""curses, from Python's standard library: draws the app's Canvas, reads keys, clicks and the
+mouse wheel, and follows the pane's size on every resize. Colours are xterm-256 indices; on a
+terminal with fewer, each is drawn as the nearest of the eight basic ones."""
 
 from __future__ import annotations
 
+import collections
 import curses
 import fcntl
 import os
@@ -16,13 +17,33 @@ from alfred.app import theme
 TICK_MS = 250
 BURST_MS = 25  # one key's or one paste's characters arrive closer together than this
 KEYS = {curses.KEY_UP: "up", curses.KEY_DOWN: "down", curses.KEY_LEFT: "left",
-        curses.KEY_RIGHT: "right", curses.KEY_PPAGE: "pgup", curses.KEY_NPAGE: "pgdn",
+        curses.KEY_RIGHT: "right", curses.KEY_PPAGE: "pgup", curses.KEY_NPAGE: "pgdn", curses.KEY_END: "end",
         curses.KEY_ENTER: "enter", curses.KEY_BACKSPACE: "backspace", curses.KEY_DC: "backspace",
         curses.KEY_RESIZE: "resize"}
+# End, as terminals and multiplexers send it after ESC; curses names only its terminfo's own.
+END_SEQUENCES = ("[4~", "[8~", "[F", "OF")
 CHARACTERS = {"\n": "enter", "\r": "enter", "\x1b": "esc", "\x7f": "backspace", "\b": "backspace",
               " ": "space", "\x15": "clear", "\t": "tab"}
+# The first mouse protocol of ncurses, the one macOS ships, has no fifth button: it reports the
+# wheel turned down as a mouse position.
+WHEEL_DOWN = getattr(curses, "BUTTON5_PRESSED", curses.REPORT_MOUSE_POSITION)
+MOUSE = curses.BUTTON1_PRESSED | curses.BUTTON1_CLICKED | curses.BUTTON4_PRESSED | WHEEL_DOWN
 BASIC = [(0, 0, 0), (205, 0, 0), (0, 205, 0), (205, 205, 0), (0, 0, 238), (205, 0, 205),
          (0, 205, 205), (229, 229, 229)]
+
+
+Click = collections.namedtuple("Click", "x y")
+
+
+def mouse_event(x, y, buttons):
+    """A mouse event as the app takes it: "wheelup", "wheeldown", a Click, or None."""
+    if buttons & curses.BUTTON4_PRESSED:
+        return "wheelup"
+    if buttons & WHEEL_DOWN:
+        return "wheeldown"
+    if buttons & (curses.BUTTON1_PRESSED | curses.BUTTON1_CLICKED):
+        return Click(x, y)
+    return None
 
 
 def key_name(raw):
@@ -53,10 +74,18 @@ class Keys:
         return raw
 
     def next(self, typing):
-        """The next key's name, or None: no key within the tick, or one the app does not use.
-        Only an ESC by itself is "esc". A character with more text right behind it is pasted: in
-        a text box it is text, a line break a space, and anywhere else the whole paste is dropped."""
+        """The next key's name or Click, or None: no key within the tick, or one the app does not
+        use. Only an ESC by itself is "esc"; ESC and the characters of End are "end", and any
+        other key sent as several characters is dropped. A character with more text right
+        behind it is pasted: in a text box it is text, a line break a space, and anywhere else
+        the whole paste is dropped."""
         raw = self._get(TICK_MS)
+        if raw == curses.KEY_MOUSE:
+            try:
+                _, x, y, _, buttons = curses.getmouse()
+            except curses.error:
+                return None  # an event curses could not read
+            return mouse_event(x, y, buttons)
         if not isinstance(raw, str):
             return KEYS.get(raw)
         name = key_name(raw)
@@ -67,9 +96,14 @@ class Keys:
         if typing and name == "enter":
             return "space" if pasted else name
         if pasted or (name == "esc" and self.ahead is not None):
-            while self._get(BURST_MS) is not None:
-                pass
-            return None
+            burst = []
+            while True:
+                raw = self._get(BURST_MS)
+                if raw is None:
+                    break
+                burst.append(raw)
+            text = "".join(raw for raw in burst if isinstance(raw, str))
+            return "end" if name == "esc" and len(text) == len(burst) and text in END_SEQUENCES else None
         return name
 
     def text_waiting(self) -> bool:
@@ -167,6 +201,8 @@ def run(app, base_bg) -> None:
 def _loop(screen, app, base_bg) -> None:
     curses.curs_set(0)
     screen.keypad(True)
+    curses.mousemask(MOUSE)
+    curses.mouseinterval(0)  # a press acts at once, without waiting to see whether it is a click
     if curses.has_colors():
         curses.start_color()
         curses.use_default_colors()
@@ -179,6 +215,9 @@ def _loop(screen, app, base_bg) -> None:
         paint(screen, app.render(cols, rows), palette)
         typing = app.typing()
         name = keys.next(typing)
+        if isinstance(name, Click):
+            app.click(name.x, name.y)
+            continue
         while typing and name and (len(name) == 1 or name == "space") and keys.text_waiting():
             app.key(name)
             name = keys.next(typing)

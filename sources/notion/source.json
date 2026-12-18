@@ -2,7 +2,7 @@
   "name": "notion",
   "title": "Notion",
   "interval_minutes": 240,
-  "default_mode": "lookup",
+  "default_mode": "off",
   "drafts_to": "none",
   "servers": [
     {

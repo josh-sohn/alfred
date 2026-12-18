@@ -93,7 +93,8 @@ def _resolve(names, cfg, tools, adapter, repo_dir):
         if name not in known:
             problems[name] = ["no source called %r in sources/" % name]
             continue
-        found, issues = sources_mod.resolve(known[name], tools, adapter, cfg.sources[name].tools)
+        pins = cfg.sources[name].tools if name in cfg.sources else {}
+        found, issues = sources_mod.resolve(known[name], tools, adapter, pins)
         if found:
             resolved[name] = found
         else:
@@ -107,22 +108,25 @@ def resolve_watched(cfg, tools, adapter, repo_dir=REPO_DIR):
 
 
 def resolve_lookups(cfg, tools, adapter, repo_dir=REPO_DIR):
-    """The sources in lookup mode, each read through its command (a sources.CommandReader) or
-    its connector as these tools resolve it, and the problems of the others."""
+    """The sources looked up in: every one not watched that says how to look something up in
+    it, read through its command (a sources.CommandReader) when config.ini names one, else
+    through its connector when these tools show it. One not connected is simply not looked up
+    in; only a connector that shows some of its tools but not all is a problem."""
     known = sources_mod.load_all(repo_dir)
-    readers, problems, connector = {}, {}, []
-    for name in cfg.lookup_sources():
-        chosen = cfg.sources[name]
-        if name in known and not known[name].can_look_up:
-            problems[name] = ["%s cannot be looked up only; set it to watched or off" % known[name].title]
-        elif name in known and chosen.command:
-            readers[name] = sources_mod.CommandReader(known[name], chosen.command, chosen.subcommands)
+    watched = set(cfg.watched_sources())
+    readers, connector = {}, []
+    for name, source in sorted(known.items()):
+        if name in watched or not source.can_look_up:
+            continue
+        chosen = cfg.sources.get(name)
+        if chosen and chosen.command:
+            readers[name] = sources_mod.CommandReader(source, chosen.command, chosen.subcommands)
         else:
             connector.append(name)
-    lookups, more = _resolve(connector, cfg, tools, adapter, repo_dir)
+    lookups, problems = _resolve(connector, cfg, tools, adapter, repo_dir)
     lookups.update(readers)
-    problems.update(more)
-    return lookups, problems
+    return lookups, {name: issues for name, issues in problems.items()
+                     if sources_mod.shown(known[name], tools, adapter)}
 
 
 def lookup_commands(lookups) -> dict:

@@ -4,6 +4,9 @@
   "interval_minutes": 60,
   "default_mode": "watched",
   "drafts_to": "mailbox-draft",
+  "always": "Mail to you that asks something of you, and meeting invitations, reschedules and availability questions.",
+  "lists": {"read": "a label, or a sender whose mail I read wherever it is filed", "ignore": "a sender or kind of mail, such as newsletters"},
+  "ignored_by_default": ["the promotions, social, updates and forums tabs", "automated mail, newsletters and receipts", "mail you are only copied on, when nobody asks you anything"],
   "servers": [
     {
       "about": "Google's Gmail MCP server, as the claude.ai Gmail connector exposes it.",

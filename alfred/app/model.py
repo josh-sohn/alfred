@@ -17,7 +17,7 @@ WORDING_TEMPLATE = REPO_DIR / "templates" / "checklist.md"
 WORDING_KEYS = ("open", "count-one", "count", "none")
 LINE = re.compile(r"^\s*([a-z-]+)\s*:\s*(.*?)\s*$")
 RECENT_DAYS = 6  # an item older than today but within these days shows its weekday
-# How often a watched source can be looked at, from the sources tab's - and +, in minutes.
+# How often a watched source can be looked at, from the settings tab's - and +, in minutes.
 INTERVAL_STEPS = (config_mod.MIN_INTERVAL_MINUTES, 10, 15, 30, 60, 120, 240, 480)
 DAY_TITLES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
@@ -113,7 +113,7 @@ class Row:
         self.item = item
         self.id = item["id"]
         self.urgency = item.get("urgency") or "later"
-        self.time = when(item.get("asked_at") or item.get("first_seen_at"), now)
+        self.time = when(asked_at(item), now)
         self.via = clean(sources.title(item.get("source")), 12)
         self.who = clean(item.get("from"), 40) or "someone"
         self.summary = clean(item.get("title")) or clean(item.get("why"))
@@ -121,9 +121,35 @@ class Row:
         self.context = "  ·  ".join(part for part in (self.where, state(item)) if part)
 
 
-def rows(doc, now) -> list:
-    """The checklist: what is open, numbered as `alfred list` numbers it."""
-    return [Row(number, item, now) for number, item in enumerate(merge.checklist(doc), 1)]
+def asked_at(item) -> str:
+    """When the message that asks was sent, else when Alfred first saw it, as ISO 8601 UTC."""
+    return item.get("asked_at") or item.get("first_seen_at") or ""
+
+
+def rows(doc, now, newest_first=True) -> list:
+    """The checklist: what is open, in the order the messages were sent, newest or oldest
+    first, numbered in that order."""
+    ordered = sorted(merge.checklist(doc), key=asked_at, reverse=newest_first)
+    return [Row(number, item, now) for number, item in enumerate(ordered, 1)]
+
+
+def shown_messages(item):
+    """The item's conversation as the screen splits it: (the messages shown, the earlier ones
+    folded away, newest first). Shown: from the message that asks to the newest, or the newest
+    alone when none is marked as asking."""
+    messages = item.get("messages") or []
+    ask = next((index for index, message in enumerate(messages) if message.get("asks")),
+               max(0, len(messages) - 1))
+    return messages[ask:], messages[:ask][::-1]
+
+
+def sent(stamp) -> str:
+    """When a message was sent, in full and local: "Dec 18, 09:41"; empty when unknown."""
+    moment = parse_iso(stamp)
+    if moment is None:
+        return ""
+    local = moment.astimezone()
+    return "%s %d, %s" % (local.strftime("%b"), local.day, local.strftime("%H:%M"))
 
 
 def first_name(item) -> str:
@@ -180,13 +206,35 @@ def respond_options(item) -> list:
     return [CHANGE, ("3", "Post it myself", "copies it, opens it")]
 
 
-class SourceRow:
-    """One row of the sources tab: a source Alfred knows, its mode and the modes it can be in,
-    how often it is looked at while watched, and what its looks found or what it is for."""
+class Connection:
+    """One connector on the settings page. For a source Alfred knows: its mode and the modes it
+    can be in, how often it is looked at while watched, what its looks found, what always
+    reaches the person from it, and its lists in preferences.md. A connector Alfred has no
+    source for has a title only: Alfred cannot read it."""
 
-    def __init__(self, name, title, mode, modes, interval, last, next_look, since):
-        self.name, self.title, self.mode, self.modes = name, title, mode, modes
+    def __init__(self, name, title, source=None, mode=config_mod.OFF, modes=(), interval=None,
+                 last="", next_look="", since="", lists=None):
+        self.name, self.title, self.source, self.mode, self.modes = name, title, source, mode, modes
         self.interval, self.last, self.next, self.since = interval, last, next_look, since
+        self.lists = lists or {}  # kind -> its entries, for each list the source keeps
+
+
+class Line:
+    """One line of the settings page: a connection; under an open one, what always reaches the
+    person, each list's heading, what it ignores by default, its entries (or a line saying it
+    has none); or a general setting. key names it, so the cursor stays on it as lines change."""
+
+    def __init__(self, kind, key, text="", connection=None, list_kind=None, entry=None):
+        self.kind, self.key, self.text = kind, key, text
+        self.connection, self.list_kind, self.entry = connection, list_kind, entry
+
+    @property
+    def selectable(self) -> bool:
+        return self.kind in ("connection", "entry", "empty", "general")
+
+
+LIST_TITLES = {"read": "READ IN FULL", "ignore": "IGNORED"}
+GENERAL = (("hours", "Looking hours"), ("name", "What I call you"))
 
 
 def every(minutes) -> str:
@@ -225,39 +273,62 @@ def looked(entry) -> str:
     return "%d new" % new if new else "nothing new"
 
 
-def _order(cfg, pair):
-    """Watched sources first, then lookups, then the rest; by title within each."""
-    name, source = pair
-    mode = cfg.sources[name].mode if name in cfg.sources else config_mod.OFF
-    return config_mod.MODES.index(mode), source.title
-
-
-def sources_tab(paths, cfg, now) -> list:
-    """Every source Alfred knows, for the sources tab."""
+def connections(paths, cfg, now) -> list:
+    """Every connector the person's agent CLI shows (and every source read through a command):
+    watched ones first, then the rest, by title within each; then those Alfred cannot read."""
     looks = read_json(paths.probes_file, {}).get("sources") or {}
     started = parse_iso(session.load_state(paths).get("started_at"))
-    connected = {row["name"]: row["connected"] for row in setup.status(paths, cfg)["sources"]}
+    status = setup.status(paths, cfg)
+    known = sources.load_all()
     found = []
-    for name, source in sorted(sources.load_all().items(), key=lambda pair: _order(cfg, pair)):
+    for row in status["sources"]:
+        if not row["connected"]:
+            continue
+        name, mode, interval = row["name"], row["mode"], row["interval_minutes"]
         chosen = cfg.sources.get(name)
-        mode = chosen.mode if chosen else config_mod.OFF
-        interval = (chosen.interval_minutes if chosen else None) or source.interval_minutes
         entry = looks.get(name) or {}
-        last = next_at = ""
-        if not connected.get(name):
-            since = "not connected"
-        elif mode == config_mod.WATCHED:
+        last = next_at = since = ""
+        if mode == config_mod.WATCHED:
             last, next_at = _hhmm(parse_iso(entry.get("looked_at"))), next_look(cfg, entry, interval, now, started)
             since = looked(entry)
         elif chosen and chosen.command:
             since = "through %s, set by hand" % clean(chosen.command[0].rsplit("/", 1)[-1], 30)
-        elif mode == config_mod.LOOKUP:
-            since = "looked up when an item names it"
-        else:
-            since = "not used"
-        found.append(SourceRow(name, source.title, mode, setup.modes(source, chosen), interval, last,
-                               next_at, since))
-    return found
+        elif row["can_look_up"]:
+            since = "looked up when an item needs it"
+        found.append(Connection(name, row["title"], known[name], mode, row["modes"], interval, last,
+                                next_at, since, row["lists"]))
+    found.sort(key=lambda c: (c.mode != config_mod.WATCHED, c.title))
+    # A connector's name as the agent CLI lists it carries its host's prefix: "claude.ai Notes".
+    others = sorted(clean(name).replace("claude.ai ", "", 1) for name in status["connected_without_source"])
+    return found + [Connection(None, title) for title in others]
+
+
+def settings_lines(found, opened, cfg) -> list:
+    """The settings page as lines, the connections in opened with their lists under them."""
+    lines = []
+    for connection in found:
+        key = connection.name or connection.title
+        lines.append(Line("connection", ("connection", key), connection.title, connection))
+        if key not in opened or connection.source is None:
+            continue
+        source = connection.source
+        if source.always:
+            lines.append(Line("always", ("always", key), clean(source.always), connection))
+        for kind, hint in source.lists.items():
+            lines.append(Line("head", ("head", key, kind), LIST_TITLES[kind], connection, kind))
+            if kind == "ignore":
+                for default in source.ignored_by_default:
+                    lines.append(Line("default", ("default", key, default), clean(default), connection, kind))
+            entries = connection.lists.get(kind) or []
+            for entry in entries:
+                lines.append(Line("entry", ("entry", key, kind, entry), clean(entry), connection, kind, entry))
+            if not entries:
+                lines.append(Line("empty", ("empty", key, kind), "none yet: a to add %s" % clean(hint),
+                                  connection, kind))
+    values = {"hours": hours(cfg), "name": cfg.name or "not set yet"}
+    for key, title in GENERAL:
+        lines.append(Line("general", ("general", key), title, entry=values[key]))
+    return lines
 
 
 def hours(cfg) -> str:

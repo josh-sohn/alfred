@@ -4,6 +4,9 @@
   "interval_minutes": 120,
   "default_mode": "watched",
   "drafts_to": "none",
+  "always": "Mentions of you, issues assigned to you, asks to review or decide, and questions on issues you created, are assigned or follow.",
+  "lists": {"read": "a team or project", "ignore": "a team, project or kind of update"},
+  "ignored_by_default": ["status changes", "your own actions", "updates from bots and integrations"],
   "servers": [
     {
       "about": "Linear's official MCP server, as the claude.ai Linear connector exposes it. Read tools only: Alfred never writes in Linear.",

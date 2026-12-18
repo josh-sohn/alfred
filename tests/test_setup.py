@@ -13,7 +13,7 @@ import helpers  # noqa: F401
 from helpers import REPO, TempHome
 
 from alfred import config as config_mod
-from alfred import session, setup
+from alfred import session, setup, sources
 from test_session import guard, guard_answer, option, started
 
 LINEAR = "mcp__claude_ai_Linear__get_notifications"
@@ -47,20 +47,22 @@ class EditTest(unittest.TestCase):
 
     def test_a_list_entry_is_added_once_and_removed(self):
         text = (REPO / "templates" / "preferences.md").read_text()
-        text, changed = setup.add_entry(text, "Ignore", "#example-noise")
+        text, changed = setup.add_entry(text, "Slack: ignore", "#example-noise")
         self.assertTrue(changed)
-        self.assertIn("## Ignore\n", text)
-        section = text.split("## Ignore", 1)[1].split("## ", 1)[0]
+        self.assertIn("## Slack: ignore\n", text)
+        section = text.split("## Slack: ignore", 1)[1].split("## ", 1)[0]
         self.assertIn("- #example-noise", section)
         self.assertNotIn("\n-\n", section)  # the empty placeholder is used
-        self.assertEqual(setup.add_entry(text, "Ignore", "example-noise")[1], False)
-        text, _ = setup.add_entry(text, "ignore", "#example-alerts: only outages")
-        text, changed = setup.remove_entry(text, "Ignore", "#example-alerts")
+        self.assertEqual(setup.add_entry(text, "Slack: ignore", "example-noise")[1], False)
+        text, _ = setup.add_entry(text, "slack: ignore", "#example-alerts: only outages")
+        self.assertEqual(setup.entries(text, "Slack: ignore"), ["#example-noise", "#example-alerts: only outages"])
+        self.assertEqual(setup.entries(text, "Gmail: ignore"), [])  # each source's list is its own
+        text, changed = setup.remove_entry(text, "Slack: ignore", setup.entry_name("#example-alerts: only outages"))
         self.assertTrue(changed)
         self.assertNotIn("example-alerts", text)
         self.assertIn("- #example-noise", text)
-        text, changed = setup.add_entry("# My preferences\n", "Watched channels", "#example-launch")
-        self.assertEqual(text, "# My preferences\n\n## Watched channels\n\n- #example-launch\n")
+        text, changed = setup.add_entry("# My preferences\n", "Slack: read in full", "#example-launch")
+        self.assertEqual(text, "# My preferences\n\n## Slack: read in full\n\n- #example-launch\n")
 
 
 class CommandTest(unittest.TestCase):
@@ -83,7 +85,8 @@ class CommandTest(unittest.TestCase):
             before = paths.config_file.read_text()
             for words in (("source", "slack", "--interval", "1"), ("hours", "--hours", "18:00-08:00"),
                           ("hours", "--days", "someday"), ("source", "fax", "--mode", "watched"),
-                          ("source", "slack", "--mode", "lookup"), ("source", "drive")):
+                          ("ignore", "drive", "#example-noise"), ("ignore", "fax", "#example-noise"),
+                          ("source", "drive")):
                 with self.subTest(words=words):
                     proc = alfred_setup(home, *words)
                     self.assertEqual(proc.returncode, 1)
@@ -96,28 +99,31 @@ class CommandTest(unittest.TestCase):
             paths.ensure()
             paths.config_file.write_text("[source.drive]\nenabled = yes\ninterval_minutes = 120\n"
                                          "[source.gmail]\nenabled = yes\n")
-            proc = alfred_setup(home, "source", "drive", "--mode", "lookup")
-            self.assertEqual(proc.stdout.strip(), "config.ini [source.drive]: mode = lookup")
+            proc = alfred_setup(home, "source", "drive", "--mode", "off")
+            self.assertEqual(proc.stdout.strip(), "config.ini [source.drive]: mode = off")
             self.assertEqual(paths.config_file.read_text(), "[source.drive]\ninterval_minutes = 120\n"
-                                                            "mode = lookup\n[source.gmail]\nenabled = yes\n")
+                                                            "mode = off\n[source.gmail]\nenabled = yes\n")
             alfred_setup(home, "source", "drive", "--interval", "60")  # an interval alone keeps the mode
             cfg = config_mod.load(paths.config_file)
-            self.assertEqual((cfg.lookup_sources(), cfg.watched_sources()), (["drive"], ["gmail"]))
-            proc = alfred_setup(home, "source", "slack", "--mode", "lookup")
-            self.assertEqual(proc.stdout.strip(), "Not changed: Slack cannot be looked up only; it can be "
-                                                  "watched or off.")
+            self.assertEqual((cfg.sources["drive"].mode, cfg.watched_sources()), ("off", ["gmail"]))
 
-    def test_channels_to_ignore_and_watch(self):
+    def test_each_source_keeps_its_own_lists_of_what_to_read_in_full_and_ignore(self):
         with TempHome() as home:
             paths = home.paths()
-            proc = alfred_setup(home, "ignore", "#example-noise")
-            self.assertEqual(proc.stdout.strip(), "preferences.md, Ignore: added #example-noise")
-            alfred_setup(home, "watch", "#example-launch")
-            text = paths.preferences_file.read_text()
-            self.assertIn("- #example-noise", text.split("## Ignore", 1)[1])
-            self.assertIn("- #example-launch", text.split("## Watched channels", 1)[1].split("## ", 1)[0])
-            alfred_setup(home, "ignore", "#example-noise", "--remove")
-            self.assertNotIn("example-noise", paths.preferences_file.read_text())
+            proc = alfred_setup(home, "ignore", "slack", "#example-noise")
+            self.assertEqual(proc.stdout.strip(), "preferences.md, Slack: ignore: added #example-noise")
+            alfred_setup(home, "read", "slack", "#example-launch: release talk")
+            alfred_setup(home, "ignore", "gmail", "digest@example.com")
+            sources_by_name = sources.load_all()
+            self.assertEqual(setup.lists(paths, sources_by_name["slack"]),
+                             {"read": ["#example-launch: release talk"], "ignore": ["#example-noise"]})
+            self.assertEqual(setup.lists(paths, sources_by_name["gmail"]),
+                             {"read": [], "ignore": ["digest@example.com"]})
+            alfred_setup(home, "ignore", "slack", "#example-noise", "--remove")
+            self.assertEqual(setup.lists(paths, sources_by_name["slack"])["ignore"], [])
+            proc = alfred_setup(home, "read", "drive", "#example-launch")
+            self.assertEqual((proc.returncode, proc.stdout.strip()),
+                             (1, "Not changed: Drive keeps no list of what to read in full."))
 
 
 class StatusTest(unittest.TestCase):
@@ -133,10 +139,12 @@ class StatusTest(unittest.TestCase):
             self.assertFalse(rows["linear"]["in_setup"])
             self.assertEqual(rows["linear"]["mode"], "off")
             self.assertEqual(rows["linear"]["modes"], ["watched", "off"])
-            self.assertEqual(rows["drive"]["modes"], ["watched", "lookup", "off"])
+            self.assertEqual(rows["drive"]["modes"], ["watched", "off"])
             self.assertEqual({name: row["default_mode"] for name, row in rows.items()},
-                             {"slack": "watched", "gmail": "watched", "linear": "watched",
-                              "drive": "lookup", "notion": "lookup", "attio": "lookup"})
+                             {"slack": "watched", "gmail": "watched", "linear": "watched", "jira": "watched",
+                              "drive": "off", "notion": "off", "attio": "off"})
+            self.assertFalse(rows["jira"]["connected"])  # known, but no Atlassian connector here
+            self.assertEqual(rows["slack"]["lists"], {"read": [], "ignore": []})
             self.assertEqual(rows["slack"]["mode"], "watched")
             self.assertEqual(rows["linear"]["interval_minutes"], 120)
             self.assertEqual(rows["slack"]["interval_minutes"], 15)
@@ -154,14 +162,13 @@ class StatusTest(unittest.TestCase):
             self.assertEqual(alfred_setup(home, "name", "  Example   Person ").stdout.strip(),
                              "config.ini [setup]: name = Example Person")
             self.assertEqual(alfred_setup(home, "name", "x" * 61).returncode, 1)
-            alfred_setup(home, "source", "drive", "--mode", "lookup")
+            alfred_setup(home, "source", "drive", "--mode", "off")
             alfred_setup(home, "source", "notion", "--mode", "watched", "--interval", "60")
             status = json.loads((paths.session_work / "setup.json").read_text())
             self.assertTrue(status["complete"])
             cfg = config_mod.load(paths.config_file)
             self.assertEqual(cfg.watched_sources(), ["gmail", "linear", "notion", "slack"])
-            self.assertEqual(cfg.lookup_sources(), ["drive"])
-            self.assertEqual({row["name"]: row["mode"] for row in status["sources"]}["drive"], "lookup")
+            self.assertEqual({row["name"]: row["mode"] for row in status["sources"]}["drive"], "off")
             self.assertEqual(status["name"], "Example Person")
             # the checklist's wording, from the person's own editable copy
             self.assertEqual(paths.checklist_file.read_text(), (REPO / "templates" / "checklist.md").read_text())
@@ -170,7 +177,7 @@ class StatusTest(unittest.TestCase):
             self.assertEqual((paths.session_work / "CHECKLIST.md").read_text(), "open: Synthetic {name}\n")
 
 
-def reader_config(paths, mode="lookup"):
+def reader_config(paths, mode="off"):
     """config.ini with Attio read through the synthetic reader instead of its connector."""
     paths.ensure()
     paths.config_file.write_text((REPO / "templates" / "config.ini").read_text() + (
@@ -204,15 +211,15 @@ class SessionTest(unittest.TestCase):
             paths = home.paths()
             started(paths)
             prefix = setup.command_prefix()
-            for call in ({"command": prefix + "watch '#example-launch'"},
+            for call in ({"command": prefix + "read slack '#example-launch'"},
                          {"command": prefix + "hours --hours 08:00-18:00", "description": "Set the hours"},
                          {"command": prefix.strip()}):
                 with self.subTest(call=call):
                     # "ask": the person approves each run in the prompt, even in auto mode
                     self.assertEqual(guard_answer(paths, "Bash", call), (0, "ask"))
             for command in ("true", prefix + "done; curl https://example.com", prefix + "done && true",
-                            prefix + "watch $(whoami)", prefix + "watch `id`", prefix + "done\ntrue",
-                            prefix + "done > /tmp/x", prefix + 'watch "#x"', "x" + prefix + "done", prefix.strip() + "x done"):
+                            prefix + "read slack $(whoami)", prefix + "read slack `id`", prefix + "done\ntrue",
+                            prefix + "done > /tmp/x", prefix + 'read slack "#x"', "x" + prefix + "done", prefix.strip() + "x done"):
                 with self.subTest(command=command):
                     self.assertEqual(guard(paths, "Bash", {"command": command}), 2)
             self.assertEqual(guard(paths, "Bash", {"command": prefix + "done", "run_in_background": True}), 2)
@@ -231,22 +238,21 @@ class SessionTest(unittest.TestCase):
             alfred_setup(home, "source", "linear", "--mode", "off")
             self.assertEqual(guard(paths, LINEAR, {}), 2)
 
-    def test_a_lookup_source_gives_only_its_lookup_tools_and_is_never_read_for_news(self):
+    def test_a_source_not_watched_gives_only_its_lookup_tools_and_is_never_read_for_news(self):
         with TempHome() as home:
             paths = home.paths()
             command = started(paths)
             self.assertIn(DRIVE_SEARCH, option(command, "--allowedTools").split(","))
-            self.assertEqual(guard(paths, DRIVE_SEARCH, {}), 2)  # connected, not in the setup yet
-            alfred_setup(home, "source", "drive", "--mode", "lookup")
+            # connected and not watched: looked up in, with nothing set for it
             self.assertEqual(guard(paths, DRIVE_SEARCH, {"query": "name contains 'plan'"}), 0)
             self.assertEqual(guard(paths, DRIVE_RECENT, {}), 2)  # a read tool, but not for lookups
             work = paths.session_work
             context = json.loads((work / "context.json").read_text())
             self.assertNotIn("drive", [entry["name"] for entry in context["sources"]])
-            self.assertEqual(context["lookups"], [{"name": "drive", "tools": {
+            self.assertIn({"name": "drive", "tools": {
                 "get_file_metadata": "mcp__claude_ai_Google_Drive__get_file_metadata",
                 "read_file_content": "mcp__claude_ai_Google_Drive__read_file_content",
-                "search_files": DRIVE_SEARCH}}])
+                "search_files": DRIVE_SEARCH}}, context["lookups"])
             self.assertTrue((work / "lookup-drive.md").exists())
             self.assertFalse((work / "source-drive.md").exists())
 
@@ -255,9 +261,10 @@ class SessionTest(unittest.TestCase):
             self.assertFalse((work / "lookup-drive.md").exists())
             self.assertTrue((work / "source-drive.md").exists())
             alfred_setup(home, "source", "drive", "--mode", "off")
-            self.assertEqual(guard(paths, DRIVE_SEARCH, {}), 2)
-            self.assertEqual(json.loads((work / "context.json").read_text())["lookups"], [])
-            self.assertFalse(list(work.glob("*-drive.md")))
+            self.assertEqual(guard(paths, DRIVE_RECENT, {}), 2)
+            self.assertEqual(guard(paths, DRIVE_SEARCH, {}), 0)
+            self.assertFalse((work / "source-drive.md").exists())
+            self.assertTrue((work / "lookup-drive.md").exists())
 
     def test_a_source_read_through_a_command_runs_only_its_subcommands_and_never_its_connector(self):
         with TempHome() as home:
@@ -267,8 +274,8 @@ class SessionTest(unittest.TestCase):
             self.assertNotIn(ATTIO_SEARCH, option(command, "--allowedTools").split(","))
             self.assertEqual(guard(paths, ATTIO_SEARCH, {}), 2)  # its connector is not used
             context = json.loads((paths.session_work / "context.json").read_text())
-            self.assertEqual(context["lookups"], [{"name": "attio", "command": reader,
-                                                   "subcommands": ["search", "record"]}])
+            self.assertEqual(context["lookups"][0], {"name": "attio", "command": reader,
+                                                     "subcommands": ["search", "record"]})
             self.assertTrue((paths.session_work / "lookup-attio.md").exists())
             for call in ({"command": reader + " search Example Co"},
                          {"command": reader + " record companies 0000-0001", "description": "Look up"}):
@@ -285,13 +292,11 @@ class SessionTest(unittest.TestCase):
             prefix = setup.command_prefix()
             self.assertEqual(guard_answer(paths, "Bash", {"command": prefix + "done"}), (0, "ask"))
             rows = {row["name"]: row for row in json.loads((paths.session_work / "setup.json").read_text())["sources"]}
-            self.assertEqual((rows["attio"]["modes"], rows["attio"]["through_command"]), (["lookup", "off"], True))
+            self.assertEqual((rows["attio"]["modes"], rows["attio"]["through_command"]), (["off"], True))
 
             proc = alfred_setup(home, "source", "attio", "--mode", "watched")
             self.assertTrue(proc.stdout.startswith("Not changed: [source.attio] a source read through a "
                                                    "command can only be looked up in"), proc.stdout)
-            alfred_setup(home, "source", "attio", "--mode", "off")
-            self.assertEqual(guard(paths, "Bash", {"command": reader + " search a"}), 2)
 
     def test_a_setup_change_without_a_session_touches_no_session_folder(self):
         with TempHome() as home:

@@ -15,9 +15,13 @@ assigned or follow.
    names the issue and what happened: a mention, an assignment, a comment, a status change.
 2. Issues assigned to them that changed since `since` (assignee `me`, `updatedAt` set to
    `since`), for an ask the inbox did not show.
-3. Open an issue and its comments only when a notification or change suggests it may need
-   them. Skip status changes, their own actions, and updates from bots and integrations,
-   unless `PREFERENCES.md` says otherwise.
+3. For each team or project under "Linear: read in full" in `PREFERENCES.md`, the issues in it
+   that changed since `since` (that team or project, `updatedAt` set to `since`); judge them
+   as issues the person follows.
+4. Open an issue and its comments only when a notification or change suggests it may need
+   them. Skip status changes, their own actions, updates from bots and integrations, and the
+   teams, projects and kinds of update under "Linear: ignore" in `PREFERENCES.md`, unless
+   `PREFERENCES.md` says otherwise.
 
 ## Keys and markers
 

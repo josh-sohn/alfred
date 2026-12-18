@@ -39,6 +39,19 @@
           "closed_at": {"type": ["string", "null"]},
           "close_reason": {"type": ["string", "null"]},
           "refs": {"type": "object"},
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "from": {"type": "string"},
+                "to": {"type": "string"},
+                "at": {"type": "string"},
+                "text": {"type": "string"},
+                "asks": {"type": "boolean"}
+              }
+            }
+          },
           "research": {
             "type": ["object", "null"],
             "properties": {

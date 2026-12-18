@@ -9,9 +9,13 @@ Use the tool names listed for `gmail` in `context.json`.
    Gmail dates are `YYYY/MM/DD` and match by day, so ignore messages older than `since`.
 2. Search meeting mail the same way with `(invitation OR invite OR reschedule OR availability)`
    added, so invitations filed under other categories are not missed.
+3. For each label or sender under "Gmail: read in full" in `PREFERENCES.md`, search
+   `label:<label> after:<since date>` or `from:<sender> after:<since date>`, wherever the mail
+   is filed, and judge it as mail to the person.
 
 Start with the summary view. Open a thread with the thread tool only when it may need the
-person.
+person. Skip the senders and kinds of mail under "Gmail: ignore" in `PREFERENCES.md` (and, from
+an earlier version of Alfred, any under "Ignore").
 
 ## Keys and markers
 

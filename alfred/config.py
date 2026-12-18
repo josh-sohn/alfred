@@ -11,10 +11,11 @@ from alfred.harness import HARNESSES
 
 DAY_NAMES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 DEFAULT_SOURCES = ("slack", "gmail")
-# What Alfred does with a source: watch it for what needs the person, look things up in it only
-# when an item names them, or nothing.
-WATCHED, LOOKUP, OFF = "watched", "lookup", "off"
-MODES = (WATCHED, LOOKUP, OFF)
+# What Alfred does with a source: watch it for what needs the person, or not. Every source Alfred
+# can look things up in is looked up in when an item needs it, watched or not.
+WATCHED, OFF = "watched", "off"
+MODES = (WATCHED, OFF)
+LOOKUP = "lookup"  # an earlier version's mode for a source only looked up in: read as off
 # A subcommand of a source's lookup command: one plain word.
 SUBCOMMAND = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 DEFAULT_HOURS = "08:00-18:00"
@@ -73,21 +74,31 @@ def _parse_gaps(text):
     return tuple(gaps) or REMIND_AFTER_DAYS
 
 
+def _day(text):
+    day = text.strip().lower()[:3]
+    if day not in DAY_NAMES:
+        raise ConfigError("schedule day %r is not one of %s" % (day, ", ".join(DAY_NAMES)))
+    return DAY_NAMES.index(day)
+
+
 def _parse_days(text):
+    """"mon, tue" or "mon-fri" (or both, comma-separated) -> the days as 0 (Monday) to 6."""
     days = set()
     for part in text.replace(";", ",").split(","):
-        part = part.strip().lower()[:3]
-        if not part:
+        if not part.strip():
             continue
-        if part not in DAY_NAMES:
-            raise ConfigError("schedule day %r is not one of %s" % (part, ", ".join(DAY_NAMES)))
-        days.add(DAY_NAMES.index(part))
+        first, _, last = part.partition("-")
+        start = _day(first)
+        end = _day(last) if last.strip() else start
+        days.update(range(start, end + 1) if start <= end else list(range(start, 7)) + list(range(end + 1)))
     return days
 
 
 def _mode(section, body):
     """A source's mode: `mode`, else what an earlier version's `enabled` meant, else watched."""
     mode = (body.get("mode") or "").strip().lower()
+    if mode == LOOKUP:
+        return OFF
     if mode:
         if mode not in MODES:
             raise ConfigError("[%s] mode %r is not one of %s" % (section, mode, ", ".join(MODES)))
@@ -119,7 +130,7 @@ class SourceConfig:
         self.tools = tools  # bare tool name -> the harness's name for it, when he pins one
         self.interval_minutes = interval_minutes  # None: the source's own default
         # A local read-only command that reads this source instead of its connector, as its
-        # words, and the subcommands Alfred may run with it; only for a source in lookup mode.
+        # words, and the subcommands Alfred may run with it; only for a source not watched.
         self.command = command
         self.subcommands = subcommands
 
@@ -178,10 +189,14 @@ class Config:
             command = _command(body, "command")
             if command is not None and mode == WATCHED:
                 raise ConfigError("[%s] a source read through a command can only be looked up in: "
-                                  "set mode = lookup or off" % section)
+                                  "set mode = off" % section)
             self.sources[name] = SourceConfig(name, mode, tools, interval, command,
                                               _subcommands(section, body, command))
             self.listed.add(name)
+            if (body.get("mode") or "").strip().lower() == LOOKUP:
+                self.obsolete.append("[%s] mode = lookup: every source Alfred can look things up in "
+                                     "is looked up in now; `alfred setup source %s --mode off` writes "
+                                     "off in its place" % (section, name))
             if "enabled" in body:
                 self.obsolete.append("[%s] enabled: replaced by mode (%s); `alfred setup source %s "
                                      "--mode %s` writes it in its place" % (
@@ -190,16 +205,9 @@ class Config:
             for name in DEFAULT_SOURCES:
                 self.sources[name] = SourceConfig(name, WATCHED, {})
 
-    def _in_mode(self, mode):
-        return [name for name, source in sorted(self.sources.items()) if source.mode == mode]
-
     def watched_sources(self):
         """The sources read for new activity."""
-        return self._in_mode(WATCHED)
-
-    def lookup_sources(self):
-        """The sources only looked up in, when an item names something in them."""
-        return self._in_mode(LOOKUP)
+        return [name for name, source in sorted(self.sources.items()) if source.mode == WATCHED]
 
 
 def _int(section, key, default):
