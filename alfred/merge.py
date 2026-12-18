@@ -190,7 +190,7 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
         for field in COPIED:
             existing[field] = up[field]
         existing["refs"] = up["refs"] or existing.get("refs") or {}
-        existing["messages"] = up["messages"] or existing.get("messages") or []
+        existing["messages"] = up["messages"] or ([] if new_activity else existing.get("messages") or [])
         old_draft = existing.get("draft")
         keep_edit = old_draft and old_draft.get("edited") and (user_acted or not new_activity)
         replaced = new_round or (up["draft"] is not None and not keep_edit)

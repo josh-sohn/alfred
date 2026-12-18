@@ -86,6 +86,8 @@ Press **tab** for the settings tab. It lists everything connected to your accoun
   an entry, with a note after a colon if you like, and **d** removes the highlighted one.
   Entries an earlier version of Alfred kept under "Watched channels" or "Ignore" in
   preferences.md show there too, marked as from your older list; **d** removes them from it.
+  Slack and Gmail both read the older "Ignore" list, so its entries show under both, and **d**
+  takes one off for both.
 - **Enter** on the looking hours or your name changes them.
 
 The same changes work from a shell:

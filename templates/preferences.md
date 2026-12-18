@@ -41,12 +41,6 @@ Teams, projects or kinds of update that never need me.
 
 -
 
-## Ignore
-
-Anything else, in any tool, that never needs me.
-
--
-
 ## Meetings
 
 How to treat invitations, reschedules and scheduling questions.

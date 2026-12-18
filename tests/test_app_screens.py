@@ -344,11 +344,12 @@ class SettingsTabTest(unittest.TestCase):
             text = screen(app, 115, 60)
             self.assertRegex(text, r'READ IN FULL\n +- #example-launch: release talk  from your older list, '
                                    r'"Watched channels"\n')
-            self.assertRegex(text, r'- #example-noise  from your older list, "Ignore"')
+            shared = '- #example-noise  from your older list, "Ignore", which Gmail and Slack both use'
+            self.assertIn(shared, text)
             self.on(app, "gmail")
             press(app, "enter")
             gmail = screen(app, 115, 60).split("Gmail", 1)[1].split("Linear", 1)[0]
-            self.assertIn('- #example-noise  from your older list, "Ignore"', gmail)
+            self.assertIn(shared, gmail)
             self.assertNotIn("#example-launch", gmail)  # Gmail never read the older Slack channel list
             app.setting_key = ("entry", "slack", "read", "#example-launch: release talk", "Watched channels")
             press(app, "a", *"#example-design", "enter")  # added under the new heading, not the older one

@@ -160,7 +160,7 @@ class MergeTest(unittest.TestCase):
         merge.apply_result(doc, result(upsert("gmail:t1", "m2", None)), T2, T2)
         self.assertTrue(item["draft"]["outdated"])
 
-    def test_the_conversation_is_kept_trimmed_and_an_update_without_it_keeps_it(self):
+    def test_the_conversation_is_kept_trimmed_and_kept_only_while_nothing_new_happened(self):
         messages = [{"from": "Person %d" % n, "text": "Synthetic %d." % n} for n in range(25)]
         messages[-1] = {"from": "Sam Example", "to": "you", "at": "2026-01-05T09:00:00.000+01:00",
                         "text": "x" * 9000, "asks": True}
@@ -171,8 +171,11 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(kept[0], {"from": "Person 5", "to": "", "at": "", "text": "Synthetic 5.", "asks": False})
         self.assertEqual((kept[-1]["at"], len(kept[-1]["text"]), kept[-1]["asks"]),
                          ("2026-01-05T08:00:00Z", merge.MESSAGE_LIMIT, True))
-        merge.apply_result(doc, result(upsert(last="2.0")), T1, T1)
-        self.assertEqual(doc["items"][0]["messages"], kept)
+        merge.apply_result(doc, result(upsert(excerpt="Same as before?")), T1, T1)
+        self.assertEqual(doc["items"][0]["messages"], kept)  # no new activity: the conversation still holds
+        merge.apply_result(doc, result(upsert(last="2.0", excerpt="And the new ask?")), T1, T1)
+        item = doc["items"][0]
+        self.assertEqual((item["messages"], item["excerpt"]), ([], "And the new ask?"))  # never the stale one
 
     def test_long_text_is_trimmed_not_rejected(self):
         doc = {"items": []}

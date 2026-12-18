@@ -229,7 +229,7 @@ class Line:
     def __init__(self, kind, key, text="", connection=None, list_kind=None, entry=None, older=None):
         self.kind, self.key, self.text = kind, key, text
         self.connection, self.list_kind, self.entry = connection, list_kind, entry
-        self.older = older  # the heading an earlier version kept this entry under, if it is there
+        self.older = older  # where an earlier version kept this entry, and who still reads it there
 
     @property
     def selectable(self) -> bool:
@@ -329,7 +329,7 @@ def settings_lines(found, opened, cfg) -> list:
             older = connection.older.get(kind) or []
             for entry in older:
                 lines.append(Line("entry", ("entry", key, kind, entry, heading), clean(entry), connection, kind,
-                                  entry, heading))
+                                  entry, older_note(heading)))
             if not entries and not older:
                 lines.append(Line("empty", ("empty", key, kind), "none yet: a to add %s" % clean(hint),
                                   connection, kind))
@@ -337,6 +337,16 @@ def settings_lines(found, opened, cfg) -> list:
     for key, title in GENERAL:
         lines.append(Line("general", ("general", key), title, entry=values[key]))
     return lines
+
+
+def older_note(heading) -> str:
+    """Where an entry an earlier version of Alfred kept lives, and every source that still reads
+    it there, so the person knows d takes it off for each of them."""
+    users = sorted(source.title for source in sources.load_all().values()
+                   if heading in source.older_lists.values())
+    shared = ", which %s and %s %s use" % (", ".join(users[:-1]), users[-1], "both" if len(users) == 2 else "all") \
+        if len(users) > 1 else ""
+    return 'from your older list, "%s"%s' % (heading, shared)
 
 
 def hours(cfg) -> str:

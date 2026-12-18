@@ -391,7 +391,7 @@ def setting_line(page, line, selected, y, col, opened) -> int:
         page.fill(0, y, page.w, 1, "sel")
         page.put(0, y, "▌", "sel_bar")
     style = ("sel_b" if selected else "text") if line.kind == "entry" else ("sel_d" if selected else "dim")
-    older = [('  from your older list, "%s"' % line.older, "sel_d" if selected else "faint")] if line.older else []
+    older = [("  " + line.older, "sel_d" if selected else "faint")] if line.older else []
     page.runs(8, y, [("- " if line.kind == "entry" else "", style), (line.text, style)] + older,
               limit=page.w - 2)
     return 1
