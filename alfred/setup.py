@@ -75,7 +75,7 @@ def status(paths, cfg) -> dict:
                      "in_setup": name in cfg.listed, "mode": chosen.mode if chosen else config_mod.OFF,
                      "modes": modes(source, chosen), "default_mode": source.default_mode,
                      "through_command": bool(chosen and chosen.command), "can_look_up": source.can_look_up,
-                     "lists": lists(paths, source),
+                     "lists": lists(paths, source), "older_lists": older_lists(paths, source),
                      "interval_minutes": (chosen.interval_minutes if chosen else None) or source.interval_minutes})
     hints = [_letters(server.get("match")) for source in known.values() for server in source.servers]
     others = sorted(server.get("name") or "" for server in cache.get("servers") or []
@@ -99,10 +99,21 @@ def list_heading(source, kind) -> str:
     return "%s: %s" % (source.title, LIST_HEADINGS[kind])
 
 
+def _preferences(paths) -> str:
+    return paths.preferences_file.read_text(encoding="utf-8") if paths.preferences_file.exists() else ""
+
+
 def lists(paths, source) -> dict:
     """A source's lists as preferences.md holds them: kind -> its entries, in the order written."""
-    text = paths.preferences_file.read_text(encoding="utf-8") if paths.preferences_file.exists() else ""
+    text = _preferences(paths)
     return {kind: entries(text, list_heading(source, kind)) for kind in source.lists}
+
+
+def older_lists(paths, source) -> dict:
+    """The entries of a source's lists that preferences.md still holds under the heading an
+    earlier version of Alfred kept them under, which its source.md still honours: kind -> them."""
+    text = _preferences(paths)
+    return {kind: entries(text, heading) for kind, heading in source.older_lists.items()}
 
 
 def entry_name(entry) -> str:
@@ -227,19 +238,24 @@ def _write_config(paths, section, values, out, drop=()) -> int:
     return 0
 
 
-def _write_preferences(paths, heading, entry, remove, out) -> int:
+def _write_preferences(paths, headings, entry, remove, out) -> int:
+    """Add entry under the first of headings, or remove it from under each of them."""
     entry = " ".join(entry.split())
     if not entry:
         out("Not changed: say what to add.")
         return 1
     text = _current(paths.preferences_file, "preferences.md")
-    text, changed = (remove_entry if remove else add_entry)(text, heading, entry)
+    changed = []
+    for heading in headings if remove else headings[:1]:
+        text, did = (remove_entry if remove else add_entry)(text, heading, entry)
+        if did:
+            changed.append(heading)
     if not changed:
         out("Not changed: preferences.md already %s %s under %s." % (
-            "has no" if remove else "has", entry, heading))
+            "has no" if remove else "has", entry, " or ".join(headings if remove else headings[:1])))
         return 0
     write_private(paths.preferences_file, text)
-    out("preferences.md, %s: %s %s" % (heading, "removed" if remove else "added", entry))
+    out("preferences.md, %s: %s %s" % (" and ".join(changed), "removed" if remove else "added", entry))
     return 0
 
 
@@ -284,7 +300,9 @@ def run(paths, args, out=print) -> int:
             out("Not changed: %s keeps no list of what to %s." % (
                 source.title, LIST_HEADINGS[args.action]))
             return 1
-        code = _write_preferences(paths, list_heading(source, args.action), args.entry, args.remove, out)
+        headings = [list_heading(source, args.action)] + (
+            [source.older_lists[args.action]] if args.action in source.older_lists else [])
+        code = _write_preferences(paths, headings, args.entry, args.remove, out)
     if code == 0:
         session.reconfigure(paths)
     return code

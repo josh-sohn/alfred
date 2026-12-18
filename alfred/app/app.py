@@ -165,7 +165,7 @@ class App:
     # The list.
 
     def reload(self) -> None:
-        """Redraw from Alfred's list: the rows, in the order chosen and numbered in it."""
+        """Redraw from Alfred's list: the rows, in the order chosen."""
         doc = self.store.load_items()
         if merge.housekeeping(doc, now_utc()):
             self.store.update_items(lambda d: merge.housekeeping(d, now_utc()))
@@ -283,8 +283,8 @@ class App:
 
     def click(self, x, y) -> None:
         """A click at column x, row y: on an item in the checklist or the rail, it opens that
-        item, as enter does; on a tab's name, the order of the list or a settings line, it does
-        what that one's key does; anywhere else, and while a question waits, nothing."""
+        item, as enter does; on the order of the list or a settings line, it does what that
+        one's key does; anywhere else, and while a question waits, nothing."""
         if self.too_small or (self.confirm is not None and not self.typing()):
             return
         hit = next((what for left, top, w, h, what in self.targets
@@ -301,10 +301,13 @@ class App:
             if self.setting().kind in ("connection", "general"):
                 self.key("enter")
         else:
+            typing = self.typing()
             self.toast = None
             if self.screen == "list":
                 self.walk = False
             self.open(value)
+            if typing:
+                self.asked_at = time.monotonic()
             self.report()
 
     # The settings tab: each change is one `alfred setup` command, run on its key.
@@ -330,7 +333,7 @@ class App:
         elif line.kind == "entry" and key == "d":
             self.run_setup([line.list_kind, line.connection.name, setup.entry_name(line.entry), "--remove"])
         elif line.kind == "general" and key == "enter":
-            self.edit_setting((line.key[1],), model.hours(self.cfg).replace(",", "")
+            self.edit_setting((line.key[1],), " ".join(model.hours(self.cfg).rsplit(", ", 1))
                               if line.key[1] == "hours" else self.cfg.name)
         return True
 
@@ -382,7 +385,8 @@ class App:
         what = self.editing
         if what[0] == "hours":
             days, _, hours = text.rpartition(" ")
-            words = ["hours"] + (["--days", days.replace(" ", "")] if days else []) + ["--hours", hours]
+            days = ",".join(days.replace(",", " ").split())
+            words = ["hours"] + (["--days", days] if days else []) + ["--hours", hours]
         elif what[0] == "name":
             words = ["name", text]
         else:
@@ -436,7 +440,7 @@ class App:
     def scroll_step(self, key, arrows=True):
         """How many lines key scrolls a pane by, up when less than 0; None for a key that does
         not scroll, as ↑ and ↓ do not where they move between items (arrows False)."""
-        page = max(1, self.page - 1)
+        page = max(1, self.page - 2)
         steps = {"pgup": -page, "pgdn": page, "wheelup": -WHEEL_LINES, "wheeldown": WHEEL_LINES}
         if arrows:
             steps.update(up=-1, down=1)

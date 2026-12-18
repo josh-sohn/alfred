@@ -364,9 +364,11 @@ def visible(doc, include_closed=False):
 
 
 def checklist(doc):
-    """What is open for the person, in the order the app, the chat and `alfred list` number it: the open
-    items in the order they were first shown, so a new or reopened one joins at the end, and
-    items shown together in the order the result listed them."""
+    """What is open for the person, in the order that numbers each item wherever it is named:
+    the app, the session and `alfred list` give an item its place here as its number. It is the
+    order the open items were first shown, so a new or reopened one joins at the end, and items
+    shown together keep the order the result listed them in. The app may show the rows in
+    another order; their numbers stay these."""
     return sorted((item for item in doc.get("items", []) if item.get("status") in OPEN),
                   key=lambda item: (item.get("asked") or {}).get("first_shown_at")
                   or item.get("first_seen_at") or "")

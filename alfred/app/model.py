@@ -127,10 +127,11 @@ def asked_at(item) -> str:
 
 
 def rows(doc, now, newest_first=True) -> list:
-    """The checklist: what is open, in the order the messages were sent, newest or oldest
-    first, numbered in that order."""
-    ordered = sorted(merge.checklist(doc), key=asked_at, reverse=newest_first)
-    return [Row(number, item, now) for number, item in enumerate(ordered, 1)]
+    """The checklist: what is open, each with the number Alfred's session and `alfred list`
+    give it (see merge.checklist), shown in the order the messages were sent, newest or oldest
+    first; the order changes no number."""
+    numbered = [Row(number, item, now) for number, item in enumerate(merge.checklist(doc), 1)]
+    return sorted(numbered, key=lambda row: asked_at(row.item), reverse=newest_first)
 
 
 def shown_messages(item):
@@ -213,10 +214,11 @@ class Connection:
     source for has a title only: Alfred cannot read it."""
 
     def __init__(self, name, title, source=None, mode=config_mod.OFF, modes=(), interval=None,
-                 last="", next_look="", since="", lists=None):
+                 last="", next_look="", since="", lists=None, older=None):
         self.name, self.title, self.source, self.mode, self.modes = name, title, source, mode, modes
         self.interval, self.last, self.next, self.since = interval, last, next_look, since
         self.lists = lists or {}  # kind -> its entries, for each list the source keeps
+        self.older = older or {}  # kind -> its entries still under the heading of an earlier version
 
 
 class Line:
@@ -224,9 +226,10 @@ class Line:
     person, each list's heading, what it ignores by default, its entries (or a line saying it
     has none); or a general setting. key names it, so the cursor stays on it as lines change."""
 
-    def __init__(self, kind, key, text="", connection=None, list_kind=None, entry=None):
+    def __init__(self, kind, key, text="", connection=None, list_kind=None, entry=None, older=None):
         self.kind, self.key, self.text = kind, key, text
         self.connection, self.list_kind, self.entry = connection, list_kind, entry
+        self.older = older  # the heading an earlier version kept this entry under, if it is there
 
     @property
     def selectable(self) -> bool:
@@ -296,7 +299,7 @@ def connections(paths, cfg, now) -> list:
         elif row["can_look_up"]:
             since = "looked up when an item needs it"
         found.append(Connection(name, row["title"], known[name], mode, row["modes"], interval, last,
-                                next_at, since, row["lists"]))
+                                next_at, since, row["lists"], row["older_lists"]))
     found.sort(key=lambda c: (c.mode != config_mod.WATCHED, c.title))
     # A connector's name as the agent CLI lists it carries its host's prefix: "claude.ai Notes".
     others = sorted(clean(name).replace("claude.ai ", "", 1) for name in status["connected_without_source"])
@@ -322,7 +325,12 @@ def settings_lines(found, opened, cfg) -> list:
             entries = connection.lists.get(kind) or []
             for entry in entries:
                 lines.append(Line("entry", ("entry", key, kind, entry), clean(entry), connection, kind, entry))
-            if not entries:
+            heading = source.older_lists.get(kind)
+            older = connection.older.get(kind) or []
+            for entry in older:
+                lines.append(Line("entry", ("entry", key, kind, entry, heading), clean(entry), connection, kind,
+                                  entry, heading))
+            if not entries and not older:
                 lines.append(Line("empty", ("empty", key, kind), "none yet: a to add %s" % clean(hint),
                                   connection, kind))
     values = {"hours": hours(cfg), "name": cfg.name or "not set yet"}

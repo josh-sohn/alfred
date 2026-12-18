@@ -84,6 +84,8 @@ Press **tab** for the settings tab. It lists everything connected to your accoun
 - **Enter** (or a click) opens a connection: what always reaches you from it, then its own
   lists, **read in full** (such as Slack channels you are not in) and **ignored**. **a** adds
   an entry, with a note after a colon if you like, and **d** removes the highlighted one.
+  Entries an earlier version of Alfred kept under "Watched channels" or "Ignore" in
+  preferences.md show there too, marked as from your older list; **d** removes them from it.
 - **Enter** on the looking hours or your name changes them.
 
 The same changes work from a shell:

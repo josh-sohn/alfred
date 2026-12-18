@@ -197,13 +197,18 @@ class ChecklistViewTest(unittest.TestCase):
 
             def order():
                 return [(row.number, row.who) for row in app.rows]
-            newest = [(1, "Dana Okafor"), (2, "Sam Rivera"), (3, "Priya Shah")]
-            self.assertEqual(order(), newest)  # by when each was asked, numbered on screen
+            # each keeps the number the session is given for it: the oracle the app must match
+            session = {item["from"]: item["number"] for item in merge.open_snapshot(app.store.load_items())}
+            self.assertEqual(session, {"Priya Shah": 1, "Sam Rivera": 2, "Dana Okafor": 3})
+            newest = [(3, "Dana Okafor"), (2, "Sam Rivera"), (1, "Priya Shah")]
+            self.assertEqual(order(), newest)  # by when each was asked, each with its own number
             header = next(line for line in screen(app).splitlines() if "WHAT THEY NEED" in line)
             self.assertTrue(header.endswith("newest first ▾"), header)
             self.assertIn("s  sort", screen(app).splitlines()[-1])
             press(app, "down", "s")
-            self.assertEqual(order(), [(1, "Priya Shah"), (2, "Sam Rivera"), (3, "Dana Okafor")])
+            self.assertEqual(order(), [(1, "Priya Shah"), (2, "Sam Rivera"), (3, "Dana Okafor")])  # no renumbering
+            rows = [line for line in screen(app).splitlines() if "Dana Okafor" in line]
+            self.assertRegex(rows[0], r"^\W*3\s")  # the number drawn is the shared one
             self.assertEqual(app.rows[app.cursor].who, "Sam Rivera")  # the highlight stays on its item
             click(app, "oldest first ▴", 115, 26)
             self.assertEqual(order(), newest)
@@ -364,6 +369,20 @@ class ItemFlowTest(unittest.TestCase):
             press(app, "esc")
             self.assertEqual(app.screen, "list")
 
+    def test_a_question_that_waited_while_the_person_typed_gets_its_full_wait_after_a_click_out(self):
+        with TempHome() as home:
+            _, app = app_for(home, conversation=StubConversation())
+            press(app, "down", "enter", "t", *"who")
+            action = mock.Mock()
+            app.confirm = ("Write a new draft?", "writing", action, None)
+            app.asked_at = 0.0  # it arrived long ago, while the box held the keys
+            click(app, "Dana Okafor", 115, 26)  # the click leaves the text box: the question shows now
+            self.assertEqual(app.screen, "item")
+            with mock.patch("alfred.app.app.ANSWER_SECONDS", 60):
+                press(app, "y")  # a y meant for something else, at once: not an answer
+            action.assert_not_called()
+            self.assertIsNotNone(app.confirm)
+
     def test_up_down_and_a_click_on_the_rail_open_another_item_and_leave_this_one_as_it_was(self):
         with TempHome() as home:
             paths, app = app_for(home)
@@ -517,7 +536,7 @@ class ItemFlowTest(unittest.TestCase):
                     return actions.Done("Not sent: the draft or where it goes changed since it was shown.",
                                         changed=True)
             app.effects = Changed
-            for key in ("down", "enter", "r", "1", "esc", "n", "r", "2", *"abc"):
+            for key in ("down", "enter", "r", "1", "esc", "up", "r", "2", *"abc"):
                 app.key(key)
             mail_id = app.open_id
             release.set()
@@ -527,8 +546,9 @@ class ItemFlowTest(unittest.TestCase):
                              "  !  Sam Rivera, #2: Not sent: the draft or where it goes changed since it was shown.")
             self.assertEqual(screen(app, 80).splitlines()[-1],
                              "  !  Sam Rivera, #2: Not sent: the draft or where it goes changed since it …")
-            Store(paths).update_items(lambda doc: merge.set_status(doc, app.rows[0].id, "done", iso(now_utc())))
-            app.reload()  # an item above it left: its number is the one on the list now
+            first = next(row.id for row in app.rows if row.number == 1)
+            Store(paths).update_items(lambda doc: merge.set_status(doc, first, "done", iso(now_utc())))
+            app.reload()  # the item numbered before it left: its number is the one on the list now
             self.assertIn("Sam Rivera, #1: Not sent", screen(app))
 
     def test_nothing_that_happens_while_the_person_types_takes_their_text_box_or_acts_on_their_letters(self):

@@ -154,9 +154,6 @@ class SettingsTabTest(unittest.TestCase):
             self.assertTrue(all(len(line) <= 80 for line in narrow.splitlines()))
             press(app, "tab")
             self.assertEqual(app.screen, "list")
-            screen(app)
-            click(app, "settings")  # the tab's name, clicked, is the same as tab
-            self.assertEqual(app.screen, "settings")
 
     def test_jira_shows_like_linear_once_its_connector_is_connected(self):
         from alfred.state import read_json, write_json
@@ -316,6 +313,56 @@ class SettingsTabTest(unittest.TestCase):
             self.assertEqual(app.cfg.name, "Example")
             self.assertIn("Master Example", app.wording.opening())
 
+    def test_changing_only_the_hours_keeps_days_that_are_not_in_a_row(self):
+        for days, shown, kept in (("mon, wed, fri", "Mon, Wed, Fri", {0, 2, 4}), ("sat, sun", "Sat, Sun", {5, 6})):
+            with TempHome() as home:
+                paths, app = self.open_tab(home)
+                setup.run(paths, Namespace(action="hours", days=days, hours=None), out=lambda _: None)
+                app.cfg = config_mod.load(paths.config_file)
+                app.reload()
+                app.setting_key = ("general", "hours")
+                press(app, "enter")
+                self.assertEqual(app.edit_text, "%s 08:00-18:00" % shown)
+                press(app, *["backspace"] * len("08:00-18:00"), *"09:00-17:00", "enter")
+                self.assertEqual(app.screen, "settings")
+                self.assertEqual((app.cfg.days, app.cfg.hours), (kept, (9 * 60, 17 * 60)))
+            with TempHome() as home:
+                paths, app = self.open_tab(home)
+                app.setting_key = ("general", "hours")
+                press(app, "enter", "clear", *"%s 09:00-17:00" % shown.replace(",", ""), "enter")
+                self.assertEqual(app.cfg.days, kept)  # typed with spaces only, every day still counts
+
+    def test_lists_an_earlier_version_kept_show_under_the_connections_that_still_read_them(self):
+        older = ("\n## Watched channels\n\n- #example-launch: release talk\n"
+                 "\n## Ignore\n\n- #example-noise\n")
+        with TempHome() as home:
+            paths, app = self.open_tab(home)
+            paths.preferences_file.write_text(older)
+            app.reload()
+            self.on(app, "slack")
+            press(app, "enter")
+            text = screen(app, 115, 60)
+            self.assertRegex(text, r'READ IN FULL\n +- #example-launch: release talk  from your older list, '
+                                   r'"Watched channels"\n')
+            self.assertRegex(text, r'- #example-noise  from your older list, "Ignore"')
+            self.on(app, "gmail")
+            press(app, "enter")
+            gmail = screen(app, 115, 60).split("Gmail", 1)[1].split("Linear", 1)[0]
+            self.assertIn('- #example-noise  from your older list, "Ignore"', gmail)
+            self.assertNotIn("#example-launch", gmail)  # Gmail never read the older Slack channel list
+            app.setting_key = ("entry", "slack", "read", "#example-launch: release talk", "Watched channels")
+            press(app, "a", *"#example-design", "enter")  # added under the new heading, not the older one
+            text = paths.preferences_file.read_text()
+            self.assertIn("- #example-design", text.split("## Slack: read in full", 1)[1].split("## ", 1)[0])
+            self.assertIn("- #example-launch: release talk", text)  # nothing else changed on a
+            app.setting_key = ("entry", "slack", "read", "#example-launch: release talk", "Watched channels")
+            press(app, "d")
+            self.assertEqual(app.toast[2], "alfred setup read slack '#example-launch' --remove")
+            text = paths.preferences_file.read_text()
+            self.assertNotIn("#example-launch", text)
+            self.assertIn("## Watched channels", text)  # only the line goes, the heading stays
+            self.assertNotIn("#example-launch", "\n".join(screen(app, 115, 60).splitlines()[:-1]))
+
 
 def thread(now, lines=3):
     """A synthetic mail thread: an earlier message, the one that asks, and a reply after it."""
@@ -364,17 +411,29 @@ class ItemBodyTest(unittest.TestCase):
             lines = screen(app).splitlines()
             self.assertRegex(lines[-3], r"▼ \d+ more lines below · PgDn / Space")
             self.assertNotIn("▲", "\n".join(lines))
-            press(app, "space")
-            self.assertEqual(app.scroll, app.page - 1)
-            lines = screen(app).splitlines()
-            self.assertRegex(lines[2], r"▲ %d more lines above · PgUp" % (app.page - 1))
-            press(app, "pgup", "wheeldown")
-            self.assertEqual(app.scroll, 3)
-            for _ in range(30):
-                press(app, "pgdn")
-                screen(app)
+            whole = screen(app, 115, 200).splitlines()  # tall enough for all of it: the oracle
+            points = ["Point %02d." % n for n in range(40)]
+
+            def shown_points():
+                return {point for line in screen(app).splitlines() for point in points if point in line}
+            seen = shown_points()
+            for key in ("space", "pgdn") * 15:
+                press(app, key)
+                seen |= shown_points()
+            self.assertEqual(seen, set(points))  # paging down, no line is ever left under a note
             self.assertNotIn("▼", screen(app))
             self.assertIn("╰", screen(app))  # the draft's frame, whole at the end
+            seen = shown_points()
+            for _ in range(30):
+                press(app, "pgup")
+                seen |= shown_points()
+            self.assertEqual((seen, app.scroll), (set(points), 0))
+            press(app, "wheeldown")
+            lines = screen(app).splitlines()
+            first = next(y for y, line in enumerate(lines) if y > 2 and line[32:].strip())
+            # the body's rows above the pane's first row the note leaves showing, row 3
+            above = [line[32:] for line in whole].index(lines[first][32:]) - 2 - (first - 3)
+            self.assertRegex(lines[2], r"▲ %d more lines above · PgUp" % above)
 
 
     def test_the_rail_says_who_and_where_and_the_body_starts_with_the_summary(self):

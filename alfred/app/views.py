@@ -88,15 +88,8 @@ def top(canvas, state, crumb=(), tab="checklist") -> None:
     rest = whole_words(lead, lead.join(crumb[1:]), spare - width(first) - width(doing))
     right = [("●", "live" if state.watching or state.activity() else "idle"),
              (doing + clock, "bar")]
-    x = canvas.runs(1, 0, checklist)
-    tabs = {"checklist": (x - width(checklist[-1][0]), checklist[-1][0])}
-    x = canvas.runs(x, 0, ([(first + rest, "barlit")] if first else []) + settings[:1])
-    tabs["settings"] = (x, settings[1][0])
-    canvas.runs(x, 0, settings[1:])
+    canvas.runs(1, 0, checklist + ([(first + rest, "barlit")] if first else []) + settings)
     canvas.right(canvas.w - 1, 0, right)
-    if not crumb:  # the other tab's name, clicked, switches to it as tab does
-        at, label = tabs["settings" if tab == "checklist" else "checklist"]
-        canvas.targets.append((at, 0, width(label), 1, ("key", "tab")))
 
 
 def whole_words(lead, text, room) -> str:
@@ -398,7 +391,9 @@ def setting_line(page, line, selected, y, col, opened) -> int:
         page.fill(0, y, page.w, 1, "sel")
         page.put(0, y, "▌", "sel_bar")
     style = ("sel_b" if selected else "text") if line.kind == "entry" else ("sel_d" if selected else "dim")
-    page.runs(8, y, [("- " if line.kind == "entry" else "", style), (line.text, style)], limit=page.w - 2)
+    older = [('  from your older list, "%s"' % line.older, "sel_d" if selected else "faint")] if line.older else []
+    page.runs(8, y, [("- " if line.kind == "entry" else "", style), (line.text, style)] + older,
+              limit=page.w - 2)
     return 1
 
 
@@ -485,11 +480,12 @@ def item_screen(canvas, state) -> None:
 
 def more_lines(canvas, x, y, w, rows, above, below, down, style="accent", base="base") -> None:
     """Over a pane's first and last rows (on its background, base), how many lines it holds
-    above and below what shows, and the key that brings them."""
-    for row, count, text in ((y, above, "▲ %d more %s above · PgUp"),
-                             (y + rows - 1, below, "▼ %d more %s below · " + down)):
+    above and below what shows, the line under the note among them, and the key that brings
+    them. above and below count the lines outside the pane."""
+    for row, count, text in ((y, above, "▲ %d more lines above · PgUp"),
+                             (y + rows - 1, below, "▼ %d more lines below · " + down)):
         if count > 0:
-            line = text % (count, "line" if count == 1 else "lines")
+            line = text % (count + 1)
             canvas.fill(x, row, w, 1, base)
             canvas.put(x + max(0, (w - width(line)) // 2), row, line, style, limit=x + w)
 

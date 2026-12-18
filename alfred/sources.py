@@ -17,7 +17,9 @@ each must also be a read tool.
 "always" says what always reaches the person from a watched source, and "ignored_by_default"
 what its source.md always skips. "lists" names the lists the person keeps for it in
 preferences.md, each with what an entry is: "read" (what to read in full beyond what the
-person is in) and "ignore" (what never needs them).
+person is in) and "ignore" (what never needs them). "older_lists" names, for each list whose
+entries its source.md still honours under a heading an earlier version of Alfred kept them
+under, that heading.
 
 A source is watched or off (config.ini's mode). A watched source is read for new activity.
 Every source not watched that has lookup.md is looked up in: never read for new activity, a
@@ -63,6 +65,7 @@ class Source:
         self.servers = spec.get("servers") or []
         self.always = spec.get("always", "")
         self.lists = spec.get("lists") or {}
+        self.older_lists = spec.get("older_lists") or {}
         self.ignored_by_default = spec.get("ignored_by_default") or []
         if self.drafts_to not in (MAILBOX, SENDS, NOWHERE):
             raise SourceError("%s: drafts_to must be one of %s" % (directory, ", ".join((MAILBOX, SENDS, NOWHERE))))
@@ -80,6 +83,8 @@ class Source:
             raise SourceError("%s: default_mode must be watched or off" % directory)
         if not set(self.lists) <= set(LISTS):
             raise SourceError("%s: lists may only be %s" % (directory, ", ".join(LISTS)))
+        if not set(self.older_lists) <= set(self.lists):
+            raise SourceError("%s: older_lists may only name its own lists" % directory)
 
     @property
     def instructions(self) -> Path:
