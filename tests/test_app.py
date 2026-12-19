@@ -427,16 +427,24 @@ class ItemFlowTest(unittest.TestCase):
             press(app, "a")
             self.assertEqual((app.screen, app.rows), ("list", []))
 
-    def test_an_action_from_enter_returns_to_the_list_with_a_line_saying_what_happened(self):
+    def test_acknowledging_from_enter_opens_the_next_item_with_a_line_saying_what_happened(self):
         with TempHome() as home:
             _, app = app_for(home)
             press(app, "down", "enter", "a")
-            self.assertEqual(app.screen, "list")
+            self.assertEqual((app.screen, app.open_row().item["key"]), ("item", LINEAR))
             self.assertEqual(app.toast, ("Acknowledged. It's off the list.", "ok", None, None))
             self.assertIn("✓  Acknowledged. It's off the list.", screen(app))
             self.assertEqual(len(app.rows), 2)
             press(app, "down")
             self.assertIsNone(app.toast)
+
+    def test_acknowledging_the_last_item_opens_the_first_and_the_list_shows_once_none_is_left(self):
+        with TempHome() as home:
+            _, app = app_for(home)
+            press(app, "down", "down", "enter", "a")
+            self.assertEqual((app.screen, app.open_row().item["key"]), ("item", MAIL))
+            press(app, "a", "a")
+            self.assertEqual((app.screen, app.rows), ("list", []))
 
     def test_send_on_behalf_sends_exactly_the_text_shown_and_the_item_leaves(self):
         with TempHome() as home:
