@@ -5,7 +5,8 @@ Screens: "list" (the checklist, or the quiet city when nothing is open), "settin
 tab: every connection, watched or off, with its lists, and the general settings),
 "setting_edit" (typing a setting or a list's new entry), "item" (one item with the list as a
 rail), "respond", "change", "talk_item" (talking about the open item) and "talk". On an item,
-e shows or hides the earlier messages of its thread. Enter opens the highlighted
+e shows or hides the earlier messages of its thread, and a acknowledges it and opens the next
+one, however it was opened. Enter opens the highlighted
 item, and so does a click on it; s turns the checklist's order round (newest or oldest first);
 space goes through them one by one from the first, opening the next by itself after each
 action; n skips ahead; on an open item ↑ and ↓ open the one before or after it, and a click on
@@ -483,7 +484,7 @@ class App:
         elif self._scroll(key, arrows=False):
             pass
         elif key == "a":
-            self.after(actions.acknowledge(self.store, row.item), row)
+            self.after(actions.acknowledge(self.store, row.item), row, onward=True)
         elif key == "r":
             self.screen = "respond"
             self.scroll = 0
@@ -752,9 +753,10 @@ class App:
         self.say("Checking every watched source now.")
         self.run("checking now", None, lambda cancel: self.effects.check(self.paths, self.cfg, cancel))
 
-    def after(self, done, row) -> None:
+    def after(self, done, row, onward=False) -> None:
         """After an action on row's item: it left the list, or must be shown again, or stays. A
-        person in a text box, or on another item, stays where they are."""
+        person in a text box, or on another item, stays where they are. Once it left, the next
+        item opens if onward or in the walk-through, else the list shows."""
         position = self.rows.index(row)
         here = self.open_id == row.id and self.screen in views.ITEM_SCREENS
         self.reload()
@@ -765,7 +767,7 @@ class App:
             self.open(row.id, "respond")
         if not done.closed:
             return
-        if self.walk and self.rows:  # the next open item, or one skipped earlier, until none is left
+        if (onward or self.walk) and self.rows:  # the next open item, or one skipped earlier
             self.open(self.rows[position if position < len(self.rows) else 0].id)
             return
         self.back_to_list()

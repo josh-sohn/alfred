@@ -76,7 +76,7 @@ new items join the list.
 | e | on an item, show or hide the earlier messages of its thread |
 | s | newest first or oldest first (or click the order over the list) |
 | t | talk to Alfred (on an item: talk about that item) |
-| a | acknowledge: nothing to do, it leaves the list |
+| a | acknowledge: nothing to do, it leaves the list and the next item opens |
 | r | respond |
 | n | skip to the next item |
 | o | open the conversation in your browser or app |
