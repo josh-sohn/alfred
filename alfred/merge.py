@@ -142,7 +142,11 @@ def _after(stamp, moment_iso) -> bool:
     return bool(stamp) and stamp > moment_iso
 
 
-def apply_result(doc, result, started_iso, now_iso) -> Summary:
+def apply_result(doc, result, started_iso, now_iso, refresh=False) -> Summary:
+    """Merge a check's result into the list. An item the person closed comes back only with
+    newer activity than it had; a draft they edited stays unless the conversation moved on, and
+    in a refresh, which reads every open item again, it always stays. An open item goes stale
+    after STALE_AFTER_DAYS without newer activity, however often it is refreshed."""
     summary = Summary()
     items = doc.setdefault("items", [])
     by_key = {item["key"]: item for item in items}
@@ -192,7 +196,7 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
         existing["refs"] = up["refs"] or existing.get("refs") or {}
         existing["messages"] = up["messages"] or ([] if new_activity else existing.get("messages") or [])
         old_draft = existing.get("draft")
-        keep_edit = old_draft and old_draft.get("edited") and (user_acted or not new_activity)
+        keep_edit = old_draft and old_draft.get("edited") and (refresh or user_acted or not new_activity)
         replaced = new_round or (up["draft"] is not None and not keep_edit)
         if replaced:
             existing["draft"] = up["draft"]
@@ -205,7 +209,8 @@ def apply_result(doc, result, started_iso, now_iso) -> Summary:
                 kept = (existing.get("research") or {}).get("warnings") or []
                 up["research"]["warnings"] = kept + [w for w in up["research"]["warnings"] if w not in kept]
             existing["research"] = up["research"]
-        existing["updated_at"] = now_iso
+        if new_activity:
+            existing["updated_at"] = now_iso
         if existing in summary.reopened:
             existing["status"] = open_status(existing)
         elif user_acted:

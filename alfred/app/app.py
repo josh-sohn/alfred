@@ -10,10 +10,11 @@ one, however it was opened. Enter opens the highlighted item, and so does a clic
 turns the checklist's order round (newest or oldest first); space goes through them one by one
 from the first, opening the next by itself after each action; n skips ahead; on an open item ↑ and ↓ open the one before or after it, and a click on
 one in the rail opens that one; esc goes back to the checklist; tab switches between the two
-tabs. Page up and down and the mouse wheel scroll the pane that holds more than it shows, and
-so do ↑ and ↓ wherever they do not move between items. A key is the person's yes for exactly
-what the screen shows: the action gets the item as it was drawn, and refuses if it changed
-since; in a pane too small to draw, only q acts. In a text box ("change", "talk", "talk_item"
+tabs; c, or a click on refresh in the top bar, refreshes the whole list. Page up and down and
+the mouse wheel scroll the pane that holds more than it shows, and so do ↑ and ↓ wherever they
+do not move between items. A key is the person's yes for exactly what the screen shows: the
+action gets the item as it was drawn, and refuses if it changed since; in a pane too small to
+draw, only q acts. In a text box ("change", "talk", "talk_item"
 and "setting_edit") every character is text, and only esc, enter or a click on another item
 leaves it: an event never moves the person off one. Each change on the settings tab is one
 `alfred setup` command, run on its key, exactly as the person would run it.
@@ -58,7 +59,7 @@ class Effects:
     send = staticmethod(actions.send_for_you)
     create = staticmethod(actions.create_mail_draft)
     fresh = staticmethod(actions.fresh_draft)
-    check = staticmethod(actions.full_check)
+    refresh = staticmethod(actions.refresh)
 
 
 class App:
@@ -118,6 +119,7 @@ class App:
         self.aspect = art.CELL_ASPECT  # a terminal cell's width over its height; terminal.py sets it
         self.grid = art.grid_for(os.environ)  # the block characters the pictures are drawn with
         self.too_small = False  # the pane, when last drawn: nothing but a line saying so shows
+        self.refreshed_at = None  # when the last refresh, check or session turn finished
         self.reload()
 
     # What the views read.
@@ -191,6 +193,7 @@ class App:
             if self.screen in ("item", "respond"):
                 self.screen = "list"
         self.connections = model.connections(self.paths, self.cfg, self.now)
+        self.refreshed_at = self.store.load_status().get("last_success_at")
         self.relayout()
         self.report()
 
@@ -276,7 +279,7 @@ class App:
             self.newest_first = not self.newest_first
             self.reload()
         elif key == "c":
-            self.start_check()
+            self.start_refresh()
         elif key == "tab":
             self.screen = "settings"
         return True
@@ -284,7 +287,8 @@ class App:
     def click(self, x, y) -> None:
         """A click at column x, row y: on an item in the checklist or the rail, it opens that
         item, as enter does; on the order of the list or a settings line, it does what that
-        one's key does; anywhere else, and while a question waits, nothing."""
+        one's key does; on refresh, it refreshes; anywhere else, and while a question waits,
+        nothing."""
         if self.too_small or (self.confirm is not None and not self.typing()):
             return
         hit = next((what for left, top, w, h, what in self.targets
@@ -296,6 +300,10 @@ class App:
             return  # in a text box a key is text: only an item, clicked, takes the person off it
         if kind == "key":
             self.key(value)
+        elif kind == "refresh":
+            self.toast = None
+            self.start_refresh()
+            self.report()
         elif kind == "line":
             self.setting_key = value
             if self.setting().kind in ("connection", "general"):
@@ -745,12 +753,13 @@ class App:
         self.worker.start()
         return True
 
-    def start_check(self) -> None:
+    def start_refresh(self) -> None:
         if self.worker is not None:
             self.say("Wait a moment: %s." % self.worker.label, "warn")
             return
-        self.say("Checking every watched source now.")
-        self.run("checking now", None, lambda cancel: self.effects.check(self.paths, self.cfg, cancel))
+        self.say("Refreshing the last %d days of every watched source, and every open item."
+                 % self.cfg.max_lookback_days)
+        self.run("refreshing", None, lambda cancel: self.effects.refresh(self.paths, self.cfg, cancel))
 
     def after(self, done, row, onward=False) -> None:
         """After an action on row's item: it left the list, or must be shown again, or stays. A

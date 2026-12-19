@@ -137,8 +137,12 @@ def lookup_commands(lookups) -> dict:
     return commands
 
 
-def since_for(seen, name, now, cfg):
+def since_for(seen, name, now, cfg, refresh=False):
+    """Where a check reads a source from: a little before its bookmark (on the first check, a
+    few days back), never further back than the lookback window; a refresh reads all of it."""
     floor = now - timedelta(days=cfg.max_lookback_days)
+    if refresh:
+        return floor
     cursor = parse_iso(((seen.get("sources") or {}).get(name) or {}).get("cursor"))
     since = cursor - timedelta(minutes=OVERLAP_MINUTES) if cursor else \
         now - timedelta(days=cfg.first_lookback_days)
@@ -153,18 +157,21 @@ def style_text(paths) -> str:
     return "\n\n".join(parts) or "The person has added no style guides."
 
 
-def prepare(paths, cfg, resolved, lookups, store, now, run_dir, roles=("read",), extra=None):
+def prepare(paths, cfg, resolved, lookups, store, now, run_dir, roles=("read",), extra=None,
+            refresh=False):
     _private_write(run_dir / "CHECK.md", (REPO_DIR / "instructions" / "check.md").read_text(encoding="utf-8"))
-    return write_context(paths, cfg, resolved, lookups, store, now, run_dir, roles, extra)
+    return write_context(paths, cfg, resolved, lookups, store, now, run_dir, roles, extra, refresh)
 
 
-def write_context(paths, cfg, resolved, lookups, store, now, run_dir, roles=("read",), extra=None):
+def write_context(paths, cfg, resolved, lookups, store, now, run_dir, roles=("read",), extra=None,
+                  refresh=False):
     """Copy into run_dir what a model needs to judge new activity: the triage and drafting rules,
     the person's preferences and style, each watched source's instructions and each lookup
-    source's lookup instructions, and context.json (the time, for each watched source where to
-    look from and the names of its tools in roles, and for each lookup source its lookup tools,
-    plus any extra fields), with the open items, the standing mail drafts and what was already
-    judged."""
+    source's lookup instructions, and context.json (the time, whether this is a refresh, for
+    each watched source where to look from and the names of its tools in roles, and for each
+    lookup source its lookup tools, plus any extra fields), with the open items, the standing
+    mail drafts and what was already judged. A refresh reads the whole lookback window and
+    judges every thread in it again, so it is given nothing as already judged."""
     instructions = REPO_DIR / "instructions"
     _private_write(run_dir / "TRIAGE.md", (instructions / "triage.md").read_text(encoding="utf-8"))
     _private_write(run_dir / "DRAFTING.md", (instructions / "drafting.md").read_text(encoding="utf-8"))
@@ -180,7 +187,7 @@ def write_context(paths, cfg, resolved, lookups, store, now, run_dir, roles=("re
     for name, found in sorted(resolved.items()):
         _private_write(run_dir / ("source-%s.md" % name),
                        found.source.instructions.read_text(encoding="utf-8"))
-        since = since_for(seen, name, now, cfg)
+        since = since_for(seen, name, now, cfg, refresh)
         tools = {bare: actual for bare, actual in found.names.items()
                  if any(bare in found.server.get(role, []) for role in roles)}
         context_sources.append({"name": name, "title": found.source.title, "since": iso(since),
@@ -193,7 +200,7 @@ def write_context(paths, cfg, resolved, lookups, store, now, run_dir, roles=("re
         context_lookups.append(dict({"name": name}, **found.lookup_context()))
     local = now.astimezone()
     context = {
-        "now": iso(now), "local_time": local.strftime("%Y-%m-%d %H:%M %Z"),
+        "now": iso(now), "local_time": local.strftime("%Y-%m-%d %H:%M %Z"), "refresh": refresh,
         "sources": context_sources, "lookups": context_lookups,
         "lookups_per_item": cfg.lookups_per_item, "result_schema": "alfred.result.v1",
     }
@@ -202,8 +209,8 @@ def write_context(paths, cfg, resolved, lookups, store, now, run_dir, roles=("re
     doc = store.load_items()
     write_json(run_dir / "open-items.json", merge.open_snapshot(doc))
     write_json(run_dir / "drafts.json", merge.kept_drafts(doc))
-    keys = {key: entry.get("last") for key, entry in (seen.get("keys") or {}).items()
-            if key.split(":", 1)[0] in resolved}
+    keys = {} if refresh else {key: entry.get("last") for key, entry in (seen.get("keys") or {}).items()
+                               if key.split(":", 1)[0] in resolved}
     write_json(run_dir / "seen.json", keys)
     return doc
 
@@ -328,7 +335,10 @@ def record_failure(store, error):
     store.event("check_failed", error=error[:300])
 
 
-def run_check(paths, cfg, dry_run=False, cancel=None) -> CheckReport:
+def run_check(paths, cfg, dry_run=False, cancel=None, refresh=False) -> CheckReport:
+    """One check: what is new since each source's bookmark, and the open items re-checked for
+    replies. A refresh (the person's own, from the app) reads the whole lookback window instead,
+    judges every thread in it again, and refreshes every open item."""
     report = CheckReport()
     paths.ensure()
     store = Store(paths)
@@ -342,10 +352,10 @@ def run_check(paths, cfg, dry_run=False, cancel=None) -> CheckReport:
     lock = DirLock(paths.check_lock, stale_after=cfg.timeout_minutes * 60 + 300)
     with lock.acquire():
         started = now_utc()
-        run_dir = new_run_dir(paths, "dry-run" if dry_run else "check")
+        run_dir = new_run_dir(paths, "dry-run" if dry_run else "refresh" if refresh else "check")
         report.run_dir = run_dir
         try:
-            error = _run(paths, cfg, adapter, store, run_dir, started, dry_run, cancel, report)
+            error = _run(paths, cfg, adapter, store, run_dir, started, dry_run, cancel, report, refresh)
         except Exception as exc:  # a crash must still leave a record, then surface
             error = "check crashed: %s" % exc
             if not dry_run:
@@ -360,7 +370,7 @@ def run_check(paths, cfg, dry_run=False, cancel=None) -> CheckReport:
     return report
 
 
-def _run(paths, cfg, adapter, store, run_dir, started, dry_run, cancel, report):
+def _run(paths, cfg, adapter, store, run_dir, started, dry_run, cancel, report, refresh):
     tools, error = tool_list(paths, cfg, adapter, run_dir)
     if error:
         return error
@@ -370,7 +380,7 @@ def _run(paths, cfg, adapter, store, run_dir, started, dry_run, cancel, report):
         report.sources.append({"name": name, "ok": False, "note": "; ".join(issues)[:300]})
     if not resolved:
         return "no source is ready: run `alfred doctor`"
-    prepare(paths, cfg, resolved, lookups, store, started, run_dir)
+    prepare(paths, cfg, resolved, lookups, store, started, run_dir, refresh=refresh)
     rules = guard_rules(adapter, run_dir, resolved, lookups)
     write_json(run_dir / "guard-rules.json", rules)
     structured = getattr(adapter, "STRUCTURED_TOOL", None)
@@ -395,7 +405,8 @@ def _run(paths, cfg, adapter, store, run_dir, started, dry_run, cancel, report):
         report.dry_closes = result["close"]
         report.ok = True
         return None
-    apply_checked(store, cfg, resolved, result, started, {}, report, denials=len(outcome.denials))
+    apply_checked(store, cfg, resolved, result, started, {}, report,
+                  event="refresh" if refresh else "check", refresh=refresh, denials=len(outcome.denials))
     return None
 
 
@@ -409,11 +420,13 @@ def keep_watched(result, resolved) -> None:
     result["skip"] = [s for s in result["skip"] if s.get("key", "").split(":", 1)[0] in watched]
 
 
-def apply_checked(store, cfg, resolved, result, started, writes, report, event="check", **fields):
+def apply_checked(store, cfg, resolved, result, started, writes, report, event="check", refresh=False,
+                  **fields):
     """Merge a validated result into the list, remind what is due, and record the sources' new
     markers, the status and one event. started is when the reading began: the person's own
     actions after it win. writes is what the result's session created in the mailbox (nothing,
-    for a check); returns the ones the list does not show, for name_unshown."""
+    for a check); returns the ones the list does not show, for name_unshown. refresh merges a
+    refresh's result (see merge.apply_result)."""
     keep_watched(result, resolved)
     report.sources.extend(result["sources"])
     now = now_utc()
@@ -426,7 +439,7 @@ def apply_checked(store, cfg, resolved, result, started, writes, report, event="
     def apply(doc):
         keep_own_drafts(doc, result, writes)
         held_back.append(research.hold_back(result["upsert"], org, doc.get("items", [])))
-        summary = merge.apply_result(doc, result, iso(started), now_iso)
+        summary = merge.apply_result(doc, result, iso(started), now_iso, refresh)
         for item in summary.new:
             item["asked"]["last_told_at"] = now_iso
         report.actions = merge.apply_actions(doc, result.get("actions") or [], now_iso)

@@ -124,11 +124,18 @@ class FakeScreen:
 class Recording(Effects):
     """Side effects that record what they were given and touch nothing."""
 
-    copied, opened, sent, created = [], [], [], []
+    copied, opened, sent, created, refreshed = [], [], [], [], []
 
     @classmethod
     def reset(cls):
-        cls.copied, cls.opened, cls.sent, cls.created = [], [], [], []
+        cls.copied, cls.opened, cls.sent, cls.created, cls.refreshed = [], [], [], [], []
+
+    @classmethod
+    def refresh(cls, paths, cfg, cancel):
+        cls.refreshed.append(cfg.max_lookback_days)
+        store = Store(paths)
+        store.save_status(dict(store.load_status(), last_success_at=iso(now_utc())))
+        return actions.Done("Refreshed: 0 new, 1 closed, 2 updated.", ok=True)
 
     @classmethod
     def copy(cls, text):
@@ -696,6 +703,26 @@ class ChangeTest(unittest.TestCase):
             self.assertRegex(screen(app, cols=80).splitlines()[0],
                              r"checklist 12  ›  ‹  12 of 12  ›   │   settings  popup {2,}●   \d\d:\d\d$")
 
+    def test_refresh_in_the_top_bar_says_when_it_last_ran_and_a_click_refreshes_once(self):
+        with TempHome() as home:
+            paths, app = app_for(home)
+            self.assertRegex(screen(app).splitlines()[0], r"● not watching   ↻ refresh   \d\d:\d\d$")
+            press(app, "tab")
+            click(app, "↻ refresh", 115, 26)
+            self.assertEqual(app.toast[0], "Refreshing the last 7 days of every watched source, and every open item.")
+            self.assertIn("● refreshing   ↻ refresh", screen(app).splitlines()[0])
+            settle(app)
+            self.assertEqual(Recording.refreshed, [7])
+            self.assertEqual(app.toast[:2], ("Refreshed: 0 new, 1 closed, 2 updated.", "ok"))
+            self.assertIn("↻ refresh just now", screen(app).splitlines()[0])
+            press(app, "tab")
+            app.worker = actions.Worker("refreshing", None, None, None)
+            app.key("c")
+            self.assertEqual(app.toast[0], "Wait a moment: refreshing.")
+            click(app, "↻ refresh", 115, 26)
+            self.assertEqual(app.toast[0], "Wait a moment: refreshing.")
+            self.assertEqual(Recording.refreshed, [7])
+
     def test_a_key_acts_on_the_screen_drawn_before_it_not_on_a_draft_that_came_after(self):
         conversation = StubConversation()
         with TempHome() as home:
@@ -792,11 +819,11 @@ class ChangeTest(unittest.TestCase):
             press(app, "down", "enter", "r", "2", "enter")
             self.assertEqual(app.screen, "change")
             self.assertIn("Say what should change", app.toast[0])
-            app.worker = actions.Worker("checking now", None, None, None)
+            app.worker = actions.Worker("refreshing", None, None, None)
             for key in (*"shorter", "enter"):
                 app.key(key)
             self.assertEqual((app.screen, app.note), ("change", "shorter"))
-            self.assertIn("Wait a moment: checking now.", app.toast[0])
+            self.assertIn("Wait a moment: refreshing.", app.toast[0])
 
 
 class TalkTest(unittest.TestCase):

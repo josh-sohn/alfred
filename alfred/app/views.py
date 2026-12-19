@@ -25,6 +25,7 @@ ASK_CHANGE = "What should change, sir?"
 ASK_ONE_BY_ONE = "Shall we go through them one by one, sir?"
 MODE_OFFSETS = {"watched": 0, "off": 10}  # each mode's place in the MODE column
 MODE_DOTS = {"watched": "●", "off": "○"}
+REFRESH = "↻ refresh"
 ITEM_SCREENS = ("item", "respond", "change", "talk_item")
 TEXT_SCREENS = ("change", "talk", "talk_item", "setting_edit")
 
@@ -61,10 +62,11 @@ def draw(state, cols, rows) -> Canvas:
 
 def top(canvas, state, crumb=(), tab="checklist") -> None:
     """The brand, the two tabs with where you are (crumb, its steps) after the checklist's, and
-    on the right what Alfred is doing and the time. The tabs are always whole; the room left
-    goes to the crumb's first step, then to what Alfred is doing, then to the crumb's other
-    steps, each cut with "…" when it does not fit, and the last two left out when not even a
-    word does."""
+    on the right what Alfred is doing, refresh (a click refreshes) with when the list was last
+    brought up to date, and the time. The tabs are always whole; the room left goes to the
+    crumb's first step, then to what Alfred is doing beside the largest refresh button that
+    leaves it a word, then to the crumb's other steps, each cut with "…" when it does not fit,
+    and the last two left out when not even a word does."""
     canvas.fill(0, 0, canvas.w, 1, "bar")
     count = len(state.rows)
     checklist = [(" ◉ ", "brand"), ("ALFRED", "brand"), ("    ", "bar"),
@@ -75,21 +77,36 @@ def top(canvas, state, crumb=(), tab="checklist") -> None:
     clock = "   %s " % state.clock()
     spare = canvas.w - 4 - width("●" + clock) - sum(width(text) for text, _ in checklist + settings)
     lead = "  ›  "
+    refreshed = model.ago(state.refreshed_at, state.now)
+    gap = "   "
+    buttons = [[(gap + REFRESH, "head_a")] + ([(" " + refreshed, "bar_d")] if refreshed else []),
+               [(gap + REFRESH, "head_a")]]
     activity = state.activity()
     if not activity:
         titles = state.watched_titles
         activity = "not watching" if not state.watching else \
             "watching %s" % " · ".join(titles) if titles and canvas.w >= NARROW else "watching"
-        if activity.startswith("watching ") and \
-                width(" " + activity) + sum(width(lead + step) for step in crumb) > spare:
+        if activity.startswith("watching ") and width(" " + activity) + parts_width(buttons[0]) + \
+                sum(width(lead + step) for step in crumb) > spare:
             activity = "watching"  # the names of what is watched give way to where you are
     first = lead + shorten(crumb[0], spare - width(lead))[0] if crumb else ""
-    doing = whole_words(" ", activity, spare - width(first))
-    rest = whole_words(lead, lead.join(crumb[1:]), spare - width(first) - width(doing))
-    right = [("●", "live" if state.watching or state.activity() else "idle"),
-             (doing + clock, "bar")]
+    room = spare - width(first)
+    button = next((b for b in buttons if whole_words(" ", activity, room - parts_width(b))), None)
+    if button is None:
+        button = next((b for b in buttons if parts_width(b) <= room), [])
+    doing = whole_words(" ", activity, room - parts_width(button))
+    rest = whole_words(lead, lead.join(crumb[1:]), room - width(doing) - parts_width(button))
+    right = [("●", "live" if state.watching or state.activity() else "idle"), (doing, "bar")] + \
+        button + [(clock, "bar")]
     canvas.runs(1, 0, checklist + ([(first + rest, "barlit")] if first else []) + settings)
     canvas.right(canvas.w - 1, 0, right)
+    x = canvas.w - 1 - parts_width(right) + width("●" + doing + gap)
+    if button:
+        canvas.targets.append((x, 0, parts_width(button) - width(gap), 1, ("refresh", None)))
+
+
+def parts_width(parts) -> int:
+    return sum(width(text) for text, _ in parts)
 
 
 def whole_words(lead, text, room) -> str:
@@ -203,7 +220,7 @@ def checklist(canvas, state) -> None:
         canvas.put(col["summary"], y - 1, "▾ %d more below" % (len(blocks) - last), "dim")
     canvas.put(2, y, ASK_ONE_BY_ONE, "bright")
     keys(canvas, state, [("↑↓", "move"), ("↵", "open"), ("space", "one by one"), ("t", "talk"), ("s", "sort"),
-                         ("c", "check now"), ("tab", "settings"), ("q", "quit")], drop=("c", "↑↓"))
+                         ("c", "refresh"), ("tab", "settings"), ("q", "quit")], drop=("c", "↑↓"))
 
 
 def checklist_row(canvas, row, lines, col, y, selected) -> int:
@@ -245,7 +262,7 @@ def empty(canvas, state) -> None:
         canvas.put(2, y, line, "bright")
         y += 1
     art.city(canvas, y + 1, canvas.h - 2, aspect=state.aspect, grid=state.grid)
-    keys(canvas, state, [("t", "talk"), ("c", "check now"), ("tab", "settings"), ("q", "quit")])
+    keys(canvas, state, [("t", "talk"), ("c", "refresh"), ("tab", "settings"), ("q", "quit")])
 
 
 # The settings tab: every connection, watched or off, with its lists; then the general settings.

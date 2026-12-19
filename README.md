@@ -80,7 +80,7 @@ new items join the list.
 | r | respond |
 | n | skip to the next item |
 | o | open the conversation in your browser or app |
-| c | check every watched source now |
+| c | refresh: read the last week of every watched source and every open item again, so nothing missed stays missed (or click refresh in the top bar) |
 | tab | the settings tab |
 | esc | back |
 | q | quit |

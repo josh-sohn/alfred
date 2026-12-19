@@ -120,6 +120,14 @@ class MergeTest(unittest.TestCase):
         merge.apply_result(doc, result(upsert(last="3.0")), T2, T2)
         self.assertEqual(slack["draft"]["text"], "Sure, Thursday.")
 
+    def test_a_refresh_keeps_an_edited_draft_even_after_newer_activity(self):
+        doc = {"items": []}
+        merge.apply_result(doc, result(upsert()), T0, T0)
+        slack = doc["items"][0]
+        slack["draft"].update(text="My own words.", edited=True)
+        merge.apply_result(doc, result(upsert(last="2.0")), T1, T1, refresh=True)
+        self.assertEqual((slack["draft"]["text"], slack["updated_at"]), ("My own words.", T1))
+
     def test_open_question_marks_the_draft_whatever_the_model_says(self):
         doc = {"items": []}
         up = upsert()
@@ -193,6 +201,13 @@ class MergeTest(unittest.TestCase):
         self.assertTrue(merge.housekeeping(doc, now))
         statuses = {i["id"]: i["status"] for i in doc["items"]}
         self.assertEqual(statuses, {"aaa": "open", "bbb": "stale"})
+
+    def test_an_item_refreshed_without_newer_activity_still_goes_stale(self):
+        doc = {"items": []}
+        merge.apply_result(doc, result(upsert()), T0, T0)
+        later = datetime(2026, 1, 20, tzinfo=timezone.utc)
+        merge.apply_result(doc, result(upsert(title="Refreshed ask")), iso(later), iso(later), refresh=True)
+        self.assertEqual(doc["items"][0]["status"], "stale")
 
 
 class SourcesTest(unittest.TestCase):

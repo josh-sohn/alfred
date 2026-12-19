@@ -9,6 +9,7 @@ from datetime import timedelta
 from alfred import config as config_mod
 from alfred import merge, session, setup, sources
 from alfred.paths import REPO_DIR
+from alfred.render import age
 from alfred.state import parse_iso, read_json
 from alfred.text import clean, clean_block
 from alfred.watcher import in_hours
@@ -84,6 +85,12 @@ def when(stamp, now) -> str:
     if today.date() - local.date() <= timedelta(days=RECENT_DAYS):
         return local.strftime("%a")
     return "%s %d" % (local.strftime("%b"), local.day)
+
+
+def ago(stamp, now) -> str:
+    """How long ago a moment was, short: "just now", "5m ago", "3h ago"; empty when unknown."""
+    since = age(stamp, now)
+    return "" if not since else "just now" if since == "0m" else since + " ago"
 
 
 def state(item) -> str:

@@ -6,8 +6,9 @@ the tools you were given.
 
 ## Files in this folder
 
-- `context.json`: the time now, and for each source: `since` (look at activity after this
-  time), `since_epoch`, `drafts_to`, and `tools` (the exact tool names).
+- `context.json`: the time now, `refresh` (see "Refresh" below), and for each source: `since`
+  (look at activity after this time), `since_epoch`, `drafts_to`, and `tools` (the exact tool
+  names).
   `lookups` lists the sources you may only look things up in, each with its `tools`, or with a
   `command` and its `subcommands` when a local command reads it instead.
 - `source-<name>.md`: how to read each source. Follow it.
@@ -65,6 +66,18 @@ the tools you were given.
    research what the answer needs as `RESEARCH.md` says, then write a draft by `DRAFTING.md`
    and then `STYLE.md`. Return it as the source file says.
 6. Return the result.
+
+## Refresh
+
+When `context.json` has `"refresh": true`, the person asked to bring the whole list up to date.
+`since` is the start of the lookback window and `seen.json` is empty: judge every thread in the
+window again. On top of the steps above:
+
+- Return every item in `open-items.json` that still needs the person in `upsert`, even with no
+  new activity: its conversation read again for `messages`, and its `title`, `why`, `urgency`,
+  `excerpt` and `research` as they stand now.
+- Return a `draft` only when the conversation or the facts behind the draft changed. Leave it
+  out for an item whose draft is `edited` or has a `gmail_draft_id`; that draft stays.
 
 ## The result
 
