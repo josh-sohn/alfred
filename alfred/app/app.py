@@ -6,10 +6,9 @@ tab: every connection, watched or off, with its lists, and the general settings)
 "setting_edit" (typing a setting or a list's new entry), "item" (one item with the list as a
 rail), "respond", "change", "talk_item" (talking about the open item) and "talk". On an item,
 e shows or hides the earlier messages of its thread, and a acknowledges it and opens the next
-one, however it was opened. Enter opens the highlighted
-item, and so does a click on it; s turns the checklist's order round (newest or oldest first);
-space goes through them one by one from the first, opening the next by itself after each
-action; n skips ahead; on an open item ↑ and ↓ open the one before or after it, and a click on
+one, however it was opened. Enter opens the highlighted item, and so does a click on it; s
+turns the checklist's order round (newest or oldest first); space goes through them one by one
+from the first, opening the next by itself after each action; n skips ahead; on an open item ↑ and ↓ open the one before or after it, and a click on
 one in the rail opens that one; esc goes back to the checklist; tab switches between the two
 tabs. Page up and down and the mouse wheel scroll the pane that holds more than it shows, and
 so do ↑ and ↓ wherever they do not move between items. A key is the person's yes for exactly
