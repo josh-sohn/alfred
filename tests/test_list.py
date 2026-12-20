@@ -68,6 +68,26 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(doc["items"][0]["status"], "awaiting_choice")
         self.assertEqual(len(summary.reopened), 1)
 
+    def test_the_same_moment_written_another_way_is_not_new_activity(self):
+        doc = {"items": []}
+        key = "linear:ENG-0000"
+        merge.apply_result(doc, result(upsert(key, "2026-12-18T10:00:00Z", "none")), T0, T0)
+        merge.set_status(doc, key, "dismissed", T0)
+        for same in ("2026-12-18T10:00:00.000Z", "2026-12-18T10:00:00+00:00", "2026-12-18T11:00:00+01:00"):
+            summary = merge.apply_result(doc, result(upsert(key, same, "none")), T1, T1)
+            self.assertEqual((merge.find(doc, key)["status"], summary.reopened), ("dismissed", []))
+        summary = merge.apply_result(doc, result(upsert(key, "2026-12-18T10:00:01Z", "none")), T1, T1)
+        self.assertEqual((merge.find(doc, key)["status"], len(summary.reopened)), ("open", 1))
+
+    def test_only_an_item_that_changed_counts_as_updated(self):
+        doc = {"items": []}
+        merge.apply_result(doc, result(upsert(), upsert("gmail:t1", "m1", "gmail")), T0, T0)
+        summary = merge.apply_result(doc, result(upsert(), upsert("gmail:t1", "m1", "gmail")), T1, T1, True)
+        self.assertEqual(summary.updated, [])
+        summary = merge.apply_result(doc, result(upsert(urgency="now"), upsert("gmail:t1", "m1", "gmail")),
+                                     T2, T2, True)
+        self.assertEqual([item["key"] for item in summary.updated], ["slack:C0000000001:1.0"])
+
     def test_a_reopened_item_joins_the_checklist_at_the_end(self):
         doc = {"items": []}
         first, second = upsert("slack:C0000000001:1.0"), upsert("slack:C0000000001:2.0", last="2.0")

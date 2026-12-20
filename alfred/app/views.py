@@ -564,7 +564,7 @@ def item_screen(canvas, state) -> None:
     if state.screen == "item":
         pinned = Canvas(pane_w, 0)
         key_pairs = [("a", "acknowledge"), ("r", "respond"), ("t", "talk about it" if wide else "talk"),
-                     ("↑↓", "item"), ("PgUp PgDn", "scroll"), ("s", "sort"), ("o", "open"), ("esc", "list")]
+                     ("↑↓", "item"), ("PgUp PgDn", "scroll"), ("s", "sort"), ("o", "open"), ("esc", state.home)]
         drop = ("s", "PgUp PgDn")
         note = None
     elif state.screen == "respond":
@@ -575,7 +575,7 @@ def item_screen(canvas, state) -> None:
         note = "Alfred never sends mail itself." if merge.in_mailbox(row.item.get("draft")) else None
     else:
         pinned = change_input(state, pane_w)
-        key_pairs, note = [("esc", "list")] if state.gone else [("↵", "redraft"), ("esc", "cancel")], None
+        key_pairs, note = [("esc", state.home)] if state.gone else [("↵", "redraft"), ("esc", "cancel")], None
     room = bottom - y - pinned.h
     canvas.scroll_limit = max(0, body.h - room)
     canvas.page = room
@@ -849,7 +849,7 @@ def talk_about(canvas, state, row, x, y, pane_w) -> None:
     pairs = [("↵", "send")]
     if state.talk_redraft == row.id:
         pairs.append(("r ↵", "respond with this draft"))
-    keys(canvas, state, [("esc", "list")] if state.gone else pairs + scroll_keys(canvas) + [("esc", "back to the item")],
+    keys(canvas, state, [("esc", state.home)] if state.gone else pairs + scroll_keys(canvas) + [("esc", "back to the item")],
          drop=("End", "PgUp PgDn"))
 
 

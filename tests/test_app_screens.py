@@ -445,6 +445,7 @@ class CalendarTabTest(unittest.TestCase):
             self.assertIn("↵  open #%d" % mail.number, screen(app).splitlines()[-1])
             press(app, "enter")
             self.assertEqual((app.screen, app.open_id), ("item", mail.id))
+            self.assertIn("esc  calendar", screen(app).splitlines()[-1])
             press(app, "esc")
             self.assertEqual(app.screen, "calendar")
             click(app, "Partition plan due")

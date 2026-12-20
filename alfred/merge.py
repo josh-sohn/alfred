@@ -5,6 +5,7 @@ The person's actions win: anything they did after a check started is not undone 
 
 from __future__ import annotations
 
+import copy
 import hashlib
 from datetime import timedelta
 
@@ -133,6 +134,15 @@ def open_status(item) -> str:
     return "open"
 
 
+def same_moment(one, other) -> bool:
+    """Do two last_activity values name the same moment? Times compare as times, however they
+    are written; anything else, such as a message id, compares as written."""
+    one_at, other_at = parse_moment(one), parse_moment(other)
+    if one_at and other_at:
+        return one_at == other_at
+    return (one or "") == (other or "")
+
+
 def _after(stamp, moment_iso) -> bool:
     return bool(stamp) and stamp > moment_iso
 
@@ -172,9 +182,11 @@ def apply_result(doc, result, started_iso, now_iso, refresh=False) -> Summary:
             continue
 
         user_acted = _after(existing.get("user_changed_at"), started_iso)
-        new_activity = up["last_activity"] != existing.get("last_activity")
+        new_activity = not same_moment(up["last_activity"], existing.get("last_activity"))
         new_round = existing["status"] in NEW_ROUND
-        if existing["status"] in CLOSED:
+        reopened = existing["status"] in CLOSED
+        before = copy.deepcopy(existing)
+        if reopened:
             if not new_activity or user_acted:
                 continue
             existing["closed_at"] = None
@@ -184,8 +196,6 @@ def apply_result(doc, result, started_iso, now_iso, refresh=False) -> Summary:
             items.remove(existing)
             items.append(existing)
             summary.reopened.append(existing)
-        else:
-            summary.updated.append(existing)
         for field in COPIED:
             existing[field] = up[field]
         existing["refs"] = up["refs"] or existing.get("refs") or {}
@@ -206,7 +216,7 @@ def apply_result(doc, result, started_iso, now_iso, refresh=False) -> Summary:
             existing["research"] = up["research"]
         if new_activity:
             existing["updated_at"] = now_iso
-        if existing in summary.reopened:
+        if reopened:
             existing["status"] = open_status(existing)
         elif user_acted:
             pass
@@ -214,6 +224,8 @@ def apply_result(doc, result, started_iso, now_iso, refresh=False) -> Summary:
             existing["status"] = open_status(existing)
         elif existing["status"] in ("open", "awaiting_choice"):
             existing["status"] = open_status(existing)
+        if not reopened and existing != before:
+            summary.updated.append(existing)
 
     for closing in result.get("close", []):
         item = by_key.get(closing.get("key"))

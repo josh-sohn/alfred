@@ -207,6 +207,8 @@ class CheckTest(unittest.TestCase):
             self.assertGreater(seen["sources"]["slack"]["cursor"], context["sources"][0]["since"])
             self.assertIn("slack:C0000000002:1700000000.000200", seen["keys"])  # still remembered
             self.assertEqual(store.load_status()["last_success_at"], app.refreshed_at)
+            press(app, "c")  # nothing has changed since
+            self.assertEqual(app.toast[:2], ("Refreshed: 0 new, 0 closed, 0 updated.", "ok"))
 
     def a_draft_from_an_earlier_check(self, home, status):
         """The mail item with a draft in the mailbox, as a check used to leave it, then closed."""
