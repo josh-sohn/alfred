@@ -3,16 +3,17 @@ one item with the rail beside its body, and talking about one item. Synthetic da
 
 import unittest
 from argparse import Namespace
+from datetime import timedelta
 from unittest import mock
 
 import helpers  # noqa: F401
 from helpers import TempHome, press
-from test_app import SLACK, StubConversation, app_for, click, screen, seed, upserts
+from test_app import LINEAR, MAIL, SLACK, Recording, StubConversation, app_for, click, screen, seed, upserts
 
 from alfred import config as config_mod
 from alfred import merge, setup
 from alfred.app import art, model, views
-from alfred.state import Store, iso, now_utc
+from alfred.state import Store, iso, now_utc, parse_iso
 
 
 def signal_cells(canvas):
@@ -122,7 +123,7 @@ class SettingsTabTest(unittest.TestCase):
             paths.config_file.write_text(paths.config_file.read_text() + extra)
         from alfred.app.app import App
         app = App(paths, config_mod.load(paths.config_file))
-        press(app, "tab")
+        press(app, "tab", "tab")  # past the calendar
         return paths, app
 
     def on(self, app, name):
@@ -130,7 +131,7 @@ class SettingsTabTest(unittest.TestCase):
         app.setting_key = ("connection", name)
         return next(c for c in app.connections if c.name == name)
 
-    def test_tab_switches_between_the_checklist_and_the_settings(self):
+    def test_the_settings_tab_lists_every_connection_and_tab_goes_back_to_the_checklist(self):
         with TempHome() as home:
             _, app = self.open_tab(home)
             text = screen(app, 115, 40)
@@ -257,8 +258,9 @@ class SettingsTabTest(unittest.TestCase):
             self.assertEqual(paths.config_file.read_text(), before)
             self.assertEqual(app.toast[1], "warn")
             self.assertIn("Not changed", app.toast[0])
-            while model.step(app.setting().connection.interval, False) != app.setting().connection.interval:
+            for _ in model.INTERVAL_STEPS:  # down to the shortest, a bounded number of presses
                 press(app, "-")
+            self.assertEqual(app.setting().connection.interval, model.INTERVAL_STEPS[0])
             before = paths.config_file.read_text()
             press(app, "-")  # at the shortest interval already: nothing to write
             self.assertEqual(paths.config_file.read_text(), before)
@@ -375,6 +377,87 @@ def thread(now, lines=3):
             {"from": "Dana Okafor", "to": "you · cc Sam Rivera", "at": iso(now - timedelta(minutes=20)),
              "text": body, "asks": True},
             {"from": "Sam Rivera", "at": iso(now - timedelta(minutes=5)), "text": "Following this one."}]
+
+
+class CalendarTabTest(unittest.TestCase):
+    def seeded(self, home):
+        """The app with three items and synthetic dates: two in Gmail, three in Linear, one in
+        Slack, and one in Notion, which is not watched."""
+        paths, app = app_for(home)
+        Recording.reset()
+        now = now_utc()
+        local = now.astimezone()
+
+        def day(n):
+            return (local + timedelta(days=n)).date().isoformat()
+
+        def date(key, at, title, item=""):
+            return {"key": key, "source": key.split(":")[0], "at": at, "title": title, "from": "Example team",
+                    "link": "https://example.com/%s" % key.replace(":", "/"), "item": item}
+        self.meeting = iso(now + timedelta(minutes=30))
+        result = {"upsert": [], "close": [], "skip": [], "sources": [], "dates": [
+            date("linear:ENG-0042:due", day(4), "Partition plan due", LINEAR),
+            date("slack:C0000000001:1700000000.000100:deadline", day(1), "Sign off the checklist", SLACK),
+            date("gmail:t0000002:meeting", self.meeting, "Design review"),
+            date("linear:ENG-0077:review", iso((local + timedelta(days=1)).replace(hour=9, minute=30)),
+                 "Staging review"),
+            date("linear:ENG-0077:due", day(1), "Rotate the staging keys"),
+            date("gmail:t0000001:deadline", day(2), "Confirm the SSO date", MAIL),
+            date("notion:p0000001:due", day(1), "A page in a source not watched")]}
+        Store(paths).update_items(lambda doc: merge.apply_result(doc, result, iso(now), iso(now)))
+        app.reload()
+        return paths, app
+
+    def test_tab_goes_round_and_the_calendar_groups_its_dates_by_connection_soonest_first(self):
+        with TempHome() as home:
+            _, app = self.seeded(home)
+            press(app, "tab")
+            self.assertEqual(app.screen, "calendar")
+            text = screen(app, 115, 40)
+            self.assertIn("checklist 3  │  calendar  │  settings", text.splitlines()[0])
+            # one group per watched connection, in the settings tab's order; Notion is not watched
+            self.assertEqual([title for title, _ in app.calendar], ["Gmail", "Linear", "Slack"])
+            self.assertNotIn("A page in a source not watched", text)
+            self.assertEqual([line.strip() for line in text.splitlines()
+                              if line.strip() in ("GMAIL", "LINEAR", "NOTION", "SLACK")], ["GMAIL", "LINEAR", "SLACK"])
+            # soonest first; on one day, a date with no time before one with a time
+            titles = [row.title for _, group in app.calendar for row in group]
+            self.assertEqual(titles, ["Design review", "Confirm the SSO date", "Rotate the staging keys",
+                                      "Staging review", "Partition plan due", "Sign off the checklist"])
+            self.assertRegex(text, r"Tomorrow +Sign off the checklist +Example team")
+            self.assertRegex(text, r"Tomorrow +09:30 +Staging review")
+            self.assertIn(parse_iso(self.meeting).astimezone().strftime("%H:%M"), text)
+            self.assertRegex(text, r"#\d on the checklist  ·  https://example.com/gmail/t0000001/deadline")
+            self.assertTrue(all(len(line) <= 80 for line in screen(app, 80, 40).splitlines()))
+            press(app, "tab")
+            self.assertEqual(app.screen, "settings")
+            press(app, "tab")
+            self.assertEqual(app.screen, "list")
+
+    def test_enter_opens_a_dates_item_and_esc_comes_back_else_it_opens_the_link(self):
+        with TempHome() as home:
+            _, app = self.seeded(home)
+            press(app, "tab", "enter")  # the meeting belongs to no item: its link opens
+            self.assertEqual((app.screen, Recording.opened),
+                             ("calendar", ["https://example.com/gmail/t0000002/meeting"]))
+            press(app, "down")
+            mail = next(row for row in app.rows if row.item["key"] == MAIL)
+            self.assertIn("↵  open #%d" % mail.number, screen(app).splitlines()[-1])
+            press(app, "enter")
+            self.assertEqual((app.screen, app.open_id), ("item", mail.id))
+            press(app, "esc")
+            self.assertEqual(app.screen, "calendar")
+            click(app, "Partition plan due")
+            self.assertEqual(app.open_row().item["key"], LINEAR)
+            press(app, "o")
+            self.assertEqual(Recording.opened[-1], app.open_row().item.get("link", ""))
+
+    def test_an_empty_calendar_says_so_in_one_line(self):
+        with TempHome() as home:
+            _, app = app_for(home)
+            press(app, "tab")
+            lines = [line.strip() for line in screen(app).splitlines()[1:-1] if line.strip()]
+            self.assertEqual(lines, ["Calendar", views.CALENDAR_EMPTY])
 
 
 class ItemBodyTest(unittest.TestCase):

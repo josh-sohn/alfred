@@ -5,6 +5,7 @@ import signal
 import subprocess
 import sys
 import unittest
+from datetime import timedelta
 from types import SimpleNamespace
 
 import helpers  # noqa: F401
@@ -77,11 +78,25 @@ def new_mail_check(home, claimed):
     home.set(FAKE_CLAUDE_SCRIPT=str(path))
 
 
+def with_dates(home, script, dates):
+    """The fake check script, returning these dates too."""
+    script["structured"]["dates"] = dates
+    path = home.root / "dated.json"
+    path.write_text(json.dumps(script))
+    home.set(FAKE_CLAUDE_SCRIPT=str(path))
+
+
 class CheckTest(unittest.TestCase):
     def test_check_end_to_end(self):
         with TempHome() as home:
             paths, cfg = setup(home)
-            home.set(FAKE_CLAUDE_SCRIPT=str(FIXTURES / "check-script.json"))
+            ahead = iso(now_utc() + timedelta(days=2))
+            meeting = {"key": "gmail:t0000001:meeting", "source": "gmail", "at": ahead, "title": "Thursday's sync",
+                       "from": "Pat Example", "link": "https://example.com/mail/t0000001", "item": "gmail:t0000001"}
+            with_dates(home, fixture("check-script.json"), [
+                meeting,
+                dict(meeting, key="gmail:t0000009:meeting", source="slack"),  # under another source's key
+                dict(meeting, key="notion:p0000001:due", source="notion")])  # not watched
             report = run_check(paths, cfg)
             self.assertTrue(report.ok, report.error)
             self.assertEqual(len(report.summary.new), 2)
@@ -126,6 +141,7 @@ class CheckTest(unittest.TestCase):
             self.assertIn("cursor", seen["sources"]["slack"])
             status = store.load_status()
             self.assertEqual(status["consecutive_failures"], 0)
+            self.assertEqual(store.load_items()["dates"], [meeting])
 
             # A second check passes the open items back and closes the answered one.
             script = json.loads((FIXTURES / "check-script.json").read_text())
@@ -139,6 +155,7 @@ class CheckTest(unittest.TestCase):
             self.assertTrue(report.ok, report.error)
             open_items = json.loads((last_run(paths) / "open-items.json").read_text())
             self.assertEqual(len(open_items), 2)
+            self.assertEqual(json.loads((last_run(paths) / "dates.json").read_text()), [meeting])
             items = {item["source"]: item for item in store.load_items()["items"]}
             self.assertEqual(items["gmail"]["status"], "answered")
 

@@ -7,6 +7,23 @@
   "properties": {
     "schema": {"type": "string", "enum": ["alfred.items.v1"]},
     "updated_at": {"type": ["string", "null"]},
+    "dates": {
+      "type": "array",
+      "description": "the calendar: dates of importance to the person, one per key (see alfred/dates.py)",
+      "items": {
+        "type": "object",
+        "required": ["key", "source", "at", "title"],
+        "properties": {
+          "key": {"type": "string"},
+          "source": {"type": "string"},
+          "at": {"type": "string", "description": "YYYY-MM-DD in local time, or ISO 8601 UTC"},
+          "title": {"type": "string"},
+          "from": {"type": "string"},
+          "link": {"type": "string"},
+          "item": {"type": "string"}
+        }
+      }
+    },
     "items": {
       "type": "array",
       "items": {

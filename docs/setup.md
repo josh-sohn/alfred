@@ -72,7 +72,8 @@ without that **y**.
 
 ## 7. Tune your settings
 
-Press **tab** for the settings tab. It lists everything connected to your account.
+Press **tab** twice for the settings tab (the first press shows the calendar). It lists
+everything connected to your account.
 
 ![The settings tab: each connection, watched or off, with its lists](screens/settings.png)
 

@@ -30,6 +30,13 @@ def clean(text, limit=None) -> str:
     return text
 
 
+def trim(value, limit) -> str:
+    """value as text, cut to limit characters with "..." when longer: long text from a check is
+    trimmed, never rejected."""
+    value = "" if value is None else str(value)
+    return value if len(value) <= limit else value[: limit - 3] + "..."
+
+
 def clean_block(text) -> str:
     """Like clean, but keeps line breaks (for showing a draft)."""
     lines = [clean(line) for line in ("" if text is None else str(text)).splitlines()]

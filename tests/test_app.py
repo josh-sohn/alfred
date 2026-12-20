@@ -264,7 +264,7 @@ class ChecklistViewTest(unittest.TestCase):
                               text)
                 lines = text.splitlines()
                 self.assertIn("█", lines[-2])  # the city reaches down to the key bar
-                self.assertIn("tab  settings", lines[-1])
+                self.assertIn("tab  calendar", lines[-1])
                 self.assertNotIn("SOURCE", text)  # what Alfred watches is in its own tab now
                 moon = [(x, y) for y, row in enumerate(canvas.cells) for x, (_, style) in enumerate(row)
                         if style.startswith("px:%d:" % art.MOON)]
@@ -298,7 +298,7 @@ class ChecklistViewTest(unittest.TestCase):
                 ("respond", ("down", "down", "enter", "r"), None, ("3", "1")),
                 ("list", (), offer, ("y",)),
                 ("talk", ("t",), propose, ("y", "enter", "q")),
-                ("settings", ("tab",), None, ("+", "right"))):
+                ("settings", ("tab", "tab"), None, ("+", "right"))):
             with self.subTest(where=where, pressed=pressed), TempHome() as home:
                 conversation = StubConversation()
                 paths, app = app_for(home, conversation=conversation)
@@ -372,7 +372,7 @@ class ItemFlowTest(unittest.TestCase):
             self.assertIn("WHAT I FOUND", text)
             self.assertIn("https://example.com/doc/0000", text)
             self.assertIn("DRAFT  →  Slack · #example-launch · in Sam's thread", text)
-            self.assertIn("‹  2 of 3  ›", screen(app, 80, 30))
+            self.assertIn("‹ 2 of 3 ›", screen(app, 80, 30))
             press(app, "esc")
             self.assertEqual(app.screen, "list")
 
@@ -655,9 +655,10 @@ class ChangeTest(unittest.TestCase):
             press(app, "1")
             self.assertEqual(Recording.sent, ["Signing off Friday."])
 
-    def test_both_tabs_stay_whole_in_the_top_bar_however_deep_the_crumb(self):
+    def test_the_tabs_stay_whole_in_the_top_bar_however_deep_the_crumb(self):
         # In his 115-column pane the change screen's crumb is long; the names of the watched
-        # sources give way so the settings tab is never cut, and they come back on the list.
+        # sources and then its last steps give way so no tab is cut, and the names come back on
+        # the list.
         with TempHome() as home:
             _, app = app_for(home, conversation=StubConversation())
             app.watching = True
@@ -665,14 +666,14 @@ class ChangeTest(unittest.TestCase):
             press(app, "enter", "r", "2")
             self.assertEqual(app.screen, "change")
             top = screen(app).splitlines()[0]
-            self.assertIn("checklist 3  ›  1 of 3  ›  respond  ›  change   │   settings ", top)
+            self.assertIn("checklist 3  ›  1 of 3  ›  respond  ›  …  │  calendar  │  settings ", top)
             self.assertIn("● watching ", top)
             self.assertNotIn("Gmail", top)
 
-    def test_both_tabs_stay_whole_at_80_columns_while_an_action_runs(self):
+    def test_the_tabs_stay_whole_at_80_columns_while_an_action_runs(self):
         # At 80 columns the change screen's crumb and what Alfred is doing do not both fit
         # beside the tabs. The item's place stays, what Alfred is doing is cut with "…" or left
-        # out, and the settings tab is never pushed off the bar, popup or not.
+        # out, and no tab is pushed off the bar, popup or not.
         class Busy:
             label = "sending to Slack"
 
@@ -684,15 +685,15 @@ class ChangeTest(unittest.TestCase):
             press(app, "down", "enter", "r", "2")
             app.worker = Busy()
             top = screen(app, cols=80).splitlines()[0]
-            self.assertIn("checklist 3  ›  ‹  2 of 3  ›   │   settings ", top)
-            self.assertIn("● sending …", top)
+            self.assertRegex(top, r"checklist 3 › ‹ 2 of 3 › │ calendar │ settings {2,}●   \d\d:\d\d$")
+            self.assertIn("● sending …   ↻ refresh", screen(app, cols=95).splitlines()[0])
             app.popup = True
             top = screen(app, cols=80).splitlines()[0]
-            self.assertIn("checklist 3  ›  ‹  2 of 3  ›   │   settings  popup ", top)
+            self.assertIn("checklist 3 › ‹ 2 of 3 › │ calendar │ settings  popup ", top)
             self.assertRegex(top, r"popup {2,}●   \d\d:\d\d$")  # no room: the dot alone, no lone "…"
             app.worker = None
             app.popup = False
-            self.assertIn("│   settings   ● watching ", screen(app, cols=80).splitlines()[0])
+            self.assertIn("│ settings  ● watching ", screen(app, cols=80).splitlines()[0])
             now = iso(now_utc())
             Store(paths).update_items(lambda doc: merge.apply_result(
                 doc, {"upsert": extra, "close": [], "skip": [], "sources": []}, now, now))
@@ -701,13 +702,13 @@ class ChangeTest(unittest.TestCase):
             app.popup = True
             app.worker = Busy()
             self.assertRegex(screen(app, cols=80).splitlines()[0],
-                             r"checklist 12  ›  ‹  12 of 12  ›   │   settings  popup {2,}●   \d\d:\d\d$")
+                             r"checklist 12 › ‹ 12 of … │ calendar │ settings  popup {2,}●   \d\d:\d\d$")
 
     def test_refresh_in_the_top_bar_says_when_it_last_ran_and_a_click_refreshes_once(self):
         with TempHome() as home:
             paths, app = app_for(home)
             self.assertRegex(screen(app).splitlines()[0], r"● not watching   ↻ refresh   \d\d:\d\d$")
-            press(app, "tab")
+            press(app, "tab", "tab")
             click(app, "↻ refresh", 115, 26)
             self.assertEqual(app.toast[0], "Refreshing the last 7 days of every watched source, and every open item.")
             self.assertIn("● refreshing   ↻ refresh", screen(app).splitlines()[0])

@@ -131,6 +131,35 @@
           "last_activity": {"type": "string"}
         }
       }
+    },
+    "dates": {
+      "type": "array",
+      "description": "dates of importance to the person, as read: a meeting, a deadline asked of them, a due date on their work",
+      "items": {
+        "type": "object",
+        "required": ["key", "source", "at", "title"],
+        "additionalProperties": false,
+        "properties": {
+          "key": {"type": "string", "minLength": 3},
+          "source": {"type": "string"},
+          "at": {"type": "string", "description": "YYYY-MM-DD when only the day is known, else ISO 8601 with its offset"},
+          "title": {"type": "string"},
+          "from": {"type": "string"},
+          "link": {"type": "string"},
+          "item": {"type": "string", "description": "the key of the item it belongs to, if any"}
+        }
+      }
+    },
+    "dates_gone": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["key"],
+        "additionalProperties": false,
+        "properties": {
+          "key": {"type": "string"}
+        }
+      }
     }
   }
 }

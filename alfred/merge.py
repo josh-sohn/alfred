@@ -1,4 +1,4 @@
-"""Apply a check's result to the list, and the person's own actions.
+"""Apply a check's result to the list and its dates, and the person's own actions.
 
 The person's actions win: anything they did after a check started is not undone by that check.
 """
@@ -8,9 +8,9 @@ from __future__ import annotations
 import hashlib
 from datetime import timedelta
 
-from alfred import sources
+from alfred import dates, sources
 from alfred.state import iso, parse_iso, parse_moment
-from alfred.text import draft_text, has_open_question
+from alfred.text import draft_text, has_open_question, trim
 
 OPEN = ("open", "awaiting_choice", "waiting_on_you")
 CLOSED = ("done", "dismissed", "answered", "sent", "stale")
@@ -38,35 +38,30 @@ class Summary:
         self.closed = []
 
 
-def _trim(value, limit):
-    value = "" if value is None else str(value)
-    return value if len(value) <= limit else value[: limit - 3] + "..."
-
-
 def clean_upsert(up) -> dict:
-    out = {key: _trim(up.get(key), limit) for key, limit in LIMITS.items()}
+    out = {key: trim(up.get(key), limit) for key, limit in LIMITS.items()}
     asked = parse_moment(up.get("asked_at"))
     out["asked_at"] = iso(asked) if asked else ""
     out["source"] = str(up.get("source", ""))
     out["kind"] = up.get("kind")
     out["urgency"] = up.get("urgency")
-    out["refs"] = {str(k): _trim(v, 200) for k, v in (up.get("refs") or {}).items()
+    out["refs"] = {str(k): trim(v, 200) for k, v in (up.get("refs") or {}).items()
                    if isinstance(v, (str, int, float))}
     out["research"] = clean_research(up.get("research"))
     out["messages"] = clean_messages(up.get("messages"))
     draft = up.get("draft") or {}
-    text = draft_text(_trim(draft.get("text"), DRAFT_LIMIT))
+    text = draft_text(trim(draft.get("text"), DRAFT_LIMIT))
     if text:
         out["draft"] = {
             "text": text,
             "to": reply_to(up),
             "audience": "internal" if draft.get("audience") == "internal" else "external",
-            "based_on": _trim(draft.get("based_on"), 120),
+            "based_on": trim(draft.get("based_on"), 120),
             "needs_input": has_open_question(text),
-            "gmail_draft_id": _trim(draft.get("gmail_draft_id"), 200),
-            "recipients": [_trim(r, 200) for r in draft.get("recipients") or []][:50],
-            "subject": _trim(draft.get("subject"), 300),
-            "url": _trim(draft.get("url"), 1000),
+            "gmail_draft_id": trim(draft.get("gmail_draft_id"), 200),
+            "recipients": [trim(r, 200) for r in draft.get("recipients") or []][:50],
+            "subject": trim(draft.get("subject"), 300),
+            "url": trim(draft.get("url"), 1000),
             "edited": False,
         }
     else:
@@ -88,20 +83,20 @@ def clean_messages(messages) -> list:
         if not isinstance(message, dict):
             continue
         sent = parse_moment(message.get("at"))
-        out.append({"from": _trim(message.get("from"), LIMITS["from"]),
-                    "to": _trim(message.get("to"), LIMITS["where"]), "at": iso(sent) if sent else "",
-                    "text": _trim(message.get("text"), MESSAGE_LIMIT), "asks": bool(message.get("asks"))})
+        out.append({"from": trim(message.get("from"), LIMITS["from"]),
+                    "to": trim(message.get("to"), LIMITS["where"]), "at": iso(sent) if sent else "",
+                    "text": trim(message.get("text"), MESSAGE_LIMIT), "asks": bool(message.get("asks"))})
     return out
 
 
 def clean_research(research):
     """What research found for an item (see alfred/research.py), trimmed, or None."""
     research = research or {}
-    facts = [{"text": _trim(fact.get("text"), 300), "link": _trim(fact.get("link"), 1000),
-              "internal": bool(fact.get("internal")), "value": _trim(fact.get("value"), 200)}
+    facts = [{"text": trim(fact.get("text"), 300), "link": trim(fact.get("link"), 1000),
+              "internal": bool(fact.get("internal")), "value": trim(fact.get("value"), 200)}
              for fact in (research.get("facts") or [])[:MAX_FACTS] if isinstance(fact, dict)]
-    out = {"brief": _trim(research.get("brief"), BRIEF_LIMIT), "facts": facts,
-           "warnings": [_trim(warning, 400) for warning in research.get("warnings") or []][:MAX_FACTS]}
+    out = {"brief": trim(research.get("brief"), BRIEF_LIMIT), "facts": facts,
+           "warnings": [trim(warning, 400) for warning in research.get("warnings") or []][:MAX_FACTS]}
     return out if out["brief"] or facts or out["warnings"] else None
 
 
@@ -230,6 +225,7 @@ def apply_result(doc, result, started_iso, now_iso, refresh=False) -> Summary:
         item["updated_at"] = now_iso
         summary.closed.append(item)
 
+    dates.apply(doc, result)
     for item in items:
         track(item, now_iso)
     housekeeping(doc, parse_iso(now_iso))
@@ -237,10 +233,10 @@ def apply_result(doc, result, started_iso, now_iso, refresh=False) -> Summary:
 
 
 def housekeeping(doc, now) -> bool:
-    """Retire quiet items, drop long-closed ones, and keep each open item's draft as the screen
-    shows it and its asked time in the one form readers parse, whichever version of Alfred
-    stored it. Returns True if it changed."""
-    changed = False
+    """Retire quiet items, drop long-closed ones and passed dates, and keep each open item's
+    draft as the screen shows it and its asked time in the one form readers parse, whichever
+    version of Alfred stored it. Returns True if it changed."""
+    changed = dates.drop_passed(doc, now)
     keep_after = iso(now - timedelta(days=KEEP_CLOSED_DAYS))
     stale_before = iso(now - timedelta(days=STALE_AFTER_DAYS))
     now_iso = iso(now)

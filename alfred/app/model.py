@@ -7,7 +7,7 @@ import re
 from datetime import timedelta
 
 from alfred import config as config_mod
-from alfred import merge, session, setup, sources
+from alfred import dates, merge, session, setup, sources
 from alfred.paths import REPO_DIR
 from alfred.render import age
 from alfred.state import parse_iso, read_json
@@ -139,6 +139,55 @@ def rows(doc, now, newest_first=True) -> list:
     first; the order changes no number."""
     numbered = [Row(number, item, now) for number, item in enumerate(merge.checklist(doc), 1)]
     return sorted(numbered, key=lambda row: asked_at(row.item), reverse=newest_first)
+
+
+class DateRow:
+    """One line of the calendar: the day and the time when known, in the person's local time;
+    what it is; who or where it is from; its link; and the checklist row of the item it belongs
+    to, while that item is open."""
+
+    def __init__(self, entry, item_row, now):
+        self.key = entry["key"]
+        self.day, self.time = day_and_time(entry, now)
+        self.title = clean(entry.get("title")) or "a date"
+        self.who = clean(entry.get("from"), 60)
+        self.link = clean(entry.get("link"))
+        self.row = item_row
+
+
+def day_and_time(entry, now):
+    """When a date is, short and local: ("Today", "14:00"), ("Tomorrow", ""), ("Mon Dec 22", "")."""
+    day, moment = dates.local_when(entry)
+    today = now.astimezone().date()
+    named = {today: "Today", today + timedelta(days=1): "Tomorrow"}.get(day) or \
+        "%s %d" % (day.strftime("%a %b"), day.day)
+    return named, moment.strftime("%H:%M") if moment else ""
+
+
+def calendar(doc, found, rows, now) -> list:
+    """The calendar: for each watched connection in found that has dates ahead, in the order the
+    settings tab lists them, (its title, its DateRows soonest first). rows is the checklist,
+    where a date finds the item it belongs to."""
+    open_rows = {row.item["key"]: row for row in rows}
+    ahead = dates.upcoming(doc, now)
+    groups = []
+    for connection in found:
+        if connection.mode != config_mod.WATCHED:
+            continue
+        mine = [DateRow(entry, open_rows.get(entry.get("item")), now) for entry in ahead
+                if entry.get("source") == connection.name]
+        if mine:
+            groups.append((connection.title, mine))
+    return groups
+
+
+def kept_cursor(before, after, key):
+    """The key a cursor stays on as a page's lines change: the same one, else the one now where
+    it was (the last, when the page got shorter); None on an empty page."""
+    if key in after:
+        return key
+    at = before.index(key) if key in before else 0
+    return after[min(at, len(after) - 1)] if after else None
 
 
 def shown_messages(item):

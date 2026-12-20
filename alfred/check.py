@@ -14,7 +14,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from alfred import harness as harness_mod
-from alfred import merge, remind, research
+from alfred import dates, merge, remind, research
 from alfred import sources as sources_mod
 from alfred.jsonschema import load_schema, validate
 from alfred.paths import REPO_DIR
@@ -169,9 +169,10 @@ def write_context(paths, cfg, resolved, lookups, store, now, run_dir, roles=("re
     the person's preferences and style, each watched source's instructions and each lookup
     source's lookup instructions, and context.json (the time, whether this is a refresh, for
     each watched source where to look from and the names of its tools in roles, and for each
-    lookup source its lookup tools, plus any extra fields), with the open items, the standing
-    mail drafts and what was already judged. A refresh reads the whole lookback window and
-    judges every thread in it again, so it is given nothing as already judged."""
+    lookup source its lookup tools, plus any extra fields), with the open items, the dates
+    ahead, the standing mail drafts and what was already judged. A refresh reads the whole
+    lookback window and judges every thread in it again, so it is given nothing as already
+    judged."""
     instructions = REPO_DIR / "instructions"
     _private_write(run_dir / "TRIAGE.md", (instructions / "triage.md").read_text(encoding="utf-8"))
     _private_write(run_dir / "DRAFTING.md", (instructions / "drafting.md").read_text(encoding="utf-8"))
@@ -208,6 +209,7 @@ def write_context(paths, cfg, resolved, lookups, store, now, run_dir, roles=("re
     write_json(run_dir / "context.json", context)
     doc = store.load_items()
     write_json(run_dir / "open-items.json", merge.open_snapshot(doc))
+    write_json(run_dir / "dates.json", dates.upcoming(doc, now))
     write_json(run_dir / "drafts.json", merge.kept_drafts(doc))
     keys = {} if refresh else {key: entry.get("last") for key, entry in (seen.get("keys") or {}).items()
                                if key.split(":", 1)[0] in resolved}
@@ -414,10 +416,17 @@ def keep_watched(result, resolved) -> None:
     """Drop whatever a result says about a source that was not read for new activity (one not
     watched, or only looked up in), or under another's key."""
     watched = set(resolved)
-    result["upsert"] = [up for up in result["upsert"] if up.get("source") in watched
-                        and up.get("key", "").split(":", 1)[0] == up.get("source")]
-    result["close"] = [c for c in result["close"] if c.get("key", "").split(":", 1)[0] in watched]
-    result["skip"] = [s for s in result["skip"] if s.get("key", "").split(":", 1)[0] in watched]
+
+    def own(entry):
+        return entry.get("source") in watched and entry.get("key", "").split(":", 1)[0] == entry.get("source")
+
+    def watched_key(entry):
+        return entry.get("key", "").split(":", 1)[0] in watched
+    result["upsert"] = [up for up in result["upsert"] if own(up)]
+    result["close"] = [c for c in result["close"] if watched_key(c)]
+    result["skip"] = [s for s in result["skip"] if watched_key(s)]
+    result["dates"] = [d for d in result.get("dates", []) if own(d)]
+    result["dates_gone"] = [g for g in result.get("dates_gone", []) if watched_key(g)]
 
 
 def apply_checked(store, cfg, resolved, result, started, writes, report, event="check", refresh=False,

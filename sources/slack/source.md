@@ -60,6 +60,12 @@ group, an answer from someone else closes it with `answered_by_other`.
 Alfred sends it or they send it themselves. You have no tool that posts, schedules or drafts in
 Slack, and you must not look for one.
 
+## Dates
+
+In the messages you read: a meeting time agreed or proposed with the person, and a deadline
+asked of them. `key`: the item's key, or the message's, then `:meeting` or `:deadline`. `link`:
+the message's permalink.
+
 ## Anything new?
 
 For the watcher's quick look. Search with `after` set to `since_epoch`, sorted by timestamp,

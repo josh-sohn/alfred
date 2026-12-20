@@ -210,6 +210,38 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(doc["items"][0]["status"], "stale")
 
 
+    def test_a_date_is_kept_once_per_key_a_later_check_moves_or_removes_it_and_a_passed_one_drops(self):
+        now = datetime(2026, 2, 1, 12, tzinfo=timezone.utc)
+        today = now.astimezone().date()
+
+        def date(key, at, title="Design review"):
+            return {"key": key, "source": key.split(":")[0], "at": at, "title": title,
+                    "from": "Pat Example", "link": "https://example.com/mail/t0000001"}
+        doc = {"items": []}
+        first = result()
+        first["dates"] = [date("gmail:t1:meeting", "2026-02-03T10:00:00-08:00"),
+                          date("linear:ENG-0042:due", (today + timedelta(days=5)).isoformat(), "Partition plan"),
+                          date("slack:C1:1.0:deadline", "next Friday")]  # not a day or a time: dropped
+        merge.apply_result(doc, first, iso(now), iso(now))
+        self.assertEqual([(d["key"], d["at"]) for d in doc["dates"]],
+                         [("gmail:t1:meeting", "2026-02-03T18:00:00Z"),
+                          ("linear:ENG-0042:due", (today + timedelta(days=5)).isoformat())])
+
+        later = result()
+        later["dates"] = [date("gmail:t1:meeting", "2026-02-04T18:00:00Z", "Design review, moved")]
+        later["dates_gone"] = [{"key": "linear:ENG-0042:due"}]
+        merge.apply_result(doc, later, iso(now), iso(now))
+        self.assertEqual([(d["key"], d["at"], d["title"]) for d in doc["dates"]],
+                         [("gmail:t1:meeting", "2026-02-04T18:00:00Z", "Design review, moved")])
+
+        doc["dates"] += [date("gmail:t2:meeting", iso(now - timedelta(minutes=1))),
+                         date("gmail:t3:deadline", (today - timedelta(days=1)).isoformat()),
+                         date("gmail:t4:deadline", today.isoformat())]
+        self.assertTrue(merge.housekeeping(doc, now))
+        self.assertEqual([d["key"] for d in doc["dates"]], ["gmail:t1:meeting", "gmail:t4:deadline"])
+        self.assertFalse(merge.housekeeping(doc, now))
+
+
 class SourcesTest(unittest.TestCase):
     def test_bundled_sources_resolve_against_claude_names(self):
         tools = fixture("claude-tools.json")["tools"]

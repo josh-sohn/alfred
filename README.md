@@ -19,6 +19,8 @@ Every name, message and address in these pictures is made up.
 - **Decide in one key.** Acknowledge, or respond: send it, change it, or send it yourself.
   Whatever you choose, the item leaves the list.
 - **Go through it one by one.** Space opens each item in turn until the list is empty.
+- **What's ahead, by connection.** The calendar tab lists the meetings, deadlines and due dates
+  Alfred read in what it watches, soonest first under each connection.
 - **Ask about anything.** Talk to Alfred about the list or one item for a deeper dive.
 - **Replies go back where they came from.** Slack in Slack, Gmail as a Gmail draft.
 - **Gotham sleeps when you're done.** Nothing open is a quiet city under the moon.
@@ -54,7 +56,7 @@ channels and mail to ignore, the hours to look, and your name. Each answer is sh
 
 **Connecting sources.** Slack, Gmail and Linear are watched by default (and Jira, once you
 connect it). Every connection Alfred can look things up in, such as Drive, Notion and Attio, is
-read for context when an item needs it. **tab** opens the settings tab: everything connected
+read for context when an item needs it. **tab** twice opens the settings tab: everything connected
 to your account, each watched or off, how often each watched one is checked, and for each its
 own lists of what to read in full and what to ignore; and your hours and name.
 
@@ -81,9 +83,19 @@ new items join the list.
 | n | skip to the next item |
 | o | open the conversation in your browser or app |
 | c | refresh: read the last week of every watched source and every open item again, so nothing missed stays missed (or click refresh in the top bar) |
-| tab | the settings tab |
-| esc | back |
+| tab | the next tab: the checklist, the calendar, the settings |
+| esc | back (from an item, to the tab it was opened from) |
 | q | quit |
+
+**The calendar.** **tab** from the checklist opens the dates ahead that need you: a meeting
+you are invited to or that is being scheduled with you, a deadline asked of you, a due date on
+work assigned to you. Each watched connection has its own group, in the settings tab's order,
+soonest first, and each date shows when it is (in your time), what it is, who or where it is
+from, and its link. **Enter** (or a click) opens the item a date belongs to while it is on the
+checklist, else its link; **o** opens the link. Each check and refresh brings the dates up to
+date, and a date drops off once it has passed.
+
+![The calendar tab: meetings, deadlines and due dates, grouped by connection](docs/screens/calendar.png)
 
 **Responding.** **r** shows the draft and three choices.
 
