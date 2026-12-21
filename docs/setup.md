@@ -113,8 +113,8 @@ write. Alfred reads them on every check, and its drafts follow your style.
 
 ## 9. Try a check
 
-Press **c** in the app to check every watched source now, or preview from a shell without
-saving anything:
+Press **c** in the app to refresh: Alfred reads every watched source again now. Or preview a
+check from a shell without saving anything:
 
 ```sh
 alfred check --dry-run
