@@ -44,6 +44,14 @@ archived closes with `gone`.
 return the reply in `draft` with `"to": "none"`; the person posts it themselves. You have no
 tool that writes in Linear, and you must not look for one.
 
+## Dates
+
+The due dates of the issues assigned to the person: list the issues assigned to them (assignee
+`me`) that are not done or canceled and have a due date, once per check. Each is a date with
+`key` `linear:<issue identifier>:due`, `at` its due date, `title` what is due, `from` its team
+or project and `link` the issue's url. A `linear:` due date in `dates.json` whose issue is not
+in that list any more goes in `dates_gone`.
+
 ## Anything new?
 
 For the watcher's quick look. Read the first page of notifications with `limit` 20. Count

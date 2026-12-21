@@ -54,6 +54,13 @@ the call wrote, not what you report.
 
 Never read, change, send, delete or forward drafts, and never send, delete or forward mail.
 
+## Dates
+
+In the mail you read, including the meeting mail of step 2: a meeting the person is invited to
+or that is being scheduled with them, and a deadline asked of them. `key`:
+`gmail:<thread id>:meeting` or `gmail:<thread id>:deadline`. A meeting they declined, or that
+was cancelled, goes in `dates_gone`.
+
 ## Anything new?
 
 For the watcher's quick look. Make one search with the query from "What to look at" step 1,

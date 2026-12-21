@@ -5,6 +5,7 @@ import signal
 import subprocess
 import sys
 import unittest
+from datetime import timedelta
 from types import SimpleNamespace
 
 import helpers  # noqa: F401
@@ -16,7 +17,7 @@ from alfred.app import model
 from alfred.check import run_check
 from alfred.paths import REPO_DIR
 from alfred.render import render_list
-from alfred.state import Busy, DirLock, Store, iso, now_utc, read_json, write_json
+from alfred.state import Busy, DirLock, Store, iso, now_utc, parse_iso, read_json, write_json
 
 
 def setup(home, script=None):
@@ -77,11 +78,25 @@ def new_mail_check(home, claimed):
     home.set(FAKE_CLAUDE_SCRIPT=str(path))
 
 
+def with_dates(home, script, dates):
+    """The fake check script, returning these dates too."""
+    script["structured"]["dates"] = dates
+    path = home.root / "dated.json"
+    path.write_text(json.dumps(script))
+    home.set(FAKE_CLAUDE_SCRIPT=str(path))
+
+
 class CheckTest(unittest.TestCase):
     def test_check_end_to_end(self):
         with TempHome() as home:
             paths, cfg = setup(home)
-            home.set(FAKE_CLAUDE_SCRIPT=str(FIXTURES / "check-script.json"))
+            ahead = iso(now_utc() + timedelta(days=2))
+            meeting = {"key": "gmail:t0000001:meeting", "source": "gmail", "at": ahead, "title": "Thursday's sync",
+                       "from": "Pat Example", "link": "https://example.com/mail/t0000001", "item": "gmail:t0000001"}
+            with_dates(home, fixture("check-script.json"), [
+                meeting,
+                dict(meeting, key="gmail:t0000009:meeting", source="slack"),  # under another source's key
+                dict(meeting, key="notion:p0000001:due", source="notion")])  # not watched
             report = run_check(paths, cfg)
             self.assertTrue(report.ok, report.error)
             self.assertEqual(len(report.summary.new), 2)
@@ -126,6 +141,7 @@ class CheckTest(unittest.TestCase):
             self.assertIn("cursor", seen["sources"]["slack"])
             status = store.load_status()
             self.assertEqual(status["consecutive_failures"], 0)
+            self.assertEqual(store.load_items()["dates"], [meeting])
 
             # A second check passes the open items back and closes the answered one.
             script = json.loads((FIXTURES / "check-script.json").read_text())
@@ -139,8 +155,60 @@ class CheckTest(unittest.TestCase):
             self.assertTrue(report.ok, report.error)
             open_items = json.loads((last_run(paths) / "open-items.json").read_text())
             self.assertEqual(len(open_items), 2)
+            self.assertEqual(json.loads((last_run(paths) / "dates.json").read_text()), [meeting])
             items = {item["source"]: item for item in store.load_items()["items"]}
             self.assertEqual(items["gmail"]["status"], "answered")
+
+    def test_refresh_reads_the_whole_window_again_and_refreshes_every_open_item(self):
+        # Pressing c in the app: the open chat item, filed before Alfred kept the full message,
+        # gets it; its edited draft stays; the acknowledged mail item, with no newer activity,
+        # stays closed; and the bookmarks move forward as a check moves them.
+        from alfred.app.app import App
+
+        with TempHome() as home:
+            paths, cfg = setup(home)
+            home.set(FAKE_CLAUDE_SCRIPT=str(FIXTURES / "check-script.json"))
+            self.assertTrue(run_check(paths, cfg).ok)
+            store = Store(paths)
+            slack_key = "slack:C0000000001:1700000000.000100"
+
+            def before(doc):
+                slack = merge.find(doc, slack_key)
+                slack["messages"] = []
+                slack["draft"].update(text="My own words.", edited=True)
+                merge.set_status(doc, MAIL_KEY, "dismissed", iso(now_utc()), reason="acknowledged")
+            store.update_items(before)
+            filed = merge.find(store.load_items(), slack_key)["updated_at"]
+            script = fixture("check-script.json")
+            script["steps"] = []
+            slack, mail = script["structured"]["upsert"][:2]
+            slack.update(urgency="now", draft=dict(slack["draft"], text="A newer draft."))
+            script["structured"].update(upsert=[slack, mail], skip=[])
+            home.root.joinpath("refresh.json").write_text(json.dumps(script))
+            home.set(FAKE_CLAUDE_SCRIPT=str(home.root / "refresh.json"))
+
+            app = App(paths, cfg)
+            press(app, "c")
+            self.assertEqual(app.toast[:2], ("Refreshed: 0 new, 0 closed, 1 updated.", "ok"))
+            items = store.load_items()
+            slack_item, mail_item = merge.find(items, slack_key), merge.find(items, MAIL_KEY)
+            self.assertEqual([m["from"] for m in slack_item["messages"]], ["Sam Example", "Pat Example"])
+            self.assertEqual((slack_item["urgency"], slack_item["draft"]["text"]), ("now", "My own words."))
+            self.assertEqual(slack_item["updated_at"], filed)  # refreshed, but no newer activity
+            self.assertEqual(mail_item["status"], "dismissed")
+
+            run_dir = sorted(paths.runs_dir.glob("*-refresh"))[-1]
+            context = json.loads((run_dir / "context.json").read_text())
+            self.assertTrue(context["refresh"])
+            window = parse_iso(context["now"]) - parse_iso(context["sources"][0]["since"])
+            self.assertEqual(window.days, cfg.max_lookback_days)
+            self.assertEqual(json.loads((run_dir / "seen.json").read_text()), {})
+            seen = store.load_seen()
+            self.assertGreater(seen["sources"]["slack"]["cursor"], context["sources"][0]["since"])
+            self.assertIn("slack:C0000000002:1700000000.000200", seen["keys"])  # still remembered
+            self.assertEqual(store.load_status()["last_success_at"], app.refreshed_at)
+            press(app, "c")  # nothing has changed since
+            self.assertEqual(app.toast[:2], ("Refreshed: 0 new, 0 closed, 0 updated.", "ok"))
 
     def a_draft_from_an_earlier_check(self, home, status):
         """The mail item with a draft in the mailbox, as a check used to leave it, then closed."""
@@ -228,14 +296,14 @@ class CheckTest(unittest.TestCase):
             paths, cfg = setup(home, {"synthetic": True, "steps": [], "sleep": 60})
             write_json(paths.tools_cache, {"harness": "claude", "at": iso(now_utc()),
                                            "tools": fixture("claude-tools.json")["tools"]})
-            signal_when(lambda: any(paths.runs_dir.glob("*-check/fake-pid")), signal.SIGHUP, times=2)
+            signal_when(lambda: any(paths.runs_dir.glob("*-refresh/fake-pid")), signal.SIGHUP, times=2)
             app = App(paths, cfg)
             app.key("c")
             with self.assertRaises(KeyboardInterrupt):  # the app's loop, until the pane closes
                 while True:
                     app.pump(0.1)
             app.shutdown()  # what closing the app does with an action under way
-            pid = int(next(paths.runs_dir.glob("*-check/fake-pid")).read_text())
+            pid = int(next(paths.runs_dir.glob("*-refresh/fake-pid")).read_text())
             self.assertTrue(process_gone(pid))
             self.assertFalse(app.worker.is_alive())
 
@@ -247,7 +315,7 @@ class CheckTest(unittest.TestCase):
                                       "structured": {"schema": "alfred.result.v1"}})
             app = App(paths, cfg)
             press(app, "c")
-            self.assertRegex(app.render(160, 30).text().splitlines()[-1], "!  Check failed: .*did not match")
+            self.assertRegex(app.render(160, 30).text().splitlines()[-1], "!  Refresh failed: .*did not match")
             store = Store(paths)
             self.assertEqual(store.load_items()["items"], [])
             status = store.load_status()

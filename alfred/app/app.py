@@ -1,22 +1,25 @@
 """The app's state, and what each key and each event changes. No curses here: terminal.py feeds
 keys in and draws what views.draw makes of this state, so the whole flow is testable.
 
-Screens: "list" (the checklist, or the quiet city when nothing is open), "settings" (the other
-tab: every connection, watched or off, with its lists, and the general settings),
-"setting_edit" (typing a setting or a list's new entry), "item" (one item with the list as a
-rail), "respond", "change", "talk_item" (talking about the open item) and "talk". On an item,
-e shows or hides the earlier messages of its thread, and a acknowledges it and opens the next
-one, however it was opened. Enter opens the highlighted item, and so does a click on it; s
-turns the checklist's order round (newest or oldest first); space goes through them one by one
-from the first, opening the next by itself after each action; n skips ahead; on an open item ↑ and ↓ open the one before or after it, and a click on
-one in the rail opens that one; esc goes back to the checklist; tab switches between the two
-tabs. Page up and down and the mouse wheel scroll the pane that holds more than it shows, and
-so do ↑ and ↓ wherever they do not move between items. A key is the person's yes for exactly
-what the screen shows: the action gets the item as it was drawn, and refuses if it changed
-since; in a pane too small to draw, only q acts. In a text box ("change", "talk", "talk_item"
-and "setting_edit") every character is text, and only esc, enter or a click on another item
-leaves it: an event never moves the person off one. Each change on the settings tab is one
-`alfred setup` command, run on its key, exactly as the person would run it.
+Screens: "list" (the checklist, or the quiet city when nothing is open), "calendar" (the second
+tab: the dates ahead, by connection), "settings" (the third: every connection, watched or off,
+with its lists, and the general settings), "setting_edit" (typing a setting or a list's new
+entry), "item" (one item with the list as a rail), "respond", "change", "talk_item" (talking
+about the open item) and "talk". On an item, e shows or hides the earlier messages of its
+thread, and a acknowledges it and opens the next one, however it was opened. Enter opens the
+highlighted item, and so does a click on it; s turns the checklist's order round (newest or
+oldest first); space goes through them one by one from the first, opening the next by itself
+after each action; n skips ahead; on an open item ↑ and ↓ open the one before or after it, and
+a click on one in the rail opens that one; esc goes back to the tab the item was opened from.
+On the calendar, enter or a click opens a date's item while it is on the checklist, else its
+link. tab goes round the three tabs; c, or a click on refresh in the top bar, refreshes the
+whole list and its dates. Page up and down and the mouse wheel scroll the pane that holds more
+than it shows, and so do ↑ and ↓ wherever they do not move between items. A key is the
+person's yes for exactly what the screen shows: the action gets the item as it was drawn, and
+refuses if it changed since; in a pane too small to draw, only q acts. In a text box ("change",
+"talk", "talk_item" and "setting_edit") every character is text, and only esc, enter or a click
+on another item leaves it: an event never moves the person off one. Each change on the settings
+tab is one `alfred setup` command, run on its key, exactly as the person would run it.
 """
 
 from __future__ import annotations
@@ -58,7 +61,7 @@ class Effects:
     send = staticmethod(actions.send_for_you)
     create = staticmethod(actions.create_mail_draft)
     fresh = staticmethod(actions.fresh_draft)
-    check = staticmethod(actions.full_check)
+    refresh = staticmethod(actions.refresh)
 
 
 class App:
@@ -79,6 +82,7 @@ class App:
         self.cursor = 0
         self.screen = "list"
         self.back_to = "list"  # where esc from talk goes
+        self.home = "list"  # the tab the open item was opened from, where esc goes back to
         self.open_id = None
         self.gone = None  # the open item's row, once it left the list while the person types about it
         self.walk = False
@@ -108,6 +112,8 @@ class App:
         self.watching = conversation is not None
         self.witty_turn = 0
         self._count = None
+        self.calendar = []  # the calendar tab: (a connection's title, its model.DateRow) per group
+        self.date_key = None  # the key of the date under the cursor
         self.connections = []  # the settings tab's connections, and its lines
         self.settings_lines = []
         self.opened = set()  # the connections whose lists show
@@ -118,6 +124,7 @@ class App:
         self.aspect = art.CELL_ASPECT  # a terminal cell's width over its height; terminal.py sets it
         self.grid = art.grid_for(os.environ)  # the block characters the pictures are drawn with
         self.too_small = False  # the pane, when last drawn: nothing but a line saying so shows
+        self.refreshed_at = None  # when the last refresh, check or session turn finished
         self.reload()
 
     # What the views read.
@@ -189,20 +196,29 @@ class App:
         elif self.open_id is not None:
             self.open_id = None
             if self.screen in ("item", "respond"):
-                self.screen = "list"
+                self.back_to_tab()
         self.connections = model.connections(self.paths, self.cfg, self.now)
+        self.refreshed_at = self.store.load_status().get("last_success_at")
         self.relayout()
+        before = [row.key for row in self.date_rows()]
+        self.calendar = model.calendar(doc, self.connections, self.rows, self.now)
+        self.date_key = model.kept_cursor(before, [row.key for row in self.date_rows()], self.date_key)
         self.report()
 
     def relayout(self) -> None:
         """The settings lines again, the cursor on the same line (a mode change moves a
         connection), or where it was when that line went."""
         before = [line.key for line in self.settings_lines if line.selectable]
-        at = before.index(self.setting_key) if self.setting_key in before else 0
         self.settings_lines = model.settings_lines(self.connections, self.opened, self.cfg)
-        keys = [line.key for line in self.settings_lines if line.selectable]
-        if self.setting_key not in keys:
-            self.setting_key = keys[min(at, len(keys) - 1)] if keys else None
+        self.setting_key = model.kept_cursor(
+            before, [line.key for line in self.settings_lines if line.selectable], self.setting_key)
+
+    def date_rows(self) -> list:
+        return [row for _, group in self.calendar for row in group]
+
+    def date_row(self):
+        """The date under the cursor on the calendar."""
+        return next((row for row in self.date_rows() if row.key == self.date_key), None)
 
     def setting(self):
         """The settings line under the cursor."""
@@ -240,7 +256,7 @@ class App:
                     self.confirm = None
             return True
         self.toast = None
-        handler = {"list": self._list_key, "settings": self._settings_key,
+        handler = {"list": self._list_key, "calendar": self._calendar_key, "settings": self._settings_key,
                    "setting_edit": self._setting_edit_key, "item": self._item_key,
                    "respond": self._respond_key, "change": self._change_key, "talk": self._talk_key,
                    "talk_item": self._talk_item_key}[self.screen]
@@ -265,26 +281,25 @@ class App:
         if key in ("up", "down") and self.rows:
             self.cursor = max(0, min(len(self.rows) - 1, self.cursor + (1 if key == "down" else -1)))
         elif key == "enter" and self.rows:
-            self.walk = False
-            self.open(self.rows[self.cursor].id)
+            self.open_from("list", self.rows[self.cursor].id)
         elif key == "space" and self.rows:
-            self.walk = True
-            self.open(self.rows[0].id)
+            self.open_from("list", self.rows[0].id, walk=True)
         elif key == "t":
             self.open_talk()
         elif key == "s":
             self.newest_first = not self.newest_first
             self.reload()
         elif key == "c":
-            self.start_check()
+            self.start_refresh()
         elif key == "tab":
-            self.screen = "settings"
+            self.screen = "calendar"
         return True
 
     def click(self, x, y) -> None:
         """A click at column x, row y: on an item in the checklist or the rail, it opens that
-        item, as enter does; on the order of the list or a settings line, it does what that
-        one's key does; anywhere else, and while a question waits, nothing."""
+        item, as enter does; on the order of the list, a date or a settings line, it does what
+        that one's key does; on refresh, it refreshes; anywhere else, and while a question waits,
+        nothing."""
         if self.too_small or (self.confirm is not None and not self.typing()):
             return
         hit = next((what for left, top, w, h, what in self.targets
@@ -296,19 +311,53 @@ class App:
             return  # in a text box a key is text: only an item, clicked, takes the person off it
         if kind == "key":
             self.key(value)
+        elif kind == "refresh":
+            self.toast = None
+            self.start_refresh()
+            self.report()
         elif kind == "line":
             self.setting_key = value
             if self.setting().kind in ("connection", "general"):
                 self.key("enter")
+        elif kind == "date":
+            self.date_key = value
+            self.key("enter")
         else:
             typing = self.typing()
             self.toast = None
             if self.screen == "list":
-                self.walk = False
-            self.open(value)
+                self.open_from("list", value)
+            else:
+                self.open(value)
             if typing:
                 self.asked_at = time.monotonic()
             self.report()
+
+    # The calendar tab: the dates ahead, each opening its item or its link.
+
+    def _calendar_key(self, key):
+        if key == "q":
+            return False
+        row = self.date_row()
+        if key == "tab":
+            self.screen = "settings"
+        elif key == "esc":
+            self.screen = "list"
+        elif key == "t":
+            self.open_talk()
+        elif key == "c":
+            self.start_refresh()
+        elif row is None:
+            pass
+        elif key in ("up", "down", "wheelup", "wheeldown"):
+            keys = [each.key for each in self.date_rows()]
+            step = 1 if key in ("down", "wheeldown") else -1
+            self.date_key = keys[max(0, min(len(keys) - 1, keys.index(row.key) + step))]
+        elif key == "enter" and row.row is not None:
+            self.open_from("calendar", row.row.id)
+        elif key in ("enter", "o") and not self.effects.open(row.link):
+            self.say("This date has no link to open.", "warn")
+        return True
 
     # The settings tab: each change is one `alfred setup` command, run on its key.
 
@@ -422,6 +471,13 @@ class App:
             return "%s is now looked at every %s. %s" % (row.title, model.every(now.interval), when)
         self.run_setup(["source", row.name] + words, done)
 
+    def open_from(self, tab, item_id, walk=False) -> None:
+        """Open an item from a tab, alone or going through them one by one (walk); esc, or the
+        end of the walk, comes back to that tab."""
+        self.home = tab
+        self.walk = walk
+        self.open(item_id)
+
     def open(self, item_id, screen="item") -> None:
         self.open_id = item_id
         self.gone = None
@@ -431,8 +487,9 @@ class App:
         self.cursor = next((i for i, row in enumerate(self.rows) if row.id == item_id), self.cursor)
         self.store.update_items(lambda doc: merge.mark_told(doc, item_id, iso(now_utc())))
 
-    def back_to_list(self) -> None:
-        self.screen = "list"
+    def back_to_tab(self) -> None:
+        """Leave the open item for the tab it was opened from."""
+        self.screen = self.home
         self.walk = False
         self.open_id = None
         self.gone = None
@@ -477,7 +534,7 @@ class App:
     def _item_key(self, key):
         row = self.open_row()
         if key == "esc" or row is None:
-            self.back_to_list()
+            self.back_to_tab()
         elif key in ("up", "down"):
             self.step_to(row, 1 if key == "down" else -1)
         elif self._scroll(key, arrows=False):
@@ -509,7 +566,10 @@ class App:
     def _respond_key(self, key):
         row = self.open_row()
         if key == "esc" or row is None:
-            self.screen = "item" if row else "list"
+            if row is None:
+                self.back_to_tab()
+            else:
+                self.screen = "item"
             self.talk_redraft = None
             return True
         if self._scroll(key):
@@ -564,7 +624,7 @@ class App:
 
     def _gone_key(self, key):
         """Esc or enter in a text box about an item that has left the list."""
-        self.back_to_list()
+        self.back_to_tab()
         if key == "enter":
             self.say("That item has left the list, so what you typed went nowhere.", "warn")
         return True
@@ -596,7 +656,7 @@ class App:
         if index + 1 < len(self.rows):
             self.open(self.rows[index + 1].id)
         else:
-            self.back_to_list()
+            self.back_to_tab()
 
     # Talking.
 
@@ -610,7 +670,7 @@ class App:
 
     def _talk_key(self, key):
         if key == "esc":
-            self.screen = self.back_to if (self.back_to in ("list", "settings") or self.open_row()) else "list"
+            self.screen = self.back_to if (self.back_to in views.TABS or self.open_row()) else self.home
         elif self._talk_scroll(key):
             pass
         elif key == "enter":
@@ -745,12 +805,13 @@ class App:
         self.worker.start()
         return True
 
-    def start_check(self) -> None:
+    def start_refresh(self) -> None:
         if self.worker is not None:
             self.say("Wait a moment: %s." % self.worker.label, "warn")
             return
-        self.say("Checking every watched source now.")
-        self.run("checking now", None, lambda cancel: self.effects.check(self.paths, self.cfg, cancel))
+        self.say("Refreshing the last %d days of every watched source, and every open item."
+                 % self.cfg.max_lookback_days)
+        self.run("refreshing", None, lambda cancel: self.effects.refresh(self.paths, self.cfg, cancel))
 
     def after(self, done, row, onward=False) -> None:
         """After an action on row's item: it left the list, or must be shown again, or stays. A
@@ -769,7 +830,7 @@ class App:
         if (onward or self.walk) and self.rows:  # the next open item, or one skipped earlier
             self.open(self.rows[position if position < len(self.rows) else 0].id)
             return
-        self.back_to_list()
+        self.back_to_tab()
         self.cursor = min(position, max(0, len(self.rows) - 1))
 
     # Events from the session, the watcher and the workers.

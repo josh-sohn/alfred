@@ -1,7 +1,8 @@
-"""The screens, as pure functions from the app's state to a Canvas: the top bar with its two
-tabs (the checklist and the sources), the checklist table that never leaves the screen with the
-bat signal over it while anything is open, a rail beside an open item, the talk drawers, the
-city when nothing is open, and the key bar below. They use whatever size the pane has, down to
+"""The screens, as pure functions from the app's state to a Canvas: the top bar with its three
+tabs (the checklist, the calendar and the settings), the checklist table that never leaves the
+screen with the bat signal over it while anything is open, the calendar's dates by connection,
+a rail beside an open item, the talk drawers, the city when nothing is open, and the key bar
+below. They use whatever size the pane has, down to
 80 columns: extra height shows more of the list, the conversation, the draft and the sky.
 
 `state` is the App (app.py); views read its fields and change nothing.
@@ -25,8 +26,10 @@ ASK_CHANGE = "What should change, sir?"
 ASK_ONE_BY_ONE = "Shall we go through them one by one, sir?"
 MODE_OFFSETS = {"watched": 0, "off": 10}  # each mode's place in the MODE column
 MODE_DOTS = {"watched": "●", "off": "○"}
+REFRESH = "↻ refresh"
 ITEM_SCREENS = ("item", "respond", "change", "talk_item")
 TEXT_SCREENS = ("change", "talk", "talk_item", "setting_edit")
+TABS = ("list", "calendar", "settings")  # the screens that are tabs, in the order tab goes round
 
 
 def draw(state, cols, rows) -> Canvas:
@@ -46,6 +49,8 @@ def draw(state, cols, rows) -> Canvas:
     screen = state.screen
     if screen in ("settings", "setting_edit"):
         settings_tab(canvas, state)
+    elif screen == "calendar":
+        calendar_tab(canvas, state)
     elif screen == "talk":
         talk(canvas, state)
     elif screen in ITEM_SCREENS and state.open_row() is not None:
@@ -60,36 +65,57 @@ def draw(state, cols, rows) -> Canvas:
 # The two bars.
 
 def top(canvas, state, crumb=(), tab="checklist") -> None:
-    """The brand, the two tabs with where you are (crumb, its steps) after the checklist's, and
-    on the right what Alfred is doing and the time. The tabs are always whole; the room left
-    goes to the crumb's first step, then to what Alfred is doing, then to the crumb's other
-    steps, each cut with "…" when it does not fit, and the last two left out when not even a
-    word does."""
+    """The brand, the three tabs with where you are (crumb, its steps) after the checklist's, and
+    on the right what Alfred is doing, refresh (a click refreshes) with when the list was last
+    brought up to date, and the time. The tabs are always whole; the room left goes to the
+    crumb's first step, then to what Alfred is doing beside the largest refresh button that
+    leaves it a word, then to the crumb's other steps, each cut with "…" when it does not fit,
+    and the last two left out when not even a word does. Below 100 columns the spaces between
+    them narrow, so the item's place still fits beside the three tabs in an 80-column popup."""
     canvas.fill(0, 0, canvas.w, 1, "bar")
     count = len(state.rows)
-    checklist = [(" ◉ ", "brand"), ("ALFRED", "brand"), ("    ", "bar"),
+    wide = canvas.w >= NARROW
+    checklist = [(" ◉ ", "brand"), ("ALFRED", "brand"), ("    " if wide else "  ", "bar"),
                  ("checklist" + (" %d" % count if count else ""), "tab_on" if tab == "checklist" else "tab_off")]
-    settings = [("   │   ", "tab_sep"), ("settings", "tab_on" if tab == "settings" else "tab_off")]
+    tabs = [part for name in ("calendar", "settings")
+            for part in (("  │  " if wide else " │ ", "tab_sep"), (name, "tab_on" if tab == name else "tab_off"))]
     if state.popup:
-        settings.append(("  popup", "bar_d"))
+        tabs.append(("  popup", "bar_d"))
     clock = "   %s " % state.clock()
-    spare = canvas.w - 4 - width("●" + clock) - sum(width(text) for text, _ in checklist + settings)
-    lead = "  ›  "
+    spare = canvas.w - 4 - width("●" + clock) - sum(width(text) for text, _ in checklist + tabs)
+    lead = "  ›  " if wide else " › "
+    refreshed = model.ago(state.refreshed_at, state.now)
+    gap = "   "
+    buttons = [[(gap + REFRESH, "head_a")] + ([(" " + refreshed, "bar_d")] if refreshed else []),
+               [(gap + REFRESH, "head_a")]]
     activity = state.activity()
     if not activity:
         titles = state.watched_titles
         activity = "not watching" if not state.watching else \
             "watching %s" % " · ".join(titles) if titles and canvas.w >= NARROW else "watching"
-        if activity.startswith("watching ") and \
-                width(" " + activity) + sum(width(lead + step) for step in crumb) > spare:
+        if activity.startswith("watching ") and width(" " + activity) + parts_width(buttons[0]) + \
+                sum(width(lead + step) for step in crumb) > spare:
             activity = "watching"  # the names of what is watched give way to where you are
     first = lead + shorten(crumb[0], spare - width(lead))[0] if crumb else ""
-    doing = whole_words(" ", activity, spare - width(first))
-    rest = whole_words(lead, lead.join(crumb[1:]), spare - width(first) - width(doing))
-    right = [("●", "live" if state.watching or state.activity() else "idle"),
-             (doing + clock, "bar")]
-    canvas.runs(1, 0, checklist + ([(first + rest, "barlit")] if first else []) + settings)
+    room = spare - width(first)
+    button = next((b for b in buttons if whole_words(" ", activity, room - parts_width(b))), None)
+    if button is None:
+        button = next((b for b in buttons if parts_width(b) <= room), [])
+    doing = whole_words(" ", activity, room - parts_width(button))
+    if doing != " " + activity and not state.activity():
+        doing = ""  # whether Alfred watches shows whole or not at all: the dot's colour says it too
+    rest = whole_words(lead, lead.join(crumb[1:]), room - width(doing) - parts_width(button))
+    right = [("●", "live" if state.watching or state.activity() else "idle"), (doing, "bar")] + \
+        button + [(clock, "bar")]
+    canvas.runs(1, 0, checklist + ([(first + rest, "barlit")] if first else []) + tabs)
     canvas.right(canvas.w - 1, 0, right)
+    x = canvas.w - 1 - parts_width(right) + width("●" + doing + gap)
+    if button:
+        canvas.targets.append((x, 0, parts_width(button) - width(gap), 1, ("refresh", None)))
+
+
+def parts_width(parts) -> int:
+    return sum(width(text) for text, _ in parts)
 
 
 def whole_words(lead, text, room) -> str:
@@ -203,7 +229,7 @@ def checklist(canvas, state) -> None:
         canvas.put(col["summary"], y - 1, "▾ %d more below" % (len(blocks) - last), "dim")
     canvas.put(2, y, ASK_ONE_BY_ONE, "bright")
     keys(canvas, state, [("↑↓", "move"), ("↵", "open"), ("space", "one by one"), ("t", "talk"), ("s", "sort"),
-                         ("c", "check now"), ("tab", "settings"), ("q", "quit")], drop=("c", "↑↓"))
+                         ("c", "refresh"), ("tab", "calendar"), ("q", "quit")], drop=("c", "↑↓"))
 
 
 def checklist_row(canvas, row, lines, col, y, selected) -> int:
@@ -245,7 +271,84 @@ def empty(canvas, state) -> None:
         canvas.put(2, y, line, "bright")
         y += 1
     art.city(canvas, y + 1, canvas.h - 2, aspect=state.aspect, grid=state.grid)
-    keys(canvas, state, [("t", "talk"), ("c", "check now"), ("tab", "settings"), ("q", "quit")])
+    keys(canvas, state, [("t", "talk"), ("c", "refresh"), ("tab", "calendar"), ("q", "quit")])
+
+
+# The calendar tab: the dates ahead, grouped by connection, soonest first in each.
+
+CALENDAR_EMPTY = "Nothing ahead, sir: no meeting, deadline or due date in what I watch."
+
+
+def calendar_columns(cols):
+    """Where each column of the calendar starts: WHAT takes a little over half of the room after
+    the time, and FROM the rest."""
+    what = 24
+    who = what + max(34, (cols - what) * 11 // 20)
+    return {"day": 4, "time": 16, "what": what, "who": who, "what_w": who - what - 2}
+
+
+def calendar_tab(canvas, state) -> None:
+    """The dates, scrolled so the one under the cursor shows; one line when there are none."""
+    top(canvas, state, tab="calendar")
+    page, where = calendar_page(state, canvas.w)
+    scrolled(canvas, page, where, state.date_key, canvas.h - 3, "date")
+    row = state.date_row()
+    pairs = [("↑↓", "move")] if row else []
+    if row is not None and row.row is not None:
+        pairs += [("↵", "open #%d" % row.row.number), ("o", "open the link")]
+    elif row is not None:
+        pairs.append(("↵", "open the link"))
+    keys(canvas, state, pairs + [("t", "talk"), ("c", "refresh"), ("tab", "settings"), ("esc", "checklist"),
+                                 ("q", "quit")], drop=("esc", "c", "t"))
+
+
+def calendar_page(state, cols):
+    """The whole calendar on a canvas of its own, and where each date is on it: key -> (row, rows
+    it takes). Each date takes two rows: when, what and who; then its link, and the item it
+    belongs to while that is on the checklist."""
+    count = len(state.date_rows())
+    page = Canvas(cols, 5 + len(state.calendar) + 3 * count)
+    page.put(2, 0, "Calendar", "accent")
+    if not state.calendar:
+        page.put(2, 1, cut(CALENDAR_EMPTY, cols - 4), "soft")
+        out = Canvas(cols, 2)
+        out.cells = page.cells[:2]
+        return out, {}
+    page.put(2, 1, cut("What's ahead for you, sir: meetings, deadlines and due dates.", cols - 4), "soft")
+    col = calendar_columns(cols)
+    page.fill(0, 3, cols, 1, "head")
+    for x, label in ((col["day"], "WHEN"), (col["what"], "WHAT"), (col["who"], "FROM")):
+        page.put(x, 3, label, "head")
+    where = {}
+    y = 5
+    for title, group in state.calendar:
+        page.put(2, y, title.upper(), "accent")
+        y += 1
+        for row in group:
+            date_line(page, row, col, y, row.key == state.date_key)
+            where[row.key] = (y, 2)
+            y += 3
+    out = Canvas(cols, y - 1)
+    out.cells = page.cells[:y - 1]
+    return out, where
+
+
+def date_line(page, row, col, y, selected) -> None:
+    """One date: when, what and who over the checklist item it belongs to, if any, and its link."""
+    if selected:
+        page.fill(0, y, page.w, 2, "sel")
+        for yy in (y, y + 1):
+            page.put(0, yy, "▌", "sel_bar")
+    bright, soft, dim = ("sel_b", "sel_s", "sel_d") if selected else ("bright", "soft", "dim")
+    page.put(col["day"], y, row.day, bright, limit=col["time"] - 1)
+    page.put(col["time"], y, row.time, soft, limit=col["what"] - 1)
+    page.put(col["what"], y, shorten(row.title, col["what_w"])[0], bright)
+    page.put(col["who"], y, shorten(row.who, page.w - 2 - col["who"])[0], soft)
+    item = [("#%d on the checklist" % row.row.number, soft), ("  ·  " if row.link else "", dim)] \
+        if row.row is not None else []
+    room = page.w - 2 - col["what"] - sum(width(text) for text, _ in item)
+    page.runs(col["what"], y + 1, item + [(shorten(row.link, room)[0], dim if selected else "link")],
+              limit=page.w - 2)
 
 
 # The settings tab: every connection, watched or off, with its lists; then the general settings.
@@ -270,13 +373,7 @@ def settings_tab(canvas, state) -> None:
     page, where = settings_page(state, canvas.w, roomy=True)
     if page.h > room:
         page, where = settings_page(state, canvas.w, roomy=False)
-    at, rows = where.get(state.setting_key, (0, 1))
-    scroll = max(0, min(page.h - room, at + rows + 1 - room))  # down just far enough to show it
-    blit(canvas, page, 0, 2, scroll, room)
-    for key, (y, h) in where.items():
-        if 0 <= y - scroll < room:
-            canvas.targets.append((0, 2 + y - scroll, canvas.w, h, ("line", key)))
-    more_lines(canvas, 0, 2, canvas.w, room, scroll, page.h - room - scroll, "↓")
+    scrolled(canvas, page, where, state.setting_key, room, "line")
     if editing:
         canvas.put(2, canvas.h - 3, cut(edit_prompt(state), canvas.w - 4), "accent")
         input_line(canvas, state, 2, "Type, then press enter", state.edit_text)
@@ -284,6 +381,18 @@ def settings_tab(canvas, state) -> None:
         return
     keys(canvas, state, setting_keys(state.setting(), canvas.w >= NARROW),
          drop=("t", "- +"))
+
+
+def scrolled(canvas, page, where, at_key, room, target) -> None:
+    """A tab's page under the top bar, room rows of it, scrolled down just far enough to show the
+    line at_key names; a click on a line of where (key -> (row, rows it takes)) is (target, key)."""
+    at, rows = where.get(at_key, (0, 1))
+    scroll = max(0, min(page.h - room, at + rows + 1 - room))
+    blit(canvas, page, 0, 2, scroll, room)
+    for key, (y, h) in where.items():
+        if 0 <= y - scroll < room:
+            canvas.targets.append((0, 2 + y - scroll, canvas.w, h, (target, key)))
+    more_lines(canvas, 0, 2, canvas.w, room, scroll, page.h - room - scroll, "↓")
 
 
 def edit_prompt(state) -> str:
@@ -435,7 +544,7 @@ def item_screen(canvas, state) -> None:
     row = state.open_row()
     wide = canvas.w >= NARROW
     place = "off the list" if state.gone else "%d of %d" % (state.rows.index(row) + 1, len(state.rows))
-    where = place if wide else "‹  %s  ›" % place
+    where = place if wide else "‹ %s ›" % place
     steps = {"item": (), "respond": ("respond",), "change": ("respond", "change"),
              "talk_item": ("talk",)}[state.screen]
     top(canvas, state, (where,) + steps)
@@ -455,7 +564,7 @@ def item_screen(canvas, state) -> None:
     if state.screen == "item":
         pinned = Canvas(pane_w, 0)
         key_pairs = [("a", "acknowledge"), ("r", "respond"), ("t", "talk about it" if wide else "talk"),
-                     ("↑↓", "item"), ("PgUp PgDn", "scroll"), ("s", "sort"), ("o", "open"), ("esc", "list")]
+                     ("↑↓", "item"), ("PgUp PgDn", "scroll"), ("s", "sort"), ("o", "open"), ("esc", state.home)]
         drop = ("s", "PgUp PgDn")
         note = None
     elif state.screen == "respond":
@@ -466,7 +575,7 @@ def item_screen(canvas, state) -> None:
         note = "Alfred never sends mail itself." if merge.in_mailbox(row.item.get("draft")) else None
     else:
         pinned = change_input(state, pane_w)
-        key_pairs, note = [("esc", "list")] if state.gone else [("↵", "redraft"), ("esc", "cancel")], None
+        key_pairs, note = [("esc", state.home)] if state.gone else [("↵", "redraft"), ("esc", "cancel")], None
     room = bottom - y - pinned.h
     canvas.scroll_limit = max(0, body.h - room)
     canvas.page = room
@@ -740,7 +849,7 @@ def talk_about(canvas, state, row, x, y, pane_w) -> None:
     pairs = [("↵", "send")]
     if state.talk_redraft == row.id:
         pairs.append(("r ↵", "respond with this draft"))
-    keys(canvas, state, [("esc", "list")] if state.gone else pairs + scroll_keys(canvas) + [("esc", "back to the item")],
+    keys(canvas, state, [("esc", state.home)] if state.gone else pairs + scroll_keys(canvas) + [("esc", "back to the item")],
          drop=("End", "PgUp PgDn"))
 
 

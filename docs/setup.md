@@ -72,7 +72,8 @@ without that **y**.
 
 ## 7. Tune your settings
 
-Press **tab** for the settings tab. It lists everything connected to your account.
+Press **tab** twice for the settings tab (the first press shows the calendar). It lists
+everything connected to your account.
 
 ![The settings tab: each connection, watched or off, with its lists](screens/settings.png)
 
@@ -112,8 +113,8 @@ write. Alfred reads them on every check, and its drafts follow your style.
 
 ## 9. Try a check
 
-Press **c** in the app to check every watched source now, or preview from a shell without
-saving anything:
+Press **c** in the app to refresh: Alfred reads every watched source again now. Or preview a
+check from a shell without saving anything:
 
 ```sh
 alfred check --dry-run

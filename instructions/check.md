@@ -6,8 +6,9 @@ the tools you were given.
 
 ## Files in this folder
 
-- `context.json`: the time now, and for each source: `since` (look at activity after this
-  time), `since_epoch`, `drafts_to`, and `tools` (the exact tool names).
+- `context.json`: the time now, `refresh` (see "Refresh" below), and for each source: `since`
+  (look at activity after this time), `since_epoch`, `drafts_to`, and `tools` (the exact tool
+  names).
   `lookups` lists the sources you may only look things up in, each with its `tools`, or with a
   `command` and its `subcommands` when a local command reads it instead.
 - `source-<name>.md`: how to read each source. Follow it.
@@ -21,6 +22,7 @@ the tools you were given.
 - `drafts.json`: the threads that already have a mail draft of Alfred's that still stands, by
   key, including threads whose items are closed. A source file says how to use it.
 - `seen.json`: things already judged. Skip a key unless it has newer activity than recorded.
+- `dates.json`: the dates already on the person's calendar, by key.
 
 ## Rules that never bend
 
@@ -64,7 +66,29 @@ the tools you were given.
 5. For items of kind reply, meeting or decide, and for reviews where an answer is expected,
    research what the answer needs as `RESEARCH.md` says, then write a draft by `DRAFTING.md`
    and then `STYLE.md`. Return it as the source file says.
-6. Return the result.
+6. Note the dates of importance in what you read, as each source file says under "Dates": a
+   meeting the person is invited to or that is being scheduled with them, a deadline asked of
+   them ("by Friday", "EOD Thursday"), or a due date on work assigned to them. A date only
+   mentioned in passing is not one. Return each in `dates`; a date in `dates.json` that moved
+   goes there again under its key. Put in `dates_gone` the key of each date in `dates.json`
+   that was cancelled or no longer concerns the person; a date stays when its item closes if it
+   is still theirs, such as a meeting they accepted. A date that has passed drops off by itself.
+7. Return the result.
+
+## Refresh
+
+When `context.json` has `"refresh": true`, the person asked to bring the whole list up to date.
+`since` is the start of the lookback window and `seen.json` is empty: judge every thread in the
+window again. On top of the steps above:
+
+- Return every item in `open-items.json` that still needs the person in `upsert`, even with no
+  new activity: its conversation read again for `messages`, and its `title`, `why`, `urgency`,
+  `excerpt` and `research` as they stand now.
+- Return a `draft` only when the conversation or the facts behind the draft changed. Leave it
+  out for an item whose draft is `edited` or has a `gmail_draft_id`; that draft stays, and
+  Alfred marks it out of date when the conversation moved on.
+- Check every date in `dates.json` against what you read, and return every date of importance
+  in the window in `dates`, as step 6 says.
 
 ## The result
 
@@ -85,6 +109,12 @@ Return one JSON object matching `alfred.result.v1`; the schema is enforced.
   source, or `none`.
 - `close`: `key` and `reason` (`answered`, `answered_by_other` or `gone`).
 - `skip`: `key` and `last_activity`.
+- `dates`: `key` (the key of the item or thing the date is on, then `:` and a word for which
+  date, such as `linear:ENG-0000:due`; the same date keeps its key), `source`, `at`
+  (`YYYY-MM-DD` when only the day is known, else ISO 8601 with its offset, in the person's time
+  zone as `local_time` in `context.json` shows it), `title` (what it is, in a few words), `from`
+  (who or where it comes from, short), `link`, and `item` (the key of its item, if it has one).
+- `dates_gone`: `key`.
 - `actions`: leave it out. Only the person chooses an action, in the session.
 
 If nothing needs the person, return empty lists. Write nothing outside the JSON.

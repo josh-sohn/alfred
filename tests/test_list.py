@@ -10,6 +10,7 @@ import helpers  # noqa: F401
 from helpers import fixture, item_view
 
 from alfred import merge, notify, sources
+from alfred.app import model
 from alfred.harness import claude
 from alfred.render import clean, render_list
 from alfred.state import iso
@@ -68,6 +69,31 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(doc["items"][0]["status"], "awaiting_choice")
         self.assertEqual(len(summary.reopened), 1)
 
+    def test_the_same_moment_written_another_way_is_not_new_activity(self):
+        doc = {"items": []}
+        key = "linear:ENG-0000"
+        merge.apply_result(doc, result(upsert(key, "2026-12-18T10:00:00Z", "none")), T0, T0)
+        merge.set_status(doc, key, "dismissed", T0)
+        for same in ("2026-12-18T10:00:00.000Z", "2026-12-18T10:00:00+00:00", "2026-12-18T11:00:00+01:00"):
+            summary = merge.apply_result(doc, result(upsert(key, same, "none")), T1, T1)
+            self.assertEqual((merge.find(doc, key)["status"], summary.reopened), ("dismissed", []))
+        summary = merge.apply_result(doc, result(upsert(key, "2026-12-18T10:00:01Z", "none")), T1, T1)
+        self.assertEqual((merge.find(doc, key)["status"], len(summary.reopened)), ("open", 1))
+
+    def test_only_an_item_that_changed_counts_as_updated(self):
+        doc = {"items": []}
+        linear = "linear:ENG-0000"
+        merge.apply_result(doc, result(upsert(), upsert(linear, "2026-12-18T10:00:00Z", "none")), T0, T0)
+        # reworded, and the same moment written another way: nothing the person acts on changed
+        summary = merge.apply_result(doc, result(
+            upsert(why="Asked directly in the thread"),
+            upsert(linear, "2026-12-18T10:00:00.000Z", "none", title="Reply on the ticket")), T1, T1, True)
+        self.assertEqual(summary.updated, [])
+        self.assertEqual(merge.find(doc, linear)["last_activity"], "2026-12-18T10:00:00Z")
+        summary = merge.apply_result(doc, result(upsert(urgency="now"), upsert(linear, "2026-12-18T10:00:00Z", "none")),
+                                     T2, T2, True)
+        self.assertEqual([item["key"] for item in summary.updated], ["slack:C0000000001:1.0"])
+
     def test_a_reopened_item_joins_the_checklist_at_the_end(self):
         doc = {"items": []}
         first, second = upsert("slack:C0000000001:1.0"), upsert("slack:C0000000001:2.0", last="2.0")
@@ -119,6 +145,16 @@ class MergeTest(unittest.TestCase):
         # A later check with new activity, started after the edit, may redraft.
         merge.apply_result(doc, result(upsert(last="3.0")), T2, T2)
         self.assertEqual(slack["draft"]["text"], "Sure, Thursday.")
+
+    def test_a_refresh_keeps_an_edited_draft_even_after_newer_activity(self):
+        doc = {"items": []}
+        merge.apply_result(doc, result(upsert()), T0, T0)
+        slack = doc["items"][0]
+        slack["draft"].update(text="My own words.", edited=True)
+        merge.apply_result(doc, result(upsert(last="2.0")), T1, T1, refresh=True)
+        self.assertEqual((slack["draft"]["text"], slack["updated_at"]), ("My own words.", T1))
+        self.assertTrue(slack["draft"]["outdated"])
+        self.assertEqual(model.state(slack), "draft out of date")
 
     def test_open_question_marks_the_draft_whatever_the_model_says(self):
         doc = {"items": []}
@@ -193,6 +229,45 @@ class MergeTest(unittest.TestCase):
         self.assertTrue(merge.housekeeping(doc, now))
         statuses = {i["id"]: i["status"] for i in doc["items"]}
         self.assertEqual(statuses, {"aaa": "open", "bbb": "stale"})
+
+    def test_an_item_refreshed_without_newer_activity_still_goes_stale(self):
+        doc = {"items": []}
+        merge.apply_result(doc, result(upsert()), T0, T0)
+        later = datetime(2026, 1, 20, tzinfo=timezone.utc)
+        merge.apply_result(doc, result(upsert(title="Refreshed ask")), iso(later), iso(later), refresh=True)
+        self.assertEqual(doc["items"][0]["status"], "stale")
+
+
+    def test_a_date_is_kept_once_per_key_a_later_check_moves_or_removes_it_and_a_passed_one_drops(self):
+        now = datetime(2026, 2, 1, 12, tzinfo=timezone.utc)
+        today = now.astimezone().date()
+
+        def date(key, at, title="Design review"):
+            return {"key": key, "source": key.split(":")[0], "at": at, "title": title,
+                    "from": "Pat Example", "link": "https://example.com/mail/t0000001"}
+        doc = {"items": []}
+        first = result()
+        first["dates"] = [date("gmail:t1:meeting", "2026-02-03T10:00:00-08:00"),
+                          date("linear:ENG-0042:due", (today + timedelta(days=5)).isoformat(), "Partition plan"),
+                          date("slack:C1:1.0:deadline", "next Friday")]  # not a day or a time: dropped
+        merge.apply_result(doc, first, iso(now), iso(now))
+        self.assertEqual([(d["key"], d["at"]) for d in doc["dates"]],
+                         [("gmail:t1:meeting", "2026-02-03T18:00:00Z"),
+                          ("linear:ENG-0042:due", (today + timedelta(days=5)).isoformat())])
+
+        later = result()
+        later["dates"] = [date("gmail:t1:meeting", "2026-02-04T18:00:00Z", "Design review, moved")]
+        later["dates_gone"] = [{"key": "linear:ENG-0042:due"}]
+        merge.apply_result(doc, later, iso(now), iso(now))
+        self.assertEqual([(d["key"], d["at"], d["title"]) for d in doc["dates"]],
+                         [("gmail:t1:meeting", "2026-02-04T18:00:00Z", "Design review, moved")])
+
+        doc["dates"] += [date("gmail:t2:meeting", iso(now - timedelta(minutes=1))),
+                         date("gmail:t3:deadline", (today - timedelta(days=1)).isoformat()),
+                         date("gmail:t4:deadline", today.isoformat())]
+        self.assertTrue(merge.housekeeping(doc, now))
+        self.assertEqual([d["key"] for d in doc["dates"]], ["gmail:t1:meeting", "gmail:t4:deadline"])
+        self.assertFalse(merge.housekeeping(doc, now))
 
 
 class SourcesTest(unittest.TestCase):

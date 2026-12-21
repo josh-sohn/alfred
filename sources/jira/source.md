@@ -43,6 +43,14 @@ see closes with `gone`.
 the reply in `draft` with `"to": "none"`; the person posts it themselves. You have no tool that
 writes in Jira, and you must not look for one.
 
+## Dates
+
+The due dates of the issues assigned to the person: search once per check with
+`assignee = currentUser() AND resolution = Unresolved AND duedate >= startOfDay()`. Each is a
+date with `key` `jira:<issue key>:due`, `at` its due date, `title` what is due, `from` its
+project and `link` the issue's browse url. A `jira:` due date in `dates.json` whose issue is not
+in that search any more goes in `dates_gone`.
+
 ## Anything new?
 
 For the watcher's quick look. Make search 1 of "What to look at" with `maxResults` 20, asking

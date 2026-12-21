@@ -99,18 +99,19 @@ def fresh_draft(paths, cfg, item, note, cancel=None, new=False) -> Done:
     return Done(result.message, ok=result.ok, changed=result.ok)
 
 
-def full_check(paths, cfg, cancel=None, notifier=notify.notify) -> Done:
-    """One full check now, as `alfred check` runs it."""
+def refresh(paths, cfg, cancel=None, notifier=notify.notify) -> Done:
+    """Bring the list up to date: every watched source over the whole lookback window, and
+    every open item read again (see check.run_check)."""
     try:
-        report = run_check(paths, cfg, cancel=cancel)
+        report = run_check(paths, cfg, cancel=cancel, refresh=True)
     except Busy as exc:
-        return Done("Another check is running (%s)." % exc)
+        return Done("A check is running (%s); refresh again once it ends." % exc)
     if report.ok:
-        return Done(notify.check_done(report, cfg, notifier), ok=True)
+        return Done(notify.refresh_done(report, cfg, notifier), ok=True)
     status = Store(paths).load_status()
     if int(status.get("consecutive_failures") or 0) >= 2:
         notifier("Alfred", "Checks are failing. Open Alfred for details.")
-    return Done("Check failed: %s" % report.error)
+    return Done("Refresh failed: %s" % report.error)
 
 
 class Worker(threading.Thread):

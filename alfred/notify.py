@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import sys
 
-from alfred import herdr, merge
+from alfred import herdr, merge, sources
 from alfred.render import age, clean, source_label
 from alfred.state import now_utc
 
@@ -61,8 +61,7 @@ def check_done(report, cfg, notifier=None) -> str:
     or due a reminder."""
     new = report.summary.new if report.summary else []
     now = now_utc()
-    if notifier is not None and (new or report.reminded):
-        notifier("Alfred", summary_text(new, cfg.notify_titles, report.reminded, report.waiting, now))
+    tell_new(report, cfg, notifier, now)
     head = "%d new" % len(new) if new else "nothing new"
     if report.reminded:
         head += ", %d reminder%s" % (len(report.reminded), "" if len(report.reminded) == 1 else "s")
@@ -72,6 +71,24 @@ def check_done(report, cfg, notifier=None) -> str:
               for warning in (item.get("research") or {}).get("warnings") or []]
     return " ".join(["Check done: %s. %s." % (head, tail) if tail else "Check done: %s." % head]
                     + warned)
+
+
+def refresh_done(report, cfg, notifier=None) -> str:
+    """The line a finished refresh leaves on screen: what it changed on the list, and each source
+    it could not read. It notifies as a check does."""
+    tell_new(report, cfg, notifier, now_utc())
+    summary = report.summary
+    line = "Refreshed: %d new, %d closed, %d updated." % (
+        len(summary.new) + len(summary.reopened), len(summary.closed), len(summary.updated))
+    unread = [sources.title(entry.get("name")) for entry in report.sources if not entry.get("ok")]
+    return line + (" Could not read %s." % ", ".join(unread) if unread else "")
+
+
+def tell_new(report, cfg, notifier, now) -> None:
+    """Notify the person when a check found something new or due a reminder."""
+    new = report.summary.new if report.summary else []
+    if notifier is not None and (new or report.reminded):
+        notifier("Alfred", summary_text(new, cfg.notify_titles, report.reminded, report.waiting, now))
 
 
 def _applescript_string(text) -> str:
