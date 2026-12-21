@@ -85,7 +85,8 @@ window again. On top of the steps above:
   new activity: its conversation read again for `messages`, and its `title`, `why`, `urgency`,
   `excerpt` and `research` as they stand now.
 - Return a `draft` only when the conversation or the facts behind the draft changed. Leave it
-  out for an item whose draft is `edited` or has a `gmail_draft_id`; that draft stays.
+  out for an item whose draft is `edited` or has a `gmail_draft_id`; that draft stays, and
+  Alfred marks it out of date when the conversation moved on.
 - Check every date in `dates.json` against what you read, and return every date of importance
   in the window in `dates`, as step 6 says.
 

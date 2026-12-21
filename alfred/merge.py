@@ -5,7 +5,6 @@ The person's actions win: anything they did after a check started is not undone 
 
 from __future__ import annotations
 
-import copy
 import hashlib
 from datetime import timedelta
 
@@ -134,6 +133,12 @@ def open_status(item) -> str:
     return "open"
 
 
+def acted_on(item) -> tuple:
+    """What the person acts on in an item: a change to it counts the item as updated."""
+    draft = item.get("draft") or {}
+    return item.get("status"), item.get("urgency"), draft.get("text"), bool(draft.get("outdated"))
+
+
 def same_moment(one, other) -> bool:
     """Do two last_activity values name the same moment? Times compare as times, however they
     are written; anything else, such as a message id, compares as written."""
@@ -150,7 +155,8 @@ def _after(stamp, moment_iso) -> bool:
 def apply_result(doc, result, started_iso, now_iso, refresh=False) -> Summary:
     """Merge a check's result into the list. An item the person closed comes back only with
     newer activity than it had; a draft they edited stays unless the conversation moved on, and
-    in a refresh, which reads every open item again, it always stays. An open item goes stale
+    in a refresh, which reads every open item again, it always stays, marked out of date when
+    the conversation moved on. An open item goes stale
     after STALE_AFTER_DAYS without newer activity, however often it is refreshed."""
     summary = Summary()
     items = doc.setdefault("items", [])
@@ -185,7 +191,7 @@ def apply_result(doc, result, started_iso, now_iso, refresh=False) -> Summary:
         new_activity = not same_moment(up["last_activity"], existing.get("last_activity"))
         new_round = existing["status"] in NEW_ROUND
         reopened = existing["status"] in CLOSED
-        before = copy.deepcopy(existing)
+        before = acted_on(existing)
         if reopened:
             if not new_activity or user_acted:
                 continue
@@ -197,7 +203,8 @@ def apply_result(doc, result, started_iso, now_iso, refresh=False) -> Summary:
             items.append(existing)
             summary.reopened.append(existing)
         for field in COPIED:
-            existing[field] = up[field]
+            if new_activity or field != "last_activity":
+                existing[field] = up[field]
         existing["refs"] = up["refs"] or existing.get("refs") or {}
         existing["messages"] = up["messages"] or ([] if new_activity else existing.get("messages") or [])
         old_draft = existing.get("draft")
@@ -205,7 +212,7 @@ def apply_result(doc, result, started_iso, now_iso, refresh=False) -> Summary:
         replaced = new_round or (up["draft"] is not None and not keep_edit)
         if replaced:
             existing["draft"] = up["draft"]
-        elif new_activity and old_draft and old_draft.get("gmail_draft_id"):
+        elif new_activity and old_draft and (old_draft.get("gmail_draft_id") or refresh and keep_edit):
             old_draft["outdated"] = True
         if replaced and up["research"] is None:
             existing["research"] = without_warnings(existing.get("research"))
@@ -224,7 +231,7 @@ def apply_result(doc, result, started_iso, now_iso, refresh=False) -> Summary:
             existing["status"] = open_status(existing)
         elif existing["status"] in ("open", "awaiting_choice"):
             existing["status"] = open_status(existing)
-        if not reopened and existing != before:
+        if not reopened and (new_activity or acted_on(existing) != before):
             summary.updated.append(existing)
 
     for closing in result.get("close", []):

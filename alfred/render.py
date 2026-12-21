@@ -39,8 +39,10 @@ def note(item) -> str:
         return "you're sending it"
     if draft.get("needs_input"):
         return "draft needs input"
+    if draft.get("outdated"):
+        return "draft out of date"
     if merge.in_mailbox(draft) and draft.get("gmail_draft_id"):
-        return "draft out of date" if draft.get("outdated") else "draft in %s" % source_label(draft["to"])
+        return "draft in %s" % source_label(draft["to"])
     if draft.get("text"):
         return "draft ready"
     return ""

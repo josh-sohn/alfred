@@ -103,8 +103,10 @@ def state(item) -> str:
         return "check the draft"
     if draft.get("text") and draft.get("needs_input"):
         return "draft needs your input"
+    if draft.get("outdated"):
+        return "draft out of date"
     if merge.in_mailbox(draft) and draft.get("gmail_draft_id"):
-        return "draft out of date" if draft.get("outdated") else "draft in %s" % sources.title(draft["to"])
+        return "draft in %s" % sources.title(draft["to"])
     if draft.get("text"):
         return "draft ready"
     if research.get("brief"):

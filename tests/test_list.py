@@ -10,6 +10,7 @@ import helpers  # noqa: F401
 from helpers import fixture, item_view
 
 from alfred import merge, notify, sources
+from alfred.app import model
 from alfred.harness import claude
 from alfred.render import clean, render_list
 from alfred.state import iso
@@ -81,10 +82,15 @@ class MergeTest(unittest.TestCase):
 
     def test_only_an_item_that_changed_counts_as_updated(self):
         doc = {"items": []}
-        merge.apply_result(doc, result(upsert(), upsert("gmail:t1", "m1", "gmail")), T0, T0)
-        summary = merge.apply_result(doc, result(upsert(), upsert("gmail:t1", "m1", "gmail")), T1, T1, True)
+        linear = "linear:ENG-0000"
+        merge.apply_result(doc, result(upsert(), upsert(linear, "2026-12-18T10:00:00Z", "none")), T0, T0)
+        # reworded, and the same moment written another way: nothing the person acts on changed
+        summary = merge.apply_result(doc, result(
+            upsert(why="Asked directly in the thread"),
+            upsert(linear, "2026-12-18T10:00:00.000Z", "none", title="Reply on the ticket")), T1, T1, True)
         self.assertEqual(summary.updated, [])
-        summary = merge.apply_result(doc, result(upsert(urgency="now"), upsert("gmail:t1", "m1", "gmail")),
+        self.assertEqual(merge.find(doc, linear)["last_activity"], "2026-12-18T10:00:00Z")
+        summary = merge.apply_result(doc, result(upsert(urgency="now"), upsert(linear, "2026-12-18T10:00:00Z", "none")),
                                      T2, T2, True)
         self.assertEqual([item["key"] for item in summary.updated], ["slack:C0000000001:1.0"])
 
@@ -147,6 +153,8 @@ class MergeTest(unittest.TestCase):
         slack["draft"].update(text="My own words.", edited=True)
         merge.apply_result(doc, result(upsert(last="2.0")), T1, T1, refresh=True)
         self.assertEqual((slack["draft"]["text"], slack["updated_at"]), ("My own words.", T1))
+        self.assertTrue(slack["draft"]["outdated"])
+        self.assertEqual(model.state(slack), "draft out of date")
 
     def test_open_question_marks_the_draft_whatever_the_model_says(self):
         doc = {"items": []}
